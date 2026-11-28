@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { useVersion } from '../../configStore';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { errText } from '../work/shared';
+import { openBotChat } from './openBot';
 
 /** The columns, left to right. Review is the gate: only a person moves a card on to Done. */
 export const COLUMNS: { id: BoardStage; label: string; hint: string }[] = [
@@ -19,7 +20,10 @@ export const COLUMNS: { id: BoardStage; label: string; hint: string }[] = [
 type Filter = 'all' | 'none' | string;
 
 function CardEditor({ card, bots, projects, onClose, onSaved }: { card: BoardCard; bots: Bot[]; projects: Project[]; onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState({ title: card.title, note: card.note, botId: card.botId ?? '', projectId: card.projectId ?? '', stage: card.stage });
+  // The card as it was when the editor opened. Save sends only the fields changed here, so a bot moving the card
+  // or rewriting its note meanwhile isn't undone by a title edit.
+  const [start] = useState(() => ({ title: card.title, note: card.note, botId: card.botId ?? '', projectId: card.projectId ?? '', stage: card.stage }));
+  const [form, setForm] = useState(start);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
@@ -48,7 +52,15 @@ function CardEditor({ card, bots, projects, onClose, onSaved }: { card: BoardCar
         <button type="button" className="btn btn--secondary btn--sm proj-danger" disabled={busy} onClick={() => run(() => configApi.deleteCard(card.id))}>Delete</button>
         <span className="proj-spacer" />
         <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn--primary btn--sm" disabled={busy || !form.title.trim()} onClick={() => run(() => configApi.updateCard(card.id, { title: form.title, note: form.note, botId: form.botId || null, projectId: form.projectId || null, stage: form.stage }))}>{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="btn btn--primary btn--sm" disabled={busy || !form.title.trim()} onClick={() => run(async () => {
+          const patch: Parameters<typeof configApi.updateCard>[1] = {};
+          if (form.title !== start.title) patch.title = form.title;
+          if (form.note !== start.note) patch.note = form.note;
+          if (form.botId !== start.botId) patch.botId = form.botId || null;
+          if (form.projectId !== start.projectId) patch.projectId = form.projectId || null;
+          if (form.stage !== start.stage) patch.stage = form.stage;
+          if (Object.keys(patch).length) await configApi.updateCard(card.id, patch);
+        })}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
       {error && <div className="card__error" role="alert">{error}</div>}
     </div>
@@ -63,6 +75,9 @@ export function ProjectBoard() {
   const allBots = useStore((s) => s.bots);
   const bots = useMemo(() => allBots.filter((b) => b.kind !== 'team'), [allBots]);
   const version = useVersion('board');
+  // A deleted bot leaves its cards unassigned on the server: reload when the roster changes too.
+  const rosterVersion = useVersion('roster');
+  const botsKey = bots.map((b) => b.id).join('|');
   const [projects, setProjects] = useState<Project[]>([]);
   const [cards, setCards] = useState<BoardCard[] | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -79,7 +94,7 @@ export function ProjectBoard() {
       setError(null);
     } catch (e) { setError(errText(e, 'Could not load the board')); }
   }, [filter]);
-  useEffect(() => { void load(); }, [load, version]);
+  useEffect(() => { void load(); }, [load, version, rosterVersion, botsKey]);
   useEffect(() => { configApi.projects().then((r) => setProjects(r.projects)).catch(() => {}); }, []);
 
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -113,13 +128,18 @@ export function ProjectBoard() {
       const i = col.findIndex((c) => c.id === before.id);
       const prev = i > 0 ? col[i - 1].position : before.position - 1;
       position = (prev + before.position) / 2;
-    } else if (card.stage === stage) return;
+    } else if (card.stage === stage) {
+      // Dropped on its own column's empty space: to the bottom, unless it is already there.
+      const col = (cards ?? []).filter((c) => c.stage === stage);
+      if (col[col.length - 1]?.id === card.id) return;
+      position = Math.max(...col.map((c) => c.position)) + 1;
+    }
     // Show the move straight away; the reload puts it exactly where the server did.
     setCards((cs) => cs && cs.map((c) => (c.id === card.id ? { ...c, stage, position: position ?? Number.MAX_SAFE_INTEGER } : c)).sort((a, b) => a.position - b.position));
     void act(() => configApi.updateCard(card.id, position === undefined ? { stage } : { stage, position }));
   };
 
-  const openChat = (botId: string) => useStore.getState().selectBot(botId);
+  const openChat = openBotChat;
 
   return (
     <div className="kb">

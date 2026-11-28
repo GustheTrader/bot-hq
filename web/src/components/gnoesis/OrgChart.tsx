@@ -7,6 +7,7 @@ import { useVersion } from '../../configStore';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { tierOf } from '../HqView';
 import { errText } from '../work/shared';
+import { openBotChat } from './openBot';
 
 const ROLE_LABEL: Record<string, string> = { lead: 'Lead', member: 'Member', observer: 'Observer' };
 const ENGINE: Record<string, string> = { hermes: 'Hermes', pi: 'Pi', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', deepseek: 'DeepSeek' };
@@ -21,14 +22,14 @@ function Person({ member, bot, open, role }: { member?: TeamMember; bot?: Bot; o
   if (bot) {
     const t = tierOf(live);
     return (
-      <button type="button" className="org-person" onClick={() => useStore.getState().selectBot(bot.id)} title={`Open ${bot.name}'s chat${bot.description ? `\n${bot.description}` : ''}`}>
+      <button type="button" className="org-person" onClick={() => openBotChat(bot.id)} title={`Open ${bot.name}'s chat${bot.description ? `\n${bot.description}` : ''}`}>
         <BotAvatarFor bot={bot} size={24} />
         <span className="org-person__text">
           <span className="org-person__name">{bot.name}{role && <span className={`org-role org-role--${role}`}>{ROLE_LABEL[role] ?? role}</span>}</span>
           <span className="org-person__sub">{bot.label || 'Agent'} · {engineOf(bot)}</span>
         </span>
         {open > 0 && <span className="org-person__load" title={`${open} open card${open === 1 ? '' : 's'} on the board`}>{open}</span>}
-        <span className={`org-dot is-${t}`} aria-label={t === 'needs' ? 'Waiting on you' : t === 'working' ? 'Working' : 'Idle'} />
+        <span className={`org-dot is-${t}`} role="img" aria-label={t === 'needs' ? 'Waiting on you' : t === 'working' ? 'Working' : 'Idle'} />
       </button>
     );
   }
@@ -38,7 +39,7 @@ function Person({ member, bot, open, role }: { member?: TeamMember; bot?: Bot; o
       <span className="org-initial" aria-hidden>{member.name.trim().charAt(0).toUpperCase() || '?'}</span>
       <span className="org-person__text">
         <span className="org-person__name">{member.name}{role && <span className={`org-role org-role--${role}`}>{ROLE_LABEL[role] ?? role}</span>}</span>
-        <span className="org-person__sub">{member.kind === 'user' ? 'You' : 'Person'}{member.label ? ` · ${member.label}` : ''}</span>
+        <span className="org-person__sub">{member.kind === 'user' ? 'You' : member.kind === 'bot' ? 'Bot' : 'Person'}{member.label ? ` · ${member.label}` : ''}</span>
       </span>
     </div>
   );
@@ -56,20 +57,29 @@ export function OrgChart() {
   const boardVersion = useVersion('board');
   const rosterVersion = useVersion('roster');
   const [teams, setTeams] = useState<TeamsResponse | null>(null);
-  const [cards, setCards] = useState<BoardCard[]>([]);
+  // null until loaded, or when the board could not be read: then no bot shows a load number at all.
+  const [cards, setCards] = useState<BoardCard[] | null>(null);
+  const [boardError, setBoardError] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Refetch the teams when the bots change or the server says the roster did (members, roles, people).
   const rosterKey = bots.map((b) => `${b.id}:${b.spaceId ?? ''}:${b.memberCount ?? ''}`).join('|');
+  // Each effect ignores the answer of a request that a newer one has replaced, so a slow old answer can't win.
   useEffect(() => {
-    api.teams().then((r) => { setTeams(r); setError(null); }).catch((e) => setError(errText(e, 'Could not load the teams')));
+    let current = true;
+    api.teams().then((r) => { if (current) { setTeams(r); setError(null); } }).catch((e) => { if (current) setError(errText(e, 'Could not load the teams')); });
+    return () => { current = false; };
   }, [rosterKey, rosterVersion]);
-  useEffect(() => { configApi.board().then((r) => setCards(r.cards)).catch(() => {}); }, [boardVersion]);
+  useEffect(() => {
+    let current = true;
+    configApi.board().then((r) => { if (current) { setCards(r.cards); setBoardError(false); } }).catch(() => { if (current) setBoardError(true); });
+    return () => { current = false; };
+  }, [boardVersion]);
 
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const openLoad = useMemo(() => {
     const m = new Map<string, number>();
-    for (const c of cards) if (c.botId && c.stage !== 'done') m.set(c.botId, (m.get(c.botId) ?? 0) + 1);
+    for (const c of cards ?? []) if (c.botId && c.stage !== 'done') m.set(c.botId, (m.get(c.botId) ?? 0) + 1);
     return m;
   }, [cards]);
 
@@ -86,7 +96,9 @@ export function OrgChart() {
         solo: agents.filter((b) => !b.isPrimary && !onTeam.has(b.id) && (b.spaceId ?? null) === g.id),
       }))
       .filter((g) => g.teams.length || g.solo.length);
-    return { chief, groups, people: teams.humans.length, agents: agents.length };
+    // Count the people the chart actually shows: everyone on a team (once), not every saved contact.
+    const people = new Set(groups.flatMap((g) => g.teams.flatMap((t) => t.members.filter((m) => m.kind !== 'bot').map((m) => `${m.kind}:${m.id}`)))).size;
+    return { chief, groups, people, agents: agents.length };
   }, [teams, bots, spaces]);
 
   if (error) return <div className="card__error" role="alert">{error}</div>;
@@ -101,9 +113,10 @@ export function OrgChart() {
   return (
     <div className="org">
       <p className="gw-lede">Drawn from your workspaces, teams and bots, and kept up to date as they change. {plural(chart.agents, 'bot')} · {plural(chart.groups.reduce((n, g) => n + g.teams.length, 0), 'team')} · {plural(chart.people, 'person', 'people')}. Change roles and members in Teams; a bot's number is its open cards on the board.</p>
+      {boardError && <div className="card__error" role="alert">The board could not be read, so open-card numbers are hidden.</div>}
       <div className="org-scroll">
         <div className="org-tree">
-          <div className="org-top">
+          <div className={`org-top${chart.groups.length === 0 ? ' org-top--alone' : ''}`}>
             <div className="org-node org-node--owner">
               <span className="org-initial org-initial--owner" aria-hidden>{user?.name?.trim().charAt(0).toUpperCase() ?? 'Y'}</span>
               <span className="org-person__text">
@@ -128,7 +141,7 @@ export function OrgChart() {
                       const sorted = [...t.members].sort((a, b) => ['lead', 'member', 'observer'].indexOf(a.role) - ['lead', 'member', 'observer'].indexOf(b.role));
                       return (
                         <li key={t.id} className="org-unit">
-                          <button type="button" className="org-unit__head" onClick={() => useStore.getState().selectBot(t.id)} title={t.description || `Open ${t.name}'s channel`}>
+                          <button type="button" className="org-unit__head" onClick={() => openBotChat(t.id)} title={t.description || `Open ${t.name}'s channel`}>
                             {t.name}<span className="org-unit__count">{t.members.length}</span>
                           </button>
                           {t.label && t.label.trim().toLowerCase() !== 'team' && <div className="org-unit__label">{t.label}</div>}

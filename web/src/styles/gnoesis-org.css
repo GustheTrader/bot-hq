@@ -56,14 +56,17 @@ button.kb-who:hover { background: var(--color-bg-hover); color: var(--color-text
 .org-branch:last-child::after { right: 50%; }
 .org-branch:only-child::after { display: none; }
 .org-space { padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--color-text-primary); background: color-mix(in srgb, var(--org-c, var(--color-text-tertiary)) 22%, transparent); border: 0.5px solid color-mix(in srgb, var(--org-c, var(--color-text-tertiary)) 50%, transparent); }
+.org-top--alone::after { display: none; }
+/* Workspace colours, matching the values spaces.ts stores. */
 .org-space--blue { --org-c: var(--color-bot-blue); }
 .org-space--green { --org-c: var(--color-bot-green); }
-.org-space--purple { --org-c: var(--color-bot-purple); }
 .org-space--orange { --org-c: var(--color-bot-orange); }
-.org-space--pink { --org-c: var(--color-bot-pink); }
+.org-space--violet { --org-c: var(--color-bot-purple); }
+.org-space--cyan { --org-c: var(--color-bot-teal); }
 .org-space--red { --org-c: var(--color-bot-red); }
-.org-space--teal { --org-c: var(--color-bot-teal); }
 .org-space--yellow { --org-c: var(--color-bot-yellow); }
+.org-space--brown { --org-c: #8b5a2b; }
+.org-space--gray { --org-c: var(--color-text-tertiary); }
 .org-units { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; width: 270px; }
 .org-unit { padding: 8px; border-radius: 12px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-tertiary); }
 .org-unit--solo { background: transparent; border-style: dashed; }

@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
+import { hub } from './lib/hub.js';
 import { isHarnessId } from './harness.js';
 import {
   ProjectError, addProjectSkill, createProject, deleteProject, deleteProjectSkill,
@@ -45,7 +46,12 @@ projectsApi.patch('/:id', (c) => guard(c, async () => {
   return c.json({ project: updateProject(c.get('user').id, c.req.param('id'), b) });
 }));
 
-projectsApi.delete('/:id', (c) => (deleteProject(c.get('user').id, c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: 'Project not found.' }, 404)));
+projectsApi.delete('/:id', (c) => {
+  const userId = c.get('user').id;
+  if (!deleteProject(userId, c.req.param('id'))) return c.json({ error: 'Project not found.' }, 404);
+  hub.emit(userId, { type: 'board' }); // its cards went with it
+  return c.json({ ok: true });
+});
 
 // ---------- skills ----------
 

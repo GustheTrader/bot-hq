@@ -124,10 +124,42 @@ test('bot tools: list own cards, add to the backlog by project name, move to rev
   const ctx = { userId: u, botId: bot, depth: 0 } as any;
   const added = JSON.parse((await toolMap.get('board_add')!.impl({ title: 'Draft gallery', project: 'patio site', assign_to_me: true }, ctx)).output);
   assert.equal(added.stage, 'backlog');
-  assert.match((await toolMap.get('board_add')!.impl({ title: 'x', project: 'Nope' }, ctx)).output, /No project "Nope"\. Projects: Patio Site/);
+  assert.match((await toolMap.get('board_add')!.impl({ title: 'x', project: 'Nope' }, ctx)).output, /No project "Nope"\. Projects: Patio Site \(prj_/);
   const listed = (await toolMap.get('board_list')!.impl({}, ctx)).output;
   assert.match(listed, /\[backlog\] Draft gallery \(card_id card_.*project Patio Site, assigned to you\)/);
   assert.match((await toolMap.get('board_move')!.impl({ card_id: added.card_id, stage: 'review', note: 'See /gallery' }, ctx)).output, /Moved to review/);
   assert.match((await toolMap.get('board_move')!.impl({ card_id: added.card_id, stage: 'done' }, ctx)).output, /^Error: .*Only a person/);
   assert.equal(B.getCard(u, added.card_id)!.stage, 'review');
+});
+
+test('a project name two projects share is refused; the id still works', async () => {
+  const u = mkUser();
+  const bot = mkBot(u, 'Builder');
+  const a = P.createProject(u, { name: 'Site' });
+  P.createProject(u, { name: 'site' });
+  const ctx = { userId: u, botId: bot, depth: 0 } as any;
+  assert.match((await toolMap.get('board_add')!.impl({ title: 'x', project: 'Site' }, ctx)).output, /^Error: Several projects are named "Site"\. Use the id instead: prj_/);
+  const ok = JSON.parse((await toolMap.get('board_add')!.impl({ title: 'x', project: a.id }, ctx)).output);
+  assert.equal(B.getCard(u, ok.card_id)!.projectId, a.id);
+});
+
+test('Start only starts cards that have not started: not In progress, Review or Done', async () => {
+  const { boardApi } = await import('../src/routes-board.js');
+  const { Hono } = await import('hono');
+  const u = mkUser();
+  const bot = mkBot(u, 'Builder');
+  // Stand in for the auth middleware: requireUser reads the session cookie, so mount the routes behind a fake user.
+  const app = new Hono();
+  app.use('*', async (c: any, next) => { c.set('user', { id: u }); await next(); });
+  const sub = new Hono();
+  (boardApi as any).routes.filter((r: any) => r.method !== 'ALL').forEach((r: any) => (sub as any).on(r.method, r.path, r.handler));
+  app.route('/b', sub);
+  for (const stage of ['doing', 'review', 'done'] as const) {
+    const c = B.createCard(u, { title: stage, botId: bot, stage });
+    const r = await app.request(`/b/${c.id}/start`, { method: 'POST' });
+    assert.equal(r.status, 409, stage);
+    assert.equal(B.getCard(u, c.id)!.stage, stage, 'left where it was');
+  }
+  const none = B.createCard(u, { title: 'unassigned' });
+  assert.equal((await app.request(`/b/${none.id}/start`, { method: 'POST' })).status, 400);
 });

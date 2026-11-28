@@ -15,7 +15,7 @@ export const PILLARS: Pillar[] = [
   {
     id: 'tasks', title: 'Agentic Task Manager', motto: 'Declare intent. Agents work. You verify the output.', forWhom: 'Everyone, daily', icon: 'tasks',
     items: [
-      { text: 'Tasks, approvals & review gates', status: 'live', how: 'The project board: bots hand cards to Review and only you approve them to Done. Risky app actions ask first.', go: { tab: 'board' }, goLabel: 'Board' },
+      { text: 'Tasks, approvals & review gates', status: 'live', how: 'The project board: bots hand cards to Review and only you approve them to Done. Actions in apps connected through Composio can ask first; Bot HQ’s own tools (Macro, Build-flow, leads) don’t.', go: { tab: 'board' }, goLabel: 'Board' },
       { text: 'Proactive agent coworkers', status: 'live', how: 'Check-ins and event triggers start bots on their own; what needs you is collected in one place.', go: { tab: 'attention' }, goLabel: 'Needs attention' },
       { text: 'Auditable routines & workflows', status: 'live', how: 'Scheduled and event routines per bot; every run is kept in the bot’s chat with its tool calls.', go: { tab: 'all' }, goLabel: 'All work' },
       { text: 'Verify from diffs, screenshots & tests', status: 'partial', how: 'Worktrees, GitHub and artifacts, plus each bot’s live screen. Not yet attached to the card itself.', go: { tab: 'worktrees' }, goLabel: 'Worktrees' },
@@ -26,7 +26,7 @@ export const PILLARS: Pillar[] = [
     items: [
       { text: 'Mixed human + agent org chart', status: 'live', how: 'Drawn automatically from your workspaces, teams, people and bots.', go: { tab: 'org' }, goLabel: 'Org chart' },
       { text: 'Responsibilities, delegation, specialization', status: 'live', how: 'Team leads, members and observers; bots delegate to each other and post to team channels.', go: { view: 'teams' }, goLabel: 'Teams' },
-      { text: 'Governance: who can do what', status: 'live', how: 'Per-action approvals for connected apps: always allow, ask first, or blocked.', go: { settings: 'permissions' }, goLabel: 'Permissions' },
+      { text: 'Governance: who can do what', status: 'partial', how: 'Per-action approvals for apps connected through Composio: always allow, ask first, or blocked. Bot HQ’s own tools (Macro, Build-flow, leads) run without asking.', go: { settings: 'permissions' }, goLabel: 'Permissions' },
       { text: 'Scoped secrets & company boundaries', status: 'partial', how: 'Workspaces keep bots, teams and projects apart. App connections are still per account, not per workspace.' },
     ],
   },

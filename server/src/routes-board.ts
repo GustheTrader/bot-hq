@@ -34,7 +34,8 @@ boardApi.post('/:id/start', (c) => guard(c, async () => {
   const card = getCard(userId, c.req.param('id'));
   if (!card) throw new ProjectError('Card not found.', 404);
   if (!card.botId) throw new ProjectError('Assign the card to a bot first.');
-  if (card.stage === 'done') throw new ProjectError('That card is done. Move it back to start it again.', 409);
+  // Only work that hasn't started: a card already In progress has a bot on it, and one in Review waits for the person (Send back first).
+  if (card.stage !== 'backlog' && card.stage !== 'todo') throw new ProjectError(card.stage === 'done' ? 'That card is done. Move it back to start it again.' : card.stage === 'review' ? 'That card is waiting for your review. Send it back first.' : 'That card is already in progress.', 409);
   // Checks the bot and the project's workspace before the card moves, so a refused start leaves it where it was.
   const started = startWork(userId, { botId: card.botId, projectId: card.projectId, prompt: cardBrief(card) }, undefined, { shown: cardShown(card) });
   return c.json({ ok: true, ...started, card: updateCard(userId, card.id, { stage: 'doing' }) });

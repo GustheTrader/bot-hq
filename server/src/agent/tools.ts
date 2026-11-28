@@ -237,9 +237,14 @@ const BOARD_SHOW = 60;
 function boardProject(userId: string, ref: unknown): string | null | undefined {
   if (ref === undefined || ref === null || ref === '') return undefined;
   const q = String(ref).trim().toLowerCase();
-  const p = listProjects(userId).find((x) => x.id === ref || x.name.trim().toLowerCase() === q);
-  if (!p) throw new ProjectError(`No project "${ref}". Projects: ${listProjects(userId).map((x) => x.name).join(', ') || 'none'}`, 404);
-  return p.id;
+  const all = listProjects(userId);
+  const byId = all.find((x) => x.id === ref);
+  if (byId) return byId.id;
+  const named = all.filter((x) => x.name.trim().toLowerCase() === q);
+  // Two projects can share a name: never guess which one.
+  if (named.length > 1) throw new ProjectError(`Several projects are named "${ref}". Use the id instead: ${named.map((x) => x.id).join(', ')}.`, 409);
+  if (!named.length) throw new ProjectError(`No project "${ref}". Projects: ${all.map((x) => `${x.name} (${x.id})`).join(', ') || 'none'}`, 404);
+  return named[0].id;
 }
 const BOARD_TOOLS: ToolDef[] = [
   {
