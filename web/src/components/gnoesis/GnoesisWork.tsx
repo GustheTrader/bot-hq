@@ -15,6 +15,8 @@ import { useAttention } from '../work/attention';
 import { WorktreesPanel } from './WorktreesPanel';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { GitHubPanel } from './GitHubPanel';
+import { popOut } from '../../lib/popout';
+import { PopOutIcon } from '../PopOutIcon';
 import { ProjectBoard } from './ProjectBoard';
 import { OrgChart } from './OrgChart';
 import { PillarsPage } from './PillarsPage';
@@ -161,9 +163,14 @@ export function GnoesisWork() {
   return (
     <div className="gw">
       <aside className="gw-side" aria-label="GnoesisWork">
-        <button type="button" className="gw-back" onClick={back} title="Back to Bot HQ">
-          <GwIcon name="back" size={14} /> Bot HQ
-        </button>
+        <div className="gw-top">
+          <button type="button" className="gw-back" onClick={back} title="Back to Bot HQ">
+            <GwIcon name="back" size={14} /> Bot HQ
+          </button>
+          <button type="button" className="gw-popout" onClick={() => popOut()} aria-label="Pop out this page" title="Pop out this page into its own window (⇧⌘O)">
+            <PopOutIcon />
+          </button>
+        </div>
         <div className="gw-brand"><GwIcon name="spark" size={16} /> GnoesisWork</div>
 
         <nav className="gw-nav">

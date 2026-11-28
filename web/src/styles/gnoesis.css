@@ -138,3 +138,6 @@
 .gh-field { min-width: 220px; }
 .gh-field .gh-device { min-width: 0; }
 .gh-field__note { font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); }
+.gw-top { display: flex; align-items: center; justify-content: space-between; }
+.gw-popout { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--color-text-secondary); }
+.gw-popout:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
