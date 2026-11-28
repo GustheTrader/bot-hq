@@ -95,5 +95,5 @@
 /* Phones: the tabs get their own centred row, the actions the next one. */
 @media (max-width: 600px) {
   .gtm__tabs { grid-column: 1 / -1; justify-self: center; }
-  .gtm__actions { grid-column: 1 / -1; grid-row: 3; }
+  .gtm__actions { grid-column: 1 / -1; grid-row: 3; justify-content: center; }
 }
