@@ -34,6 +34,8 @@
 .kb-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 60%; font-size: 12px; color: var(--color-text-secondary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 999px; padding: 1px 6px 1px 1px; }
 button.kb-who:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .kb-who--none { padding-left: 0; color: var(--color-text-tertiary); }
+.kb-back { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.kb-back__row { display: flex; justify-content: flex-end; gap: 6px; }
 .kb-edit { display: flex; flex-direction: column; gap: 8px; }
 .kb-edit__row { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .kb-edit__foot { display: flex; align-items: center; gap: 6px; }
@@ -113,3 +115,33 @@ button.org-person:hover { background: var(--color-bg-hover); }
   .pil-grid { grid-template-columns: 1fr; }
   .kb-cols { grid-template-columns: repeat(5, 240px); }
 }
+
+/* ---------- Performance reviews ---------- */
+.perf-bar { display: inline-flex; gap: 2px; padding: 2px; margin-bottom: 14px; border-radius: 999px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-tertiary); }
+.perf-period { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; color: var(--color-text-secondary); }
+.perf-period.is-active { background: var(--color-bg-hover); color: var(--color-text-primary); font-weight: 500; }
+.perf-empty { margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; font-size: 13px; color: var(--color-text-secondary); border: 1px dashed var(--color-border-tertiary); }
+.perf-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+.perf-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-tertiary); }
+.perf-card__head { display: flex; align-items: center; gap: 10px; }
+.perf-card__who { flex: 1 1 0; min-width: 0; }
+.perf-card__name { margin: 0; font-size: 15px; font-weight: 600; }
+.perf-card__summary { font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+.perf-verdict { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--color-text-primary); background: var(--color-bg-hover); }
+.perf-verdict--strong { background: color-mix(in srgb, var(--color-success) 28%, transparent); }
+.perf-verdict--steady { background: color-mix(in srgb, var(--color-bot-blue, #1e86fc) 24%, transparent); }
+.perf-verdict--coaching { background: color-mix(in srgb, var(--color-warn) 30%, transparent); }
+.perf-verdict--new { color: var(--color-text-secondary); }
+.perf-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.perf-stat { padding: 8px 10px; border-radius: 10px; background: var(--color-bg-chrome); border: 0.5px solid var(--color-border-tertiary); }
+.perf-stat__value { font-size: 18px; font-weight: 600; line-height: 22px; font-variant-numeric: tabular-nums; }
+.perf-stat__label { font-size: 11px; color: var(--color-text-tertiary); }
+.perf-now { font-size: 12px; color: var(--color-text-secondary); }
+.perf-warn { color: var(--color-warn); font-weight: 500; }
+.perf-feedback { padding-top: 10px; border-top: 0.5px solid var(--color-border-tertiary); }
+.perf-feedback__title { margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+.perf-feedback ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+.perf-feedback__card { color: var(--color-text-primary); font-weight: 500; }
+.perf-feedback__card::after { content: " ·"; }
+.perf-feedback__when { color: var(--color-text-tertiary); font-size: 11px; }
+@media (max-width: 860px) { .perf-list { grid-template-columns: 1fr; } .perf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

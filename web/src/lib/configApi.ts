@@ -1,4 +1,4 @@
-import type { BoardCard, BoardStage, Bot, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Project, ProjectSkill, Routine, Skill, Subscription, Task, Toolkit } from '@shared/types';
+import type { BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Project, ProjectSkill, Routine, Skill, Subscription, Task, Toolkit } from '@shared/types';
 import { ApiError } from './api';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -103,7 +103,9 @@ export const configApi = {
   /** The project board. project: an id, 'none' (cards with no project), or leave it out for every card. */
   board: (project?: string) => req<{ cards: BoardCard[] }>('GET', `/board${project ? `?project=${encodeURIComponent(project)}` : ''}`),
   addCard: (c: { title: string; note?: string; stage?: BoardStage; projectId?: string | null; botId?: string | null }) => req<{ card: BoardCard }>('POST', '/board', c),
-  updateCard: (id: string, c: Partial<Pick<BoardCard, 'title' | 'note' | 'stage' | 'projectId' | 'botId' | 'position'>>) => req<{ card: BoardCard }>('PATCH', `/board/${id}`, c),
+  /** Each bot's performance review from the board's history over the last `days` days. */
+  reviews: (days = 30) => req<{ since: number; days: number; bots: BotReview[] }>('GET', `/board/reviews?days=${days}`),
+  updateCard: (id: string, c: Partial<Pick<BoardCard, 'title' | 'note' | 'stage' | 'projectId' | 'botId' | 'position'>> & { reason?: string }) => req<{ card: BoardCard }>('PATCH', `/board/${id}`, c),
   deleteCard: (id: string) => req<{ ok: true }>('DELETE', `/board/${id}`),
   /** Hands the card to its bot and moves it to In progress. */
   startCard: (id: string) => req<{ ok: true; botId: string; card: BoardCard }>('POST', `/board/${id}/start`),
