@@ -54,3 +54,24 @@ test('a gh that is missing or quits early is reported, not hung on', async () =>
   await assert.rejects(pb, /error connecting/);
   assert.equal(D.deviceStatus().state, 'error');
 });
+
+test('a cancelled sign-in stays idle when gh exits afterwards, and per-person sign-ins are kept apart', async () => {
+  const { EventEmitter } = await import('node:events');
+  const mk = () => {
+    const proc: any = new EventEmitter();
+    proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter(); proc.stdin = { write() {} };
+    proc.kill = () => setImmediate(() => proc.emit('exit', 1));
+    let env: any = null;
+    const spawn = (_c: string, _a: string[], o: any) => { env = o.env; setImmediate(() => proc.stdout.emit('data', Buffer.from('First copy your one-time code: WXYZ-9876\n'))); return proc; };
+    return { proc, spawn, env: () => env };
+  };
+  const a = mk();
+  const code = await D.startDeviceLoginFor('user:usr_a', { GH_CONFIG_DIR: '/tmp/gh-a' }, a.spawn as any);
+  assert.equal(code.code, 'WXYZ-9876');
+  assert.equal(a.env().GH_CONFIG_DIR, '/tmp/gh-a', "this person's own gh folder");
+  assert.equal(D.deviceStatus('user:usr_a').state, 'waiting');
+  assert.equal(D.deviceStatus('user:usr_b').state, 'idle', 'another person is not affected');
+  D.cancelDeviceLogin('user:usr_a');
+  await new Promise((r) => setTimeout(r, 20)); // gh exits non-zero after the kill
+  assert.deepEqual(D.deviceStatus('user:usr_a'), { state: 'idle' });
+});

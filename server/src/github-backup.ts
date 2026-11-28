@@ -1,0 +1,405 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { Cron } from 'croner';
+import { db, now } from './db.js';
+import { env } from './env.js';
+import { banksForUser, bankById } from './memory-banks.js';
+import { exportBanks, looksSecret, safeName } from './obsidian.js';
+import { cancelDeviceLogin, deviceStatus, startDeviceLoginFor, type DeviceState } from './github-device.js';
+
+/**
+ * Backups of each person's bots to a private GitHub repo in the person's own GitHub account (one repo per person,
+ * one folder per bot): every bot's settings and instructions, memories, skills and chat threads, plus the Hindsight
+ * memory banks as linked notes (the same export as the Obsidian vault, so the repo opens in Obsidian too).
+ *
+ * The person signs in to GitHub with gh's device code (github.com/login/device), into a gh config folder of their
+ * own; git pushes through `gh auth git-credential` from that folder, so Bot HQ never reads the token. Pushes run on
+ * a schedule the person picks (off, hourly, daily, weekly) or on demand. The repo must be private: a public one is
+ * refused, never pushed to. Push only, for now: nothing is read back from the repo.
+ */
+
+export type Schedule = 'off' | 'hourly' | 'daily' | 'weekly';
+export interface Include { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean }
+export interface BackupConfig { repo: string; schedule: Schedule; hour: number; weekday: number; timezone: string; include: Include }
+export interface BackupStatus {
+  connected: string | null;
+  device: DeviceState;
+  config: BackupConfig;
+  repoUrl: string | null;
+  running: boolean;
+  nextAt: number | null;
+  last: { at: number; status: 'ok' | 'unchanged' | 'error'; error: string | null; commit: string | null; files: number; note: string | null } | null;
+}
+
+export class BackupError extends Error {
+  constructor(message: string, readonly status: 400 | 404 | 409 = 400) { super(message); }
+}
+
+export const DEFAULT_REPO = 'bothq-backup';
+const DEFAULT_INCLUDE: Include = { memory: true, hindsight: true, threads: true, skills: true };
+/** Most chat messages written per bot (the newest). */
+const MAX_MESSAGES = 20_000;
+const WITHHELD = '[withheld: looked like a key or token]';
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS github_backups (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  repo TEXT NOT NULL DEFAULT '${DEFAULT_REPO}',
+  schedule TEXT NOT NULL DEFAULT 'off',
+  hour INTEGER NOT NULL DEFAULT 2,
+  weekday INTEGER NOT NULL DEFAULT 0,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  include TEXT NOT NULL DEFAULT '{}',
+  account TEXT,
+  last_at INTEGER,
+  last_status TEXT,
+  last_error TEXT,
+  last_commit TEXT,
+  last_files INTEGER,
+  last_note TEXT
+);
+`);
+
+// ---------- where things live ----------
+
+const safeId = (userId: string) => {
+  if (!/^[\w-]{1,64}$/.test(userId)) throw new BackupError('Bad account id.');
+  return userId;
+};
+const baseDir = () => process.env.GITHUB_BACKUP_DIR || path.join(path.dirname(path.resolve(env.dbPath)), 'github-backups');
+export const ghDir = (userId: string) => path.join(baseDir(), safeId(userId), 'gh');
+export const repoDir = (userId: string) => path.join(baseDir(), safeId(userId), 'repo');
+const ghEnv = (userId: string): Record<string, string> => ({ GH_CONFIG_DIR: ghDir(userId), GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
+
+// ---------- running gh and git (swappable in tests) ----------
+
+export interface RunResult { code: number; stdout: string; stderr: string }
+export type Runner = (cmd: string, args: string[], opts: { cwd?: string; env: Record<string, string> }) => Promise<RunResult>;
+const realRunner: Runner = (cmd, args, opts) => new Promise((resolve) => {
+  execFile(cmd, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0, stdout: String(stdout), stderr: String(stderr || (err && !(err as any).code ? err.message : '')) });
+  });
+});
+let runner: Runner = realRunner;
+export function setRunnerForTests(r: Runner | null) { runner = r ?? realRunner; }
+let hindsightExport: typeof exportBanks = exportBanks;
+export function setHindsightExportForTests(f: typeof exportBanks | null) { hindsightExport = f ?? exportBanks; }
+
+/** git with the person's GitHub sign-in as its only credential helper. */
+const git = (userId: string, args: string[], cwd?: string, extra: Record<string, string> = {}) =>
+  runner('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', ...args], { cwd, env: { ...ghEnv(userId), ...extra } });
+const gh = (userId: string, args: string[]) => runner('gh', args, { env: ghEnv(userId) });
+const firstLine = (r: RunResult) => (r.stderr || r.stdout).trim().split('\n').filter(Boolean).pop()?.slice(0, 200) ?? '';
+
+// ---------- settings ----------
+
+function row(userId: string): any {
+  return db.prepare('SELECT * FROM github_backups WHERE user_id=?').get(userId);
+}
+
+export function getConfig(userId: string): BackupConfig {
+  const r = row(userId);
+  let include = DEFAULT_INCLUDE;
+  try { include = { ...DEFAULT_INCLUDE, ...(r?.include ? JSON.parse(r.include) : {}) }; } catch { /* default */ }
+  return { repo: r?.repo ?? DEFAULT_REPO, schedule: (r?.schedule ?? 'off') as Schedule, hour: r?.hour ?? 2, weekday: r?.weekday ?? 0, timezone: r?.timezone ?? 'UTC', include };
+}
+
+const validTz = (tz: string) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
+
+export function saveConfig(userId: string, input: Partial<Record<keyof BackupConfig, unknown>>): BackupConfig {
+  const cur = getConfig(userId);
+  const next: BackupConfig = { ...cur, include: { ...cur.include } };
+  if (input.repo !== undefined) {
+    const repo = String(input.repo).trim();
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo) || /^\.+$/.test(repo)) throw new BackupError('A repo name uses letters, numbers, dots, dashes and underscores (up to 100).');
+    next.repo = repo;
+  }
+  if (input.schedule !== undefined) {
+    if (!['off', 'hourly', 'daily', 'weekly'].includes(String(input.schedule))) throw new BackupError('Pick off, hourly, daily or weekly.');
+    next.schedule = input.schedule as Schedule;
+  }
+  if (input.hour !== undefined) {
+    const h = Number(input.hour);
+    if (!Number.isInteger(h) || h < 0 || h > 23) throw new BackupError('The hour is 0-23.');
+    next.hour = h;
+  }
+  if (input.weekday !== undefined) {
+    const d = Number(input.weekday);
+    if (!Number.isInteger(d) || d < 0 || d > 6) throw new BackupError('The weekday is 0 (Sunday) to 6.');
+    next.weekday = d;
+  }
+  if (input.timezone !== undefined) {
+    const tz = String(input.timezone);
+    if (!validTz(tz)) throw new BackupError('Unknown time zone.');
+    next.timezone = tz;
+  }
+  if (input.include !== undefined && input.include && typeof input.include === 'object') {
+    for (const k of Object.keys(DEFAULT_INCLUDE) as (keyof Include)[]) {
+      const v = (input.include as Record<string, unknown>)[k];
+      if (typeof v === 'boolean') next.include[k] = v;
+    }
+  }
+  db.prepare(`INSERT INTO github_backups(user_id, repo, schedule, hour, weekday, timezone, include) VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET repo=excluded.repo, schedule=excluded.schedule, hour=excluded.hour, weekday=excluded.weekday, timezone=excluded.timezone, include=excluded.include`)
+    .run(userId, next.repo, next.schedule, next.hour, next.weekday, next.timezone, JSON.stringify(next.include));
+  // A different repo starts from a fresh local copy.
+  if (next.repo !== cur.repo) fs.rmSync(repoDir(userId), { recursive: true, force: true });
+  reschedule(userId);
+  return next;
+}
+
+/** The cron expression for a schedule (minute 0 of the chosen hour), or null when it is off. */
+export function cronFor(c: Pick<BackupConfig, 'schedule' | 'hour' | 'weekday'>): string | null {
+  if (c.schedule === 'hourly') return '0 * * * *';
+  if (c.schedule === 'daily') return `0 ${c.hour} * * *`;
+  if (c.schedule === 'weekly') return `0 ${c.hour} * * ${c.weekday}`;
+  return null;
+}
+
+// ---------- GitHub account ----------
+
+export function connect(userId: string) {
+  fs.mkdirSync(ghDir(userId), { recursive: true, mode: 0o700 });
+  return startDeviceLoginFor(`user:${userId}`, ghEnv(userId));
+}
+
+export function cancelConnect(userId: string) { cancelDeviceLogin(`user:${userId}`); }
+
+/** The signed-in GitHub login and numeric id, or null when this person has not connected GitHub. */
+export async function account(userId: string): Promise<{ login: string; id: string } | null> {
+  if (!fs.existsSync(ghDir(userId))) return null;
+  const r = await gh(userId, ['api', 'user', '--jq', '.login + " " + (.id|tostring)']);
+  if (r.code !== 0) return null;
+  const [login, id] = r.stdout.trim().split(/\s+/);
+  if (!login || !/^[A-Za-z0-9-]{1,39}$/.test(login)) return null;
+  const was = row(userId)?.account ?? null;
+  db.prepare('INSERT INTO github_backups(user_id, account) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET account=excluded.account').run(userId, login);
+  // Just connected: a schedule picked beforehand starts now.
+  if (was !== login) reschedule(userId);
+  return { login, id: id ?? '' };
+}
+
+export async function disconnect(userId: string) {
+  cancelConnect(userId);
+  await gh(userId, ['auth', 'logout', '--hostname', 'github.com']).catch(() => null);
+  fs.rmSync(path.join(baseDir(), safeId(userId)), { recursive: true, force: true });
+  db.prepare('UPDATE github_backups SET account=NULL, schedule=? WHERE user_id=?').run('off', userId);
+  reschedule(userId);
+}
+
+// ---------- what goes in the repo ----------
+
+const redact = (text: string) => text.split('\n').map((l) => (looksSecret(l) ? WITHHELD : l)).join('\n');
+const iso = (t: number) => new Date(t).toISOString();
+const day = (t: number) => iso(t).slice(0, 16).replace('T', ' ');
+
+/**
+ * The files for every bot, keyed by path under the repo: bots/<name>/bot.md, memories.md, skills/<name>.md and
+ * threads/<YYYY-MM>.md. Folder names come from bot names (an id piece is added when two clean up the same).
+ * Anything that looks like a key or token is withheld line by line.
+ */
+export function botFiles(userId: string, include: Include): Map<string, string> {
+  const out = new Map<string, string>();
+  const bots = db.prepare("SELECT * FROM bots WHERE user_id=? ORDER BY created_at").all(userId) as any[];
+  const used = new Set<string>();
+  for (const b of bots) {
+    if (b.hidden) continue;
+    let folder = safeName(b.name);
+    if (used.has(folder.toLowerCase())) folder = `${folder} (${String(b.id).replace(/[^A-Za-z0-9]/g, '').slice(-6)})`;
+    used.add(folder.toLowerCase());
+    const dir = `bots/${folder}`;
+    const kind = b.kind === 'team' ? 'team' : 'bot';
+    out.set(`${dir}/bot.md`, [
+      '---', `id: ${b.id}`, `kind: ${kind}`, `name: ${JSON.stringify(b.name)}`, `label: ${JSON.stringify(b.label ?? '')}`,
+      `engine: ${b.harness ?? 'hermes'}`, ...(b.model ? [`model: ${JSON.stringify(b.model)}`] : []), `effort: ${b.effort ?? 'medium'}`, '---', '',
+      `# ${b.name}`, '', b.description ? `${redact(b.description)}\n` : '', '## Instructions', '', redact(b.instructions || '(none)'), '',
+    ].join('\n'));
+
+    if (include.memory) {
+      const mems = db.prepare('SELECT text, created_at FROM memories WHERE bot_id=? ORDER BY created_at').all(b.id) as any[];
+      out.set(`${dir}/memories.md`, [`# What ${b.name} remembers`, '', ...(mems.length ? mems.map((m) => `- ${redact(String(m.text)).replace(/\n+/g, ' ')} (${iso(m.created_at).slice(0, 10)})`) : ['(nothing yet)']), ''].join('\n'));
+    }
+    if (include.skills) {
+      const skills = db.prepare('SELECT * FROM skills WHERE bot_id=? ORDER BY name').all(b.id) as any[];
+      const names = new Set<string>();
+      for (const s of skills) {
+        let name = safeName(s.name);
+        if (names.has(name.toLowerCase())) name = `${name} (${String(s.id).slice(-6)})`;
+        names.add(name.toLowerCase());
+        out.set(`${dir}/skills/${name}.md`, ['---', `name: ${JSON.stringify(s.name)}`, ...(s.description ? [`description: ${JSON.stringify(s.description)}`] : []), '---', '', redact(String(s.body)), ''].join('\n'));
+      }
+    }
+    if (include.threads) {
+      const rows = (db.prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND kind='message' ORDER BY created_at DESC, seq DESC LIMIT ?").all(b.id, MAX_MESSAGES) as any[]).reverse();
+      const byMonth = new Map<string, string[]>();
+      for (const r of rows) {
+        let m: any;
+        try { m = JSON.parse(r.body); } catch { continue; }
+        const text = typeof m?.text === 'string' ? m.text.trim() : '';
+        if (!text) continue;
+        const who = m.role === 'user' ? (m.author || 'You') : m.role === 'assistant' ? (m.author || b.name) : (m.author || m.role || 'Note');
+        const month = iso(r.created_at).slice(0, 7);
+        (byMonth.get(month) ?? byMonth.set(month, []).get(month)!).push(`### ${day(r.created_at)} · ${who}\n\n${redact(text)}\n`);
+      }
+      for (const [month, parts] of byMonth) out.set(`${dir}/threads/${month}.md`, [`# ${b.name}: ${month}`, '', ...parts].join('\n'));
+    }
+  }
+  return out;
+}
+
+function readme(login: string, cfg: BackupConfig): string {
+  const what = [cfg.include.memory && 'memories', cfg.include.skills && 'skills', cfg.include.threads && 'chat threads', cfg.include.hindsight && 'Hindsight memory banks'].filter(Boolean).join(', ');
+  return [
+    '# Bot HQ backup', '',
+    `Backups of ${login}'s bots from Bot HQ: each bot's settings and instructions, ${what}.`, '',
+    '- `bots/<bot>/` one folder per bot (and team): `bot.md`, `memories.md`, `skills/`, `threads/<month>.md`',
+    '- `Memory/` the Hindsight banks as linked notes (open the repo as an Obsidian vault to browse them)', '',
+    'Written by Bot HQ on each backup; edits to these files are overwritten. Lines that looked like a key or token are withheld.', '',
+  ].join('\n');
+}
+
+// ---------- the backup ----------
+
+const running = new Set<string>();
+
+function setLast(userId: string, status: 'ok' | 'unchanged' | 'error', fields: { error?: string | null; commit?: string | null; files?: number; note?: string | null }) {
+  db.prepare(`INSERT INTO github_backups(user_id, last_at, last_status, last_error, last_commit, last_files, last_note) VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET last_at=excluded.last_at, last_status=excluded.last_status, last_error=excluded.last_error, last_commit=COALESCE(excluded.last_commit, github_backups.last_commit), last_files=excluded.last_files, last_note=excluded.last_note`)
+    .run(userId, now(), status, fields.error ?? null, fields.commit ?? null, fields.files ?? 0, fields.note ?? null);
+}
+
+/** Writes the files under `root`, replacing what is under bots/ (so deleted bots and skills disappear). */
+function writeTree(root: string, files: Map<string, string>) {
+  fs.rmSync(path.join(root, 'bots'), { recursive: true, force: true });
+  for (const [rel, text] of files) {
+    const file = path.join(root, ...rel.split('/'));
+    if (!path.resolve(file).startsWith(path.resolve(root) + path.sep)) continue; // never outside the repo
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+}
+
+/** One backup now: make sure the private repo exists, write the files, commit and push. Never two at once per person. */
+export async function runBackup(userId: string): Promise<NonNullable<BackupStatus['last']>> {
+  if (running.has(userId)) throw new BackupError('A backup is already running.', 409);
+  running.add(userId);
+  try {
+    const cfg = getConfig(userId);
+    const who = await account(userId);
+    if (!who) throw new BackupError('Connect GitHub first.', 409);
+    const full = `${who.login}/${cfg.repo}`;
+
+    // The repo: created private if missing; never pushed to when it is public.
+    const view = await gh(userId, ['repo', 'view', full, '--json', 'isPrivate,url']);
+    if (view.code !== 0) {
+      if (!/could not resolve|not found|404/i.test(view.stderr + view.stdout)) throw new BackupError(`GitHub: ${firstLine(view)}`);
+      const made = await gh(userId, ['repo', 'create', full, '--private', '--description', 'Bot HQ backup: bot memory, Hindsight, threads and skills']);
+      if (made.code !== 0) throw new BackupError(`Could not create ${full}: ${firstLine(made)}`);
+    } else {
+      let info: any = null;
+      try { info = JSON.parse(view.stdout); } catch { /* checked below */ }
+      if (!info || info.isPrivate !== true) throw new BackupError(`${full} is public. Backups only go to a private repo: make it private on GitHub or pick another name.`, 409);
+    }
+
+    // The local copy, on top of whatever is on GitHub (so edits made there don't block the push).
+    const dir = repoDir(userId);
+    const url = `https://github.com/${full}.git`;
+    if (!fs.existsSync(path.join(dir, '.git'))) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      for (const args of [['init', '-q', '-b', 'main'], ['remote', 'add', 'origin', url]]) {
+        const r = await git(userId, args, dir);
+        if (r.code !== 0) throw new BackupError(`git ${args[0]}: ${firstLine(r)}`);
+      }
+    } else {
+      await git(userId, ['remote', 'set-url', 'origin', url], dir);
+    }
+    const fetched = await git(userId, ['fetch', '-q', 'origin', 'main'], dir);
+    if (fetched.code === 0) {
+      const reset = await git(userId, ['reset', '-q', '--hard', 'FETCH_HEAD'], dir);
+      if (reset.code !== 0) throw new BackupError(`git reset: ${firstLine(reset)}`);
+    } else if (!/couldn't find remote ref|could not find remote ref|no such ref/i.test(fetched.stderr)) {
+      throw new BackupError(`Could not read ${full}: ${firstLine(fetched)}`);
+    } // else: a new, empty repo.
+
+    const files = botFiles(userId, cfg.include);
+    files.set('README.md', readme(who.login, cfg));
+    writeTree(dir, files);
+    let note: string | null = null;
+    if (cfg.include.hindsight) {
+      try {
+        const banks = banksForUser(userId).map((b) => bankById(userId, b.id)).filter((b): b is NonNullable<typeof b> => !!b);
+        const res = await hindsightExport(dir, userId, banks);
+        const unreadable = res.banks.reduce((n, b) => n + b.unreadable, 0);
+        if (unreadable) note = `${unreadable} Hindsight entit${unreadable === 1 ? 'y' : 'ies'} could not be read; their last copy was kept.`;
+      } catch (e: any) {
+        note = `Hindsight could not be read (${String(e?.message ?? e).slice(0, 120)}); the rest was backed up.`;
+      }
+    } else {
+      fs.rmSync(path.join(dir, 'Memory'), { recursive: true, force: true });
+    }
+
+    const add = await git(userId, ['add', '-A'], dir);
+    if (add.code !== 0) throw new BackupError(`git add: ${firstLine(add)}`);
+    const diff = await git(userId, ['diff', '--cached', '--quiet'], dir);
+    if (diff.code === 0) {
+      const last = { at: now(), status: 'unchanged' as const, error: null, commit: null, files: files.size, note };
+      setLast(userId, 'unchanged', last);
+      return last;
+    }
+    const author = { GIT_AUTHOR_NAME: who.login, GIT_AUTHOR_EMAIL: `${who.id ? `${who.id}+` : ''}${who.login}@users.noreply.github.com` };
+    const commit = await git(userId, ['commit', '-q', '-m', `Bot HQ backup ${iso(now()).slice(0, 16).replace('T', ' ')} UTC`], dir, { ...author, GIT_COMMITTER_NAME: author.GIT_AUTHOR_NAME, GIT_COMMITTER_EMAIL: author.GIT_AUTHOR_EMAIL });
+    if (commit.code !== 0) throw new BackupError(`git commit: ${firstLine(commit)}`);
+    const push = await git(userId, ['push', '-q', 'origin', 'HEAD:main'], dir);
+    if (push.code !== 0) throw new BackupError(`Push to ${full} failed: ${firstLine(push)}`);
+    const sha = (await git(userId, ['rev-parse', '--short', 'HEAD'], dir)).stdout.trim() || null;
+    const last = { at: now(), status: 'ok' as const, error: null, commit: sha, files: files.size, note };
+    setLast(userId, 'ok', last);
+    return last;
+  } catch (e: any) {
+    const error = e instanceof BackupError ? e.message : `Backup failed: ${String(e?.message ?? e).slice(0, 200)}`;
+    if (!(e instanceof BackupError && e.status === 409 && /already running/.test(e.message))) setLast(userId, 'error', { error });
+    throw e instanceof BackupError ? e : new BackupError(error);
+  } finally {
+    running.delete(userId);
+  }
+}
+
+export async function status(userId: string): Promise<BackupStatus> {
+  const cfg = getConfig(userId);
+  const who = await account(userId).catch(() => null);
+  const r = row(userId);
+  return {
+    connected: who?.login ?? null,
+    device: deviceStatus(`user:${userId}`),
+    config: cfg,
+    repoUrl: who ? `https://github.com/${who.login}/${cfg.repo}` : null,
+    running: running.has(userId),
+    nextAt: jobs.get(userId)?.nextRun()?.getTime() ?? null,
+    last: r?.last_at ? { at: r.last_at, status: r.last_status, error: r.last_error, commit: r.last_commit, files: r.last_files ?? 0, note: r.last_note } : null,
+  };
+}
+
+// ---------- the schedule ----------
+
+const jobs = new Map<string, Cron>();
+
+export function reschedule(userId: string) {
+  jobs.get(userId)?.stop();
+  jobs.delete(userId);
+  const r = row(userId);
+  const cfg = getConfig(userId);
+  const expr = cronFor(cfg);
+  if (!expr || !r?.account) return;
+  jobs.set(userId, new Cron(expr, { timezone: cfg.timezone, protect: true }, () => {
+    runBackup(userId).catch((e) => console.warn(`[backup] ${userId}: ${e?.message ?? e}`));
+  }));
+}
+
+/** On server start: schedule every person who has backups turned on. */
+export function startBackupSchedules() {
+  const users = db.prepare("SELECT user_id FROM github_backups WHERE schedule <> 'off' AND account IS NOT NULL").all() as { user_id: string }[];
+  for (const u of users) reschedule(u.user_id);
+  if (users.length) console.log(`[backup] scheduled ${users.length}`);
+}

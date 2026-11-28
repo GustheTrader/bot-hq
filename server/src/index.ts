@@ -20,6 +20,8 @@ import { roomsApi } from './routes-rooms.js';
 import { revoptApi } from './routes-revopt.js';
 import { projectsApi } from './routes-projects.js';
 import { boardApi } from './routes-board.js';
+import { backupsApi } from './routes-backups.js';
+import { startBackupSchedules } from './github-backup.js';
 import { spacesApi } from './routes-spaces.js';
 import { launchApi } from './routes-launch.js';
 import { enqueue, expireStaleApprovals } from './agent/loop.js';
@@ -64,6 +66,7 @@ app.route('/api/rooms', roomsApi);
 app.route('/api/revopt', revoptApi);
 app.route('/api/projects', projectsApi);
 app.route('/api/board', boardApi);
+app.route('/api/backups', backupsApi);
 app.route('/api/spaces', spacesApi);
 app.route('/api/launch', launchApi);
 app.route('/api/workspace', workspaceApi);
@@ -87,6 +90,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   void initTriggers(enqueue);
   startObsidianSync(); // only when OBSIDIAN_VAULT and OBSIDIAN_SYNC_MINUTES are set
   startMemoryRetry(); // retries team-memory saves Hindsight could not take
+  startBackupSchedules(); // each person's GitHub backup schedule
 initProactive(enqueue);
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
 startIdleWatcher();
