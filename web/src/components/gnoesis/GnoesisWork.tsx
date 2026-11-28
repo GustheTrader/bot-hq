@@ -167,7 +167,7 @@ export function GnoesisWork() {
           <button type="button" className="gw-back" onClick={back} title="Back to Bot HQ">
             <GwIcon name="back" size={14} /> Bot HQ
           </button>
-          <button type="button" className="gw-popout" onClick={() => popOut()} aria-label="Pop out this page" title="Pop out this page into its own window (⇧⌘O)">
+          <button type="button" className="gw-popout" onClick={() => popOut()} aria-label="Pop out this page" title="Pop out this page into its own window (⇧⌘O / Ctrl+Shift+O)">
             <PopOutIcon />
           </button>
         </div>

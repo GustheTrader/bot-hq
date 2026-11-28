@@ -69,4 +69,4 @@
 .account__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Pop-out windows (lib/popout.ts): just the one view, without either sidebar. */
-.is-popout .sidebar, .is-popout .gw-side { display: none; }
+.is-popout .sidebar, .is-popout .gw-side, .is-popout .details { display: none; }

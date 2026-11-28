@@ -32,14 +32,17 @@ function Shell() {
   const view = useConfigUI((s) => s.view);
   const { needs } = useActiveBotCount();
   // In a pop-out window the title names what it shows, so windows on other monitors are easy to tell apart.
-  const popTitle = useStore(() => (isPopout ? targetName(currentTarget()) : '')); // re-read on any change, so bot names fill in once loaded
+  // Read on any store change (bot names fill in once loaded) and when the Work page changes.
+  const workTab = useConfigUI((s) => s.workTab);
+  const storeTitle = useStore(() => (isPopout ? targetName(currentTarget()) : ''));
+  const popTitle = isPopout ? targetName(currentTarget()) || storeTitle : '';
 
   // "(2) GnoesisBots" in the tab title: a bot waiting on you is visible even from another tab.
   useEffect(() => {
     const base = isPopout ? `${popTitle} · GnoesisBots` : 'GnoesisBots';
     document.title = needs > 0 ? `(${needs}) ${base}` : base;
     return () => { document.title = base; };
-  }, [needs, popTitle, view]);
+  }, [needs, popTitle, view, workTab]);
 
   useEffect(() => {
     applyPopoutTarget();

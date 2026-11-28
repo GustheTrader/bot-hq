@@ -93,7 +93,7 @@ export function Sidebar() {
               <button type="button" className="icon-btn" onClick={() => setModal('create')} aria-label="New Bot" title="New Bot">
                 <Icon name="plus" opacity={0.66} />
               </button>
-              <button type="button" className="icon-btn" onClick={() => popOut()} aria-label="Pop out this view" title="Pop out this view into its own window (⇧⌘O)">
+              <button type="button" className="icon-btn" onClick={() => popOut()} aria-label="Pop out this view" title="Pop out this view into its own window (⇧⌘O / Ctrl+Shift+O)">
                 <PopOutIcon />
               </button>
             </>

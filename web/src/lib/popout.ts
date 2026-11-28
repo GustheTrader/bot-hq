@@ -4,7 +4,8 @@ import { useStore } from '../store';
 /**
  * Pop-out windows: any view (a tool, a GnoesisWork page, a bot's chat) opens in its own browser window for a
  * second monitor. The window loads the same app with ?popout=1&view=…[&tab=…][&bot=…]; it shares the sign-in
- * cookie, so it gets the same live updates, and shows just that view without the sidebar.
+ * cookie, so it gets the same live updates, and shows just that view without the sidebars or details panel.
+ * It never saves UI state to browser storage (see store.ts), so the main window keeps its own.
  */
 
 type View = ReturnType<typeof useConfigUI.getState>['view'];
@@ -70,5 +71,4 @@ export function applyPopoutTarget() {
   const ui = useConfigUI.getState();
   ui.setView(t.view);
   if (t.view === 'tasks') ui.setWorkTab(t.tab ?? 'launch');
-  useStore.getState().set({ sidebarCollapsed: false });
 }
