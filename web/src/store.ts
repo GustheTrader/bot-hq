@@ -173,6 +173,8 @@ export const useStore = create<State>((set, get) => ({
         return;
       case 'roster':
         s.loadBots().catch(console.error);
+        // Also tells open views (the org chart) that team members or roles changed.
+        window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));
         return;
       case 'bot': {
         const exists = s.bots.some((b) => b.id === ev.bot.id);
@@ -188,6 +190,7 @@ export const useStore = create<State>((set, get) => ({
         if (s.routines[ev.botId] || ev.botId === s.selectedBotId) s.loadRoutines(ev.botId).catch(console.error);
         return;
       case 'tasks':
+      case 'board':
       case 'memories':
         // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings).
         window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));

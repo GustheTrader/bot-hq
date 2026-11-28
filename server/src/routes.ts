@@ -349,6 +349,7 @@ api.delete('/bots/:id', async (c) => {
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
   db.prepare('DELETE FROM bots WHERE id=?').run(b.id);
   hub.emit(c.get('user').id, { type: 'roster' });
+  hub.emit(c.get('user').id, { type: 'board' }); // its cards are now unassigned
   return c.json({ ok: true });
 });
 
