@@ -15,7 +15,6 @@ import { useAttention } from '../work/attention';
 import { WorktreesPanel } from './WorktreesPanel';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { GitHubPanel } from './GitHubPanel';
-import { ProjectBoard } from './ProjectBoard';
 import { OrgChart } from './OrgChart';
 import { PillarsPage } from './PillarsPage';
 import { PerformancePage } from './PerformancePage';
@@ -32,7 +31,6 @@ const PATHS: Record<string, ReactNode> = {
   file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
   github: <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />,
   monitor: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>,
-  board: <><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="9.5" y="4" width="5" height="11" rx="1.5" /><rect x="16" y="4" width="5" height="7" rx="1.5" /></>,
   org: <><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" /><path d="M12 8v4M6 16v-4h12v4" /></>,
   chart: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   pillars: <path d="M3 21h18M4 10h16M12 3l9 7H3zM6 10v11M10 10v11M14 10v11M18 10v11" />,
@@ -48,7 +46,7 @@ export function GwIcon({ name, size = 16 }: { name: keyof typeof PATHS; size?: n
 }
 
 const TITLES: Record<WorkTab, string> = {
-  launch: '', attention: 'Needs attention', all: 'All work', board: 'Board', org: 'Org chart', performance: 'Performance reviews', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
+  launch: '', attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance reviews', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
 };
 
 /** History: bots' conversations, most recent first, the way Claude lists recent chats. */
@@ -128,7 +126,7 @@ function ComputerEntry() {
 
 /**
  * GnoesisWork: the full-page Work view, laid out like the Claude desktop app. A sidebar (new work, search,
- * what needs you, all work, the board, the org chart, the four pillars, projects, worktrees, artifacts, and the history of conversations) and one main area:
+ * what needs you, all work, the org chart, performance, the four pillars, projects, worktrees, artifacts, and the history of conversations) and one main area:
  * the centred composer, a section, or a bot's chat opened in place. "Bot HQ" in the corner goes back.
  */
 export function GnoesisWork() {
@@ -148,7 +146,6 @@ export function GnoesisWork() {
   const nav: { id: WorkTab; label: string; icon: keyof typeof PATHS; count?: number }[] = [
     { id: 'attention', label: 'Needs attention', icon: 'alert', count: attention.total },
     { id: 'all', label: 'All work', icon: 'list' },
-    { id: 'board', label: 'Board', icon: 'board' },
     { id: 'org', label: 'Org chart', icon: 'org' },
     { id: 'performance', label: 'Performance', icon: 'chart' },
     { id: 'pillars', label: 'Four pillars', icon: 'pillars' },
@@ -194,9 +191,9 @@ export function GnoesisWork() {
       <main className={`gw-main${tab === 'chat' ? ' gw-main--chat' : ''}${tab === 'launch' ? ' gw-main--home' : ''}`}>
         {tab === 'chat' ? <ChatView /> : (
           <div className="gw-scroll">
-            <div className={`gw-page${tab === 'board' || tab === 'org' || tab === 'performance' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
+            <div className={`gw-page${tab === 'org' || tab === 'performance' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
               {TITLES[tab] && <h1 className="gw-title">{TITLES[tab]}</h1>}
-              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <AllWork /> : tab === 'board' ? <ProjectBoard /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
+              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <AllWork /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
             </div>
           </div>
         )}
