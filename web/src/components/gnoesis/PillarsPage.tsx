@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useConfigUI, type AppSection, type WorkTab } from '../../configStore';
 
 type Status = 'live' | 'partial' | 'planned';
-type Go = { tab: WorkTab } | { view: 'teams' | 'tasks' } | { settings: AppSection };
+type Go = { tab: WorkTab } | { view: 'teams' | 'tasks' | 'hq' } | { settings: AppSection };
 interface Item { text: string; status: Status; how: string; go?: Go; goLabel?: string }
 interface Pillar { id: string; title: string; motto: string; forWhom: string; icon: 'tasks' | 'org' | 'book' | 'chip'; items: Item[] }
 
@@ -15,7 +15,7 @@ export const PILLARS: Pillar[] = [
   {
     id: 'tasks', title: 'Agentic Task Manager', motto: 'Declare intent. Agents work. You verify the output.', forWhom: 'Everyone, daily', icon: 'tasks',
     items: [
-      { text: 'Tasks, approvals & review gates', status: 'live', how: 'The project board: bots hand cards to Review and only you approve them to Done. Actions in apps connected through Composio can ask first; Bot HQ’s own tools (Macro, Build-flow, leads) don’t.', go: { tab: 'board' }, goLabel: 'Board' },
+      { text: 'Tasks, approvals & review gates', status: 'live', how: 'The project board: bots hand cards to Review and only you approve them to Done. Actions in apps connected through Composio can ask first; Bot HQ’s own tools (Macro, Build-flow, leads) don’t.', go: { view: 'hq' }, goLabel: 'Board in HQ activity' },
       { text: 'Proactive agent coworkers', status: 'live', how: 'Check-ins and event triggers start bots on their own; what needs you is collected in one place.', go: { tab: 'attention' }, goLabel: 'Needs attention' },
       { text: 'Auditable routines & workflows', status: 'live', how: 'Scheduled and event routines per bot; every run is kept in the bot’s chat with its tool calls.', go: { tab: 'all' }, goLabel: 'All work' },
       { text: 'Verify from diffs, screenshots & tests', status: 'partial', how: 'Worktrees, GitHub and artifacts, plus each bot’s live screen. Not yet attached to the card itself.', go: { tab: 'worktrees' }, goLabel: 'Worktrees' },
