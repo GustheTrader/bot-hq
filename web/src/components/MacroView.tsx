@@ -48,12 +48,15 @@ export function MacroView() {
 
   return (
     <main className="chat gtm">
+      {/* Three zones: brand and search on the left, Macro's sections in the middle, actions on the right. */}
       <header className="gtm__bar">
-        <div className="gtm__brand"><span className="gtm__title">GTM</span><span className="gtm__by">Macro</span></div>
-        <form className="gtm__search" onSubmit={(e) => { e.preventDefault(); setSel(null); setQuery(q.trim()); }}>
-          <input className="text-input" type="search" placeholder="Search Macro: people, companies, email…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search Macro" />
-        </form>
-        <div className="segmented" role="tablist" aria-label="What to list">
+        <div className="gtm__left">
+          <div className="gtm__brand"><span className="gtm__title">GTM</span><span className="gtm__by">Macro</span></div>
+          <form className="gtm__search" onSubmit={(e) => { e.preventDefault(); setSel(null); setQuery(q.trim()); }}>
+            <input className="text-input" type="search" placeholder="Search Macro: people, companies, email…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search Macro" />
+          </form>
+        </div>
+        <div className="gtm__tabs" role="tablist" aria-label="What to list">
           {(['inbox', 'companies', 'contacts'] as const).map((t) => (
             <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? 'is-active' : ''} onClick={() => setTab(t)}>
               {t === 'inbox' ? 'Inbox' : t === 'companies' ? 'Companies' : 'Contacts'}
@@ -61,8 +64,10 @@ export function MacroView() {
             </button>
           ))}
         </div>
-        <button type="button" className="link-btn link-btn--small" onClick={() => load(true)} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
-        <a className="btn btn--secondary btn--sm" href={MACRO_APP} target="_blank" rel="noreferrer noopener">Open Macro</a>
+        <div className="gtm__actions">
+          <button type="button" className="link-btn link-btn--small" onClick={() => load(true)} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
+          <a className="btn btn--secondary btn--sm" href={MACRO_APP} target="_blank" rel="noreferrer noopener">Open Macro</a>
+        </div>
       </header>
 
       {data && !data.crm && (
