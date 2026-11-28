@@ -265,3 +265,15 @@
 .models__excluded summary::-webkit-details-marker { display: none; }
 .models__excluded summary::before { content: '▸ '; }
 .models__excluded[open] summary::before { content: '▾ '; }
+
+/* Settings → Backups (components/config/BackupsSection.tsx) */
+.bk-code { margin: 8px 0 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 26px; font-weight: 600; letter-spacing: 0.12em; color: var(--color-text-primary); user-select: all; }
+.bk-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.cfg-row .text-input.bk-repo { width: 220px; flex: 0 0 220px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.bk-check { cursor: pointer; align-items: flex-start; }
+.bk-check input { margin-top: 3px; flex: none; }
+.bk-schedule { flex-wrap: wrap; gap: 8px; }
+.bk-schedule .text-input { width: auto; flex: 0 0 auto; }
+.bk-tz { margin-left: auto; }
+.bk-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: contents; }
+@media (max-width: 600px) { .bk-repo-row { flex-wrap: wrap; } .cfg-row .text-input.bk-repo { width: 100%; flex-basis: 100%; } }

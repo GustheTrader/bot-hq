@@ -14,6 +14,7 @@ import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
 import { WikiSection } from './WikiSection';
 import { ModelsSection } from './ModelsSection';
+import { BackupsSection } from './BackupsSection';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -23,6 +24,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'wiki', label: 'Wiki' },
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
+  { id: 'backups', label: 'Backups' },
   { id: 'account', label: 'Account' },
 ];
 
@@ -58,6 +60,7 @@ export function AppSettings() {
           {section === 'wiki' && <WikiSection />}
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}
+          {section === 'backups' && <><PageHead title="Backups" sub="Your bots’ memory, Hindsight banks, threads and skills, saved to a private GitHub repo in your own account." /><BackupsSection /></>}
           {section === 'account' && <AccountSection />}
         </div>
       </div>

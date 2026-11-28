@@ -70,7 +70,25 @@ export interface RouterInfo {
 }
 export interface RouterTest { ok: boolean; detail: string }
 
+/** Settings → Backups (server/src/github-backup.ts). */
+export type BackupConfig = { repo: string; schedule: 'off' | 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean } };
+export type BackupStatus = {
+  connected: string | null;
+  device: { state: 'idle' } | { state: 'waiting'; code: string; url: string; startedAt: number } | { state: 'done'; account: string | null } | { state: 'error'; error: string };
+  config: BackupConfig;
+  repoUrl: string | null;
+  running: boolean;
+  nextAt: number | null;
+  last: { at: number; status: 'ok' | 'unchanged' | 'error'; error: string | null; commit: string | null; files: number; note: string | null } | null;
+};
+
 export const configApi = {
+  backups: () => req<BackupStatus>('GET', '/backups'),
+  saveBackups: (c: Partial<Omit<BackupConfig, 'include'>> & { include?: Partial<BackupConfig['include']> }) => req<BackupStatus>('PUT', '/backups', c),
+  backupConnect: () => req<{ code: string; url: string }>('POST', '/backups/connect'),
+  backupConnectCancel: () => req<{ ok: true }>('DELETE', '/backups/connect'),
+  backupDisconnect: () => req<BackupStatus>('POST', '/backups/disconnect'),
+  backupRun: () => req<BackupStatus>('POST', '/backups/run'),
   settings: (botId: string) => req<BotSettingsBundle>('GET', `/bots/${botId}/settings`),
   macroStatus: () => req<{ enabled: boolean; signedIn: boolean; expiresAt: number | null; signingIn: boolean }>('GET', '/macro'),
   macroLogin: () => req<{ url: string }>('POST', '/macro/login'),
