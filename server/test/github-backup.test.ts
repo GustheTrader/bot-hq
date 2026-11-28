@@ -211,7 +211,10 @@ test('turning Hindsight off removes only notes Bot HQ wrote; a symbolic link in 
 
   fs.mkdirSync(path.join(root, '.git', 'x'), { recursive: true });
   G.assertNoLinks(root); // fine without links
-  try { fs.symlinkSync('/etc', path.join(root, 'bots')); } catch { return; } // no symlink rights here (Windows)
+  try { fs.symlinkSync('/etc', path.join(root, 'bots')); } catch (e: any) {
+    if (process.platform === 'win32' && (e?.code === 'EPERM' || e?.code === 'EACCES')) return; // no symlink rights on this Windows account
+    throw e;
+  }
   assert.throws(() => G.assertNoLinks(root), /symbolic link at bots/);
 });
 

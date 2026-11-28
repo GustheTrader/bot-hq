@@ -82,8 +82,11 @@ test('two starts before gh prints its code share one gh process and one code', a
   const proc: any = new EventEmitter();
   proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter(); proc.stdin = { write() {} }; proc.kill = () => {};
   const spawn = () => { spawned++; setTimeout(() => proc.stdout.emit('data', Buffer.from('First copy your one-time code: QQQQ-1111\n')), 10); return proc; };
-  const [a, b] = await Promise.all([D.startDeviceLoginFor('user:usr_twice', {}, spawn as any), D.startDeviceLoginFor('user:usr_twice', {}, spawn as any)]);
-  assert.equal(spawned, 1);
-  assert.deepEqual(a, b);
-  D.cancelDeviceLogin('user:usr_twice');
+  try {
+    const [a, b] = await Promise.all([D.startDeviceLoginFor('user:usr_twice', {}, spawn as any), D.startDeviceLoginFor('user:usr_twice', {}, spawn as any)]);
+    assert.equal(spawned, 1);
+    assert.deepEqual(a, b);
+  } finally {
+    D.cancelDeviceLogin('user:usr_twice'); // always stops the fake sign-in and its timer
+  }
 });
