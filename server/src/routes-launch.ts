@@ -30,7 +30,8 @@ export interface StartDeps {
 
 const realDeps: StartDeps = { getBotRow: (id) => getBotRow(id) as any, appendRow: (b, k, body) => appendRow(b, k, body), enqueue: (b, t) => enqueue(b, t) };
 
-export function startWork(userId: string, input: StartInput, deps: StartDeps = realDeps): { botId: string } {
+/** `shown` replaces the work text in the chat (the bot still gets `input.prompt`), for briefs the server writes itself. */
+export function startWork(userId: string, input: StartInput, deps: StartDeps = realDeps, opts: { shown?: string } = {}): { botId: string } {
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
   if (!prompt) throw new ProjectError('Say what the work is.');
 
@@ -55,7 +56,7 @@ export function startWork(userId: string, input: StartInput, deps: StartDeps = r
   // The chat shows what the person asked (and which skills they picked); the bot gets the full brief.
   const where = project ? `In project “${project.name}”: ` : folder ? `In ${folder}: ` : '';
   const used = chosen.length ? `\n\nSkills: ${chosen.map((s) => s.name).join(', ')}` : '';
-  deps.appendRow(bot.id, 'message', { type: 'message', role: 'user', text: `${where}${prompt}${used}` });
+  deps.appendRow(bot.id, 'message', { type: 'message', role: 'user', text: `${where}${opts.shown ?? prompt}${used}` });
   deps.enqueue(bot.id, { type: 'user', text: brief });
   return { botId: bot.id };
 }

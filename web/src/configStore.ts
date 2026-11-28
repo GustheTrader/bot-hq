@@ -22,9 +22,9 @@ export type Palette = (typeof PALETTES)[number]['id'];
 export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
 /**
  * GnoesisWork's sections (the full-page Work view): where to start, what needs the person, every task, projects,
- * their git worktrees, the files bots made, and a bot's chat opened in place.
+ * the project board, the org chart, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
-export type WorkTab = 'launch' | 'attention' | 'all' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
+export type WorkTab = 'launch' | 'attention' | 'all' | 'board' | 'org' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
 export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'account';
 
 interface ConfigUI {
@@ -122,6 +122,8 @@ window.addEventListener('grokbot:event', (e) => {
   const { bump } = useConfigUI.getState();
   if (ev.type === 'tasks') { bump('tasks'); bump(`tasks:${ev.botId}`); }
   if (ev.type === 'memories') bump(`memories:${ev.botId}`);
+  if (ev.type === 'board') bump('board');
+  if (ev.type === 'roster') bump('roster');
 });
 
 // Picking a bot anywhere (sidebar, search) goes to its chat; inside GnoesisWork the chat opens in place.

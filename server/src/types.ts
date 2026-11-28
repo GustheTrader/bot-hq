@@ -316,6 +316,24 @@ export interface Project {
   updatedAt: number;
 }
 
+/** A column on the project board. Only a person moves a card into (or out of) Done. */
+export type BoardStage = 'backlog' | 'todo' | 'doing' | 'review' | 'done';
+
+/** A card on the project board: a piece of work, optionally in a project and assigned to one bot. */
+export interface BoardCard {
+  id: string;
+  projectId: string | null;
+  botId: string | null;
+  title: string;
+  note: string;
+  stage: BoardStage;
+  position: number;
+  /** 'user', or 'bot:<id>' when a bot added it. */
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** A skill that belongs to a project (unlike a bot's own skills, any bot working in the project gets it). */
 export interface ProjectSkill { id: string; projectId: string; name: string; description: string; body: string; createdAt: number; updatedAt: number }
 
@@ -402,6 +420,7 @@ export type ServerEvent =
   | { type: 'computer'; state: ComputerState }
   | { type: 'routines'; botId: string }
   | { type: 'tasks'; botId: string }
+  | { type: 'board' }
   | { type: 'memories'; botId: string }
   | { type: 'connections' }
   | { type: 'ping' };

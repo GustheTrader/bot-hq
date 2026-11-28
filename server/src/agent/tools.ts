@@ -18,6 +18,8 @@ import { formatRecall, MemoryBankError, pickBanks, recall, retain } from '../mem
 import { crmConfig, listLeads, setupCrm, upsertLeads } from '../leads-crm.js';
 import { webRead, webSearch, webSearchEnabled } from '../websearch.js';
 import { listLibrarySkills, readLibrarySkill, skillFiles, SkillError } from '../skill-library.js';
+import { BOT_STAGES, createCard, listCards, updateCard } from '../board.js';
+import { listProjects, ProjectError } from '../projects.js';
 
 export interface ToolCtx {
   userId: string;
@@ -226,6 +228,62 @@ const WEB_TOOLS: ToolDef[] = [
       const p = await webRead(a.url);
       const head = p.title ? `${p.title}\n${p.url}\n\n` : `${p.url}\n\n`;
       return { output: head + (p.text || '(The page had no readable text.)') + (p.cut ? '\n\n[Cut: the page is longer.]' : ''), summary: `Read ${p.title || new URL(p.url).hostname}`.slice(0, 80) };
+    },
+  },
+];
+
+/** The project board (kanban) shared with the person. A bot works its own cards and hands them to Review; only the person moves a card to Done. */
+const BOARD_SHOW = 60;
+function boardProject(userId: string, ref: unknown): string | null | undefined {
+  if (ref === undefined || ref === null || ref === '') return undefined;
+  const q = String(ref).trim().toLowerCase();
+  const p = listProjects(userId).find((x) => x.id === ref || x.name.trim().toLowerCase() === q);
+  if (!p) throw new ProjectError(`No project "${ref}". Projects: ${listProjects(userId).map((x) => x.name).join(', ') || 'none'}`, 404);
+  return p.id;
+}
+const BOARD_TOOLS: ToolDef[] = [
+  {
+    name: 'board_list',
+    description: 'The project board (kanban: backlog, todo, doing, review, done). By default lists the cards assigned to you; give `project` (name or id) to see that project\'s whole board, or all=true for every card.',
+    parameters: obj({ project: { type: 'string' }, all: { type: 'boolean' } }),
+    activity: 'working',
+    label: 'Checking the board',
+    impl: async (a, ctx) => {
+      try {
+        const projectId = boardProject(ctx.userId, a.project);
+        const cards = listCards(ctx.userId, projectId !== undefined ? { projectId } : a.all ? {} : { botId: ctx.botId });
+        if (!cards.length) return { output: 'No cards.', summary: 'Board: no cards' };
+        const names = new Map(listProjects(ctx.userId).map((p) => [p.id, p.name]));
+        const bots = new Map((db.prepare('SELECT id, name FROM bots WHERE user_id=?').all(ctx.userId) as any[]).map((b) => [b.id, b.name]));
+        const lines = cards.slice(0, BOARD_SHOW).map((c) => `- [${c.stage}] ${c.title} (card_id ${c.id}${c.projectId ? `, project ${names.get(c.projectId) ?? c.projectId}` : ''}${c.botId ? `, assigned to ${c.botId === ctx.botId ? 'you' : bots.get(c.botId) ?? c.botId}` : ', unassigned'})${c.note ? `\n  ${c.note.slice(0, 300).replace(/\n/g, ' ')}` : ''}`);
+        return { output: lines.join('\n') + (cards.length > BOARD_SHOW ? `\n…and ${cards.length - BOARD_SHOW} more.` : ''), summary: `Board: ${cards.length} cards` };
+      } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
+    },
+  },
+  {
+    name: 'board_add',
+    description: 'Add a card to the project board\'s Backlog: a piece of work you propose or plan (e.g. when splitting a job into steps). Set assign_to_me=true if you will do it yourself.',
+    parameters: obj({ title: { type: 'string' }, note: { type: 'string' }, project: { type: 'string', description: 'Project name or id.' }, assign_to_me: { type: 'boolean' } }, ['title']),
+    activity: 'working',
+    label: 'Adding a card',
+    impl: async (a, ctx) => {
+      try {
+        const card = createCard(ctx.userId, { title: a.title, note: a.note, projectId: boardProject(ctx.userId, a.project) ?? null, botId: a.assign_to_me ? ctx.botId : null }, { kind: 'bot', botId: ctx.botId });
+        return { output: JSON.stringify({ card_id: card.id, stage: card.stage }), summary: `Added “${card.title}”`.slice(0, 80) };
+      } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
+    },
+  },
+  {
+    name: 'board_move',
+    description: `Move one of your board cards: ${BOT_STAGES.join(', ')}. When the work is finished move it to review with a note on what you did and how to check it (link, file, diff, test results). Move it to todo with a note when you are blocked or need something. Only the person moves cards to done.`,
+    parameters: obj({ card_id: { type: 'string' }, stage: { type: 'string', enum: [...BOT_STAGES] }, note: { type: 'string', description: 'Replaces the card note: what you did, how to check it, or what you need.' } }, ['card_id', 'stage']),
+    activity: 'working',
+    label: 'Moving a card',
+    impl: async (a, ctx) => {
+      try {
+        const card = updateCard(ctx.userId, String(a.card_id), { stage: a.stage, ...(a.note !== undefined ? { note: a.note } : {}) }, { kind: 'bot', botId: ctx.botId });
+        return { output: `Moved to ${card.stage}.`, summary: `Moved “${card.title}” to ${card.stage}`.slice(0, 80) };
+      } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
     },
   },
 ];
@@ -687,6 +745,7 @@ export const TOOLS: ToolDef[] = [
     },
   },
   ...SKILL_TOOLS,
+  ...BOARD_TOOLS,
   ...DATA_TOOLS,
   ...MEMORY_TOOLS,
   ...(buildflowEnabled() ? BUILDFLOW_TOOLS : []),
