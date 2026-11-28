@@ -62,7 +62,7 @@ export function PerformancePage() {
       {!anyWork && (
         <div className="perf-empty">
           No board work yet. Reviews fill in as bots move cards: assign a card, Start it, then Approve or Send back.{' '}
-          <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().setWorkTab('board')}>Open the board →</button>
+          <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().setView('hq')}>Open the board in HQ activity →</button>
         </div>
       )}
       <div className="perf-list">
