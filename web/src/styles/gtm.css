@@ -3,15 +3,29 @@
 .buildflow-view__frame { flex: 1 1 0; width: 100%; min-height: 0; border: 0; background: #f9fafb; }
 
 /* ---------- GTM: the Macro workspace, edge to edge (components/MacroView.tsx) ---------- */
-.gtm { min-width: 0; background: var(--color-bg-pane); }
+.gtm {
+  min-width: 0; background: var(--color-bg-pane);
+  /* The section tabs' highlight: a bright green with near-black text, readable in light and dark themes. */
+  --gtm-accent: #22c55e; --gtm-accent-hover: #4ade80; --gtm-on-accent: #04170c;
+}
+/* Three zones, with the section tabs held in the exact middle of the bar. */
 .gtm__bar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px;
   padding: 10px 16px; border-bottom: 0.5px solid var(--color-border-tertiary); background: var(--color-bg-chrome);
 }
-.gtm__brand { display: flex; align-items: baseline; gap: 6px; margin-right: 4px; }
+.gtm__left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.gtm__actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.gtm__tabs { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-full); background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary); }
+.gtm__tabs button { display: inline-flex; align-items: center; height: 30px; padding: 0 14px; border-radius: var(--radius-full); font-size: 13px; font-weight: 500; color: var(--color-text-secondary); transition: background 0.12s, color 0.12s; }
+.gtm__tabs button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.gtm__tabs button.is-active { background: var(--gtm-accent); color: var(--gtm-on-accent); font-weight: 600; box-shadow: 0 0 0 1px color-mix(in srgb, var(--gtm-accent) 60%, transparent), 0 2px 10px color-mix(in srgb, var(--gtm-accent) 35%, transparent); }
+.gtm__tabs button.is-active:hover { background: var(--gtm-accent-hover); }
+.gtm__tabs button:focus-visible { outline: 2px solid var(--gtm-accent); outline-offset: 2px; }
+.gtm__tabs button.is-active .gtm__count { color: var(--gtm-on-accent); opacity: 0.75; }
+.gtm__brand { display: flex; align-items: baseline; gap: 6px; flex: none; }
 .gtm__title { font-size: 15px; font-weight: 600; color: var(--color-text-primary); }
 .gtm__by { font-size: 12px; color: var(--color-text-tertiary); }
-.gtm__search { flex: 1 1 260px; min-width: 200px; display: flex; }
+.gtm__search { flex: 1 1 auto; min-width: 140px; max-width: 420px; display: flex; }
 .gtm__search .text-input { width: 100%; }
 .gtm__count { margin-left: 6px; font-size: 11px; color: var(--color-text-tertiary); }
 .gtm__banner { padding: 8px 16px; font-size: 12.5px; line-height: 18px; color: var(--color-text-secondary); background: var(--color-bg-subtle); border-bottom: 0.5px solid var(--color-border-tertiary); }
@@ -68,4 +82,10 @@
 @media (max-width: 760px) {
   .gtm__body { grid-template-columns: 1fr; grid-template-rows: minmax(200px, 40%) 1fr; }
   .gtm__list { border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); }
+}
+
+/* Narrow windows: tabs on their own row, still centred. */
+@media (max-width: 900px) {
+  .gtm__bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .gtm__tabs { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
 }
