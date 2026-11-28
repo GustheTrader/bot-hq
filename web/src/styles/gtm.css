@@ -84,8 +84,16 @@
   .gtm__list { border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); }
 }
 
-/* Narrow windows: tabs on their own row, still centred. */
+/* Narrow windows: rows in the same order as the markup (brand and search, then the tabs centred with the
+   actions after them), so keyboard focus follows what you see. The search can shrink to nothing. */
 @media (max-width: 900px) {
-  .gtm__bar { grid-template-columns: minmax(0, 1fr) auto; }
-  .gtm__tabs { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+  .gtm__left { grid-column: 1 / -1; grid-row: 1; }
+  .gtm__tabs { grid-column: 2; grid-row: 2; }
+  .gtm__actions { grid-column: 3; grid-row: 2; }
+  .gtm__search { min-width: 0; max-width: none; }
+}
+/* Phones: the tabs get their own centred row, the actions the next one. */
+@media (max-width: 600px) {
+  .gtm__tabs { grid-column: 1 / -1; justify-self: center; }
+  .gtm__actions { grid-column: 1 / -1; grid-row: 3; }
 }
