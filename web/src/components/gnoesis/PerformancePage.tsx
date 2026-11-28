@@ -36,6 +36,7 @@ export function PerformancePage() {
   const allBots = useStore((s) => s.bots);
   const byId = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
   const boardVersion = useVersion('board');
+  const rosterVersion = useVersion('roster');
   const [days, setDays] = useState<number>(30);
   const [data, setData] = useState<{ days: number; bots: BotReview[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +45,7 @@ export function PerformancePage() {
     let current = true;
     configApi.reviews(days).then((r) => { if (current) { setData(r); setError(null); } }).catch((e) => { if (current) setError(errText(e, 'Could not load the reviews')); });
     return () => { current = false; };
-  }, [days, boardVersion]);
+  }, [days, boardVersion, rosterVersion]);
 
   if (error) return <div className="card__error" role="alert">{error}</div>;
   if (!data) return <div className="gw-lede">Loading…</div>;
@@ -55,7 +56,7 @@ export function PerformancePage() {
       <p className="gw-lede">Each bot’s review comes from the board: what it picked up, how much you approved the first time, how long its work waited for you, and why you sent work back. Bots read their own review (my_review) and see your send-back reasons on their cards.</p>
       <div className="perf-bar" role="group" aria-label="Period">
         {PERIODS.map((p) => (
-          <button key={p} type="button" className={`perf-period${days === p ? ' is-active' : ''}`} aria-pressed={days === p} onClick={() => setDays(p)}>Last {p} days</button>
+          <button key={p} type="button" className={`perf-period${days === p ? ' is-active' : ''}`} aria-pressed={days === p} onClick={() => { if (p !== days) { setData(null); setDays(p); } }}>Last {p} days</button>
         ))}
       </div>
       {!anyWork && (

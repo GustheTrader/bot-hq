@@ -128,9 +128,12 @@ export function createCard(userId: string, input: CardInput, actor: Actor = { ki
   const botId = ownBot(userId, input.botId);
   const id = newId('card');
   const t = now();
-  db.prepare('INSERT INTO board_cards(id,user_id,project_id,bot_id,title,note,stage,position,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(id, userId, projectId, botId, title, clean(input.note, BOARD_LIMITS.note), stage, endOf(userId, stage), actorId(actor), t, t);
-  logMove(userId, { id, title, bot_id: botId }, null, stage, actor, '', t);
+  // The card and its first history row are written together, or neither is.
+  db.transaction(() => {
+    db.prepare('INSERT INTO board_cards(id,user_id,project_id,bot_id,title,note,stage,position,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, userId, projectId, botId, title, clean(input.note, BOARD_LIMITS.note), stage, endOf(userId, stage), actorId(actor), t, t);
+    logMove(userId, { id, title, bot_id: botId }, null, stage, actor, '', t);
+  })();
   changed(userId);
   return getCard(userId, id)!;
 }
@@ -161,13 +164,18 @@ export function updateCard(userId: string, id: string, input: CardInput, actor: 
     if (typeof input.position !== 'number' || !Number.isFinite(input.position)) throw new ProjectError('Bad position.');
     next.position = input.position;
   }
-  db.prepare('UPDATE board_cards SET title=?, note=?, stage=?, project_id=?, bot_id=?, position=?, updated_at=? WHERE id=? AND user_id=?')
-    .run(next.title, next.note, next.stage, next.project_id, next.bot_id, next.position, now(), id, userId);
-  if (next.stage !== r.stage) {
-    // A reason only counts when a person sends a card back out of Review.
-    const sentBack = actor.kind === 'user' && r.stage === 'review' && next.stage !== 'done';
-    logMove(userId, { id, title: next.title, bot_id: next.bot_id }, r.stage, next.stage, actor, sentBack ? clean(input.reason, BOARD_LIMITS.reason) : '');
-  }
+  db.transaction(() => {
+    db.prepare('UPDATE board_cards SET title=?, note=?, stage=?, project_id=?, bot_id=?, position=?, updated_at=? WHERE id=? AND user_id=?')
+      .run(next.title, next.note, next.stage, next.project_id, next.bot_id, next.position, now(), id, userId);
+    if (next.stage !== r.stage) {
+      // A reason only counts when a person sends a card back out of Review.
+      const sentBack = actor.kind === 'user' && r.stage === 'review' && next.stage !== 'done';
+      // Leaving In progress or Review settles the work done so far: it belongs to the bot that had the card, even
+      // if the same change reassigns it. Any other move (starting work, say) goes to the new assignee.
+      const credited = r.stage === 'doing' || r.stage === 'review' ? r.bot_id : next.bot_id;
+      logMove(userId, { id, title: next.title, bot_id: credited }, r.stage, next.stage, actor, sentBack ? clean(input.reason, BOARD_LIMITS.reason) : '');
+    }
+  })();
   changed(userId);
   return getCard(userId, id)!;
 }

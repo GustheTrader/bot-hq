@@ -255,7 +255,7 @@ const BOARD_TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Reading my review',
     impl: async (a, ctx) => {
-      const r = listReviews(ctx.userId, a.days ?? 30);
+      const r = listReviews(ctx.userId, a.days ?? 30, undefined, ctx.botId);
       const me = r.bots.find((b) => b.botId === ctx.botId);
       if (!me) return { output: 'No review: you are not one of the bots that take board cards.' };
       return { output: reviewText(me, r.days), summary: me.summary.slice(0, 80) };

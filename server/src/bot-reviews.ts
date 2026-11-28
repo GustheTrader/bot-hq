@@ -17,7 +17,7 @@ export const STUCK_AFTER_MS = 3 * DAY;
 export const MIN_DECISIONS = 3;
 const FEEDBACK_SHOWN = 5;
 
-interface Move { card_id: string; title: string; bot_id: string | null; from_stage: BoardStage | null; to_stage: BoardStage; actor: string; reason: string; at: number }
+interface Move { id?: number; card_id: string; title: string; bot_id: string | null; from_stage: BoardStage | null; to_stage: BoardStage; actor: string; reason: string; at: number }
 
 const isSendBack = (m: Move) => m.from_stage === 'review' && m.to_stage !== 'done' && m.actor === 'user';
 const isApproval = (m: Move) => m.from_stage === 'review' && m.to_stage === 'done';
@@ -32,17 +32,26 @@ function verdictFor(decisions: number, firstPassRate: number | null): Pick<BotRe
   return { verdict: 'coaching', summary: `Only ${pct}% approved the first time: read the send-back reasons and tighten its instructions or skills.` };
 }
 
-/** Reviews for every one of the person's bots over the last `days` days (1–365). */
-export function listReviews(userId: string, days = 30, at = now()): { since: number; days: number; bots: BotReview[] } {
+/**
+ * Reviews for the person's bots (or just `onlyBotId`) over the last `days` days (1–365).
+ *
+ * Only cards with a move in the period are read, but each with its whole history: a card approved this month
+ * may have been sent back last month. So the cost follows recent work, not everything ever moved.
+ */
+export function listReviews(userId: string, days = 30, at = now(), onlyBotId?: string): { since: number; days: number; bots: BotReview[] } {
   const d = Math.min(365, Math.max(1, Math.round(Number.isFinite(days) ? days : 30)));
   const since = at - d * DAY;
   // `hidden` comes from a later migration; skip the filter on a database that doesn't have it yet.
   const hasHidden = (db.prepare('PRAGMA table_info(bots)').all() as { name: string }[]).some((c) => c.name === 'hidden');
-  const bots = db.prepare(`SELECT id, name FROM bots WHERE user_id=? AND COALESCE(kind,'agent') <> 'team'${hasHidden ? ' AND COALESCE(hidden,0)=0' : ''} ORDER BY created_at`).all(userId) as { id: string; name: string }[];
-  // Whole history, oldest first: a card approved this month may have been sent back last month.
-  const moves = db.prepare('SELECT card_id, title, bot_id, from_stage, to_stage, actor, reason, at FROM board_moves WHERE user_id=? ORDER BY at, id').all(userId) as Move[];
+  const bots = (db.prepare(`SELECT id, name FROM bots WHERE user_id=? AND COALESCE(kind,'agent') <> 'team'${hasHidden ? ' AND COALESCE(hidden,0)=0' : ''} ORDER BY created_at`).all(userId) as { id: string; name: string }[])
+    .filter((b) => !onlyBotId || b.id === onlyBotId);
+  const recent = onlyBotId ? 'SELECT DISTINCT card_id FROM board_moves WHERE user_id=? AND at>=? AND bot_id=?' : 'SELECT DISTINCT card_id FROM board_moves WHERE user_id=? AND at>=?';
+  const moves = db.prepare(`SELECT id, card_id, title, bot_id, from_stage, to_stage, actor, reason, at FROM board_moves WHERE user_id=? AND card_id IN (${recent}) ORDER BY at, id`)
+    .all(userId, userId, since, ...(onlyBotId ? [onlyBotId] : [])) as Move[];
   const byCard = new Map<string, Move[]>();
   for (const m of moves) (byCard.get(m.card_id) ?? byCard.set(m.card_id, []).get(m.card_id)!).push(m);
+  /** The card's moves before `m`, newest first (by position in the ordered history, so same-millisecond moves keep their order). */
+  const before = (m: Move) => { const h = byCard.get(m.card_id) ?? []; return h.slice(0, h.indexOf(m)).reverse(); };
   const cards = db.prepare('SELECT bot_id, stage, updated_at FROM board_cards WHERE user_id=? AND bot_id IS NOT NULL').all(userId) as { bot_id: string; stage: BoardStage; updated_at: number }[];
 
   const out = bots.map((b): BotReview => {
@@ -52,26 +61,26 @@ export function listReviews(userId: string, days = 30, at = now()): { since: num
     const approvals = mine.filter(isApproval);
     const sendBacks = mine.filter(isSendBack);
 
-    // First time right: an approved card that was never sent back before it was approved.
-    const approvedCards = [...new Set(approvals.map((m) => m.card_id))];
-    const firstPass = approvedCards.filter((id) => {
-      const h = byCard.get(id) ?? [];
-      const done = [...h].reverse().find(isApproval);
-      return !h.some((m) => isSendBack(m) && (!done || m.at <= done.at));
-    }).length;
+    // First time right: this bot's approved card was never sent back while it was this bot's (another bot's
+    // send-backs before a reassignment don't count against it). Judged at the card's latest approval.
+    const latestApproval = new Map<string, Move>();
+    for (const m of approvals) latestApproval.set(m.card_id, m);
+    const firstPass = [...latestApproval.values()].filter((done) => !before(done).some((m) => isSendBack(m) && m.bot_id === b.id)).length;
 
     // Waiting in Review: from the card entering Review to the person deciding.
     const waits: number[] = [];
     for (const m of [...approvals, ...sendBacks]) {
-      const entered = [...(byCard.get(m.card_id) ?? [])].reverse().find((x) => x.to_stage === 'review' && x.at <= m.at);
+      const entered = before(m).find((x) => x.to_stage === 'review');
       if (entered) waits.push(m.at - entered.at);
     }
-    // End to end: from the card's first start to its approval.
+    // End to end: from this bot first starting the card to its approval.
     const cycles: number[] = [];
     for (const m of approvals) {
-      const first = (byCard.get(m.card_id) ?? []).find((x) => x.to_stage === 'doing' && x.at <= m.at);
+      const starts = before(m).filter((x) => x.to_stage === 'doing' && x.bot_id === b.id);
+      const first = starts[starts.length - 1];
       if (first) cycles.push(m.at - first.at);
     }
+    const approvedCards = [...latestApproval.keys()];
 
     const current = cards.filter((c) => c.bot_id === b.id);
     const firstPassRate = approvedCards.length ? firstPass / approvedCards.length : null;
@@ -88,7 +97,7 @@ export function listReviews(userId: string, days = 30, at = now()): { since: num
       avgCycleMs: avg(cycles),
       open: current.filter((c) => c.stage !== 'done').length,
       inReview: current.filter((c) => c.stage === 'review').length,
-      stuck: current.filter((c) => c.stage === 'doing' && at - c.updated_at > STUCK_AFTER_MS).length,
+      stuck: current.filter((c) => c.stage === 'doing' && at - c.updated_at >= STUCK_AFTER_MS).length,
       feedback: sendBacks.filter((m) => m.reason).slice(-FEEDBACK_SHOWN).reverse().map((m) => ({ cardId: m.card_id, title: m.title, reason: m.reason, at: m.at })),
       ...verdictFor(decisions, firstPassRate),
     };
@@ -102,11 +111,10 @@ export function listReviews(userId: string, days = 30, at = now()): { since: num
 export function lastSendBacks(userId: string, cardIds: string[]): Map<string, string> {
   const out = new Map<string, string>();
   if (!cardIds.length) return out;
-  const rows = db.prepare(`SELECT card_id, from_stage, to_stage, actor, reason FROM board_moves WHERE user_id=? AND card_id IN (${cardIds.map(() => '?').join(',')}) ORDER BY at, id`).all(userId, ...cardIds) as Move[];
-  // Only while the latest move is the send-back itself: once the bot moves on, the reason is history.
-  const latest = new Map<string, Move>();
-  for (const r of rows) latest.set(r.card_id, r);
-  for (const [id, m] of latest) if (isSendBack(m) && m.reason) out.set(id, m.reason);
+  // Only each card's latest move (ids grow with every insert), and only while that move is the send-back itself:
+  // once the bot moves on, the reason is history.
+  const rows = db.prepare(`SELECT card_id, from_stage, to_stage, actor, reason FROM board_moves WHERE id IN (SELECT MAX(id) FROM board_moves WHERE user_id=? AND card_id IN (${cardIds.map(() => '?').join(',')}) GROUP BY card_id)`).all(userId, ...cardIds) as Move[];
+  for (const m of rows) if (isSendBack(m) && m.reason) out.set(m.card_id, m.reason);
   return out;
 }
 

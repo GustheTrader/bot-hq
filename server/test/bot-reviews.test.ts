@@ -167,3 +167,68 @@ test('the period is clamped to 1-365 days', () => {
   assert.equal(R.listReviews(u, 9999).days, 365);
   assert.equal(R.listReviews(u, Number.NaN).days, 30);
 });
+
+test('reassignment: work is credited to the bot that did it, and one bot is not judged on another bot\'s send-backs', () => {
+  const u = mkUser();
+  const a = mkBot(u, 'A');
+  const b = mkBot(u, 'B');
+  const t0 = now() - 2 * 24 * H;
+  // A starts and hands in; the person sends it back and gives it to B, who starts, hands in and is approved.
+  const c = B.createCard(u, { title: 'Pricing', botId: a });
+  B.updateCard(u, c.id, { stage: 'doing' }, { kind: 'bot', botId: a });
+  B.updateCard(u, c.id, { stage: 'review' }, { kind: 'bot', botId: a });
+  B.updateCard(u, c.id, { stage: 'todo', reason: 'Wrong prices' });
+  B.updateCard(u, c.id, { botId: b });
+  B.updateCard(u, c.id, { stage: 'doing' }, { kind: 'bot', botId: b });
+  B.updateCard(u, c.id, { stage: 'review' }, { kind: 'bot', botId: b });
+  B.updateCard(u, c.id, { stage: 'done' });
+  retime(c.id, [t0, t0 + H, t0 + 2 * H, t0 + 3 * H, t0 + 4 * H, t0 + 6 * H, t0 + 7 * H]);
+  const by = new Map(R.listReviews(u).bots.map((x) => [x.name, x]));
+  assert.equal(by.get('A')!.sentBack, 1);
+  assert.equal(by.get('A')!.approved, 0);
+  assert.equal(by.get('B')!.approved, 1);
+  assert.equal(by.get('B')!.firstPassRate, 1, "A's send-back doesn't count against B");
+  assert.equal(by.get('B')!.avgCycleMs, 3 * H, "from B's own start, not A's");
+
+  // Reassigning and approving in one change: the approval is A's work.
+  const d = B.createCard(u, { title: 'Logo', botId: a });
+  B.updateCard(u, d.id, { stage: 'review' }, { kind: 'bot', botId: a });
+  B.updateCard(u, d.id, { botId: b, stage: 'done' });
+  const last = db.prepare('SELECT bot_id, to_stage FROM board_moves WHERE card_id=? ORDER BY id DESC LIMIT 1').get(d.id) as any;
+  assert.deepEqual([last.bot_id, last.to_stage], [a, 'done']);
+  // Reassigning and starting in one change: the start is the new bot's.
+  const e = B.createCard(u, { title: 'Icons', botId: a });
+  B.updateCard(u, e.id, { botId: b, stage: 'doing' });
+  assert.equal((db.prepare('SELECT bot_id FROM board_moves WHERE card_id=? ORDER BY id DESC LIMIT 1').get(e.id) as any).bot_id, b);
+});
+
+test('a card in progress for exactly 3 days counts as stuck; my_review only computes the asking bot', async () => {
+  const u = mkUser();
+  const bot = mkBot(u, 'Slow');
+  const at = now();
+  const c = B.createCard(u, { title: 'x', botId: bot, stage: 'doing' });
+  db.prepare('UPDATE board_cards SET updated_at=? WHERE id=?').run(at - R.STUCK_AFTER_MS, c.id);
+  assert.equal(R.listReviews(u, 30, at).bots[0].stuck, 1);
+  const other = mkBot(u, 'Other');
+  assert.deepEqual(R.listReviews(u, 30, at, other).bots.map((b) => b.name), ['Other']);
+});
+
+test('GET /api/board/reviews: signed out is refused; the default period is 30 days and ?days is clamped', async () => {
+  const { boardApi } = await import('../src/routes-board.js');
+  const { Hono } = await import('hono');
+  assert.equal((await boardApi.request('/reviews')).status, 401, 'needs a signed-in person');
+  const u = mkUser();
+  mkBot(u, 'Builder');
+  // Mount the board routes behind a stand-in for the sign-in check.
+  const app = new Hono();
+  app.use('*', async (c: any, next) => { c.set('user', { id: u }); await next(); });
+  const sub = new Hono();
+  (boardApi as any).routes.filter((r: any) => r.method !== 'ALL').forEach((r: any) => (sub as any).on(r.method, r.path, r.handler));
+  app.route('/b', sub);
+  const def = await (await app.request('/b/reviews')).json() as any;
+  assert.equal(def.days, 30);
+  assert.deepEqual(def.bots.map((b: any) => [b.name, b.verdict]), [['Builder', 'new']]);
+  assert.equal((await (await app.request('/b/reviews?days=7')).json() as any).days, 7);
+  assert.equal((await (await app.request('/b/reviews?days=5000')).json() as any).days, 365);
+  assert.equal((await (await app.request('/b/reviews?days=abc')).json() as any).days, 30);
+});

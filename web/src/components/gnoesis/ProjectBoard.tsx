@@ -103,10 +103,14 @@ export function ProjectBoard() {
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const botById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
 
-  const act = async (fn: () => Promise<unknown>) => {
+  /** Runs a change, reloads, and says whether it worked. The error is set after the reload, which would clear it. */
+  const act = async (fn: () => Promise<unknown>): Promise<boolean> => {
     setError(null);
-    try { await fn(); } catch (e) { setError(errText(e, 'That did not work')); }
+    let failed: string | null = null;
+    try { await fn(); } catch (e) { failed = errText(e, 'That did not work'); }
     await load();
+    if (failed) setError(failed);
+    return !failed;
   };
 
   const add = () => {
@@ -211,7 +215,7 @@ export function ProjectBoard() {
                               </span>
                             </div>
                             {sendingBack === c.id && (
-                              <form className="kb-back" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); setSendingBack(null); void act(() => configApi.updateCard(c.id, { stage: 'todo', reason })); }}>
+                              <form className="kb-back" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void act(() => configApi.updateCard(c.id, { stage: 'todo', reason })).then((ok) => { if (ok) setSendingBack(null); }); }}>
                                 <input className="text-input" autoFocus value={reason} placeholder="What needs to change? (optional; the bot sees it)" onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setSendingBack(null); }} aria-label="Why it is sent back" />
                                 <div className="kb-back__row">
                                   <button type="button" className="btn btn--secondary btn--sm" onClick={() => setSendingBack(null)}>Cancel</button>
