@@ -277,6 +277,8 @@ function readme(login: string, cfg: BackupConfig): string {
 // ---------- the backup ----------
 
 const running = new Set<string>();
+/** Backups in progress, so a restart can wait for them. */
+export const backupsRunning = () => running.size;
 
 function setLast(userId: string, status: 'ok' | 'unchanged' | 'error', fields: { error?: string | null; commit?: string | null; files?: number; note?: string | null }) {
   db.prepare(`INSERT INTO github_backups(user_id, last_at, last_status, last_error, last_commit, last_files, last_note) VALUES (?,?,?,?,?,?,?)

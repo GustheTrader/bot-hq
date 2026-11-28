@@ -73,6 +73,9 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
+/** Bots with a turn running or waiting to run. */
+export const busyBotCount = () => new Set([...queues.keys(), ...turns.keys()]).size;
+
 export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number) {
   const from = getBotRow(fromBotId);
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: from.name } });
@@ -244,8 +247,16 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   waiter.resolve(decision === 'deny' ? 'deny' : 'allow');
 }
 
+/** Longest program shown on an approval card. */
+const PROGRAM_SHOWN = 4000;
+
 function describeArgs(args: any): string {
   if (!args || typeof args !== 'object') return '';
+  // A program is what is being approved, so show it, not its first line.
+  if (typeof args.program === 'string') {
+    const cut = args.program.length > PROGRAM_SHOWN ? `\n…(${args.program.length - PROGRAM_SHOWN} more characters not shown)` : '';
+    return `${args.why ? `Asking because ${args.why}.\n\n` : ''}${args.program.slice(0, PROGRAM_SHOWN)}${cut}`;
+  }
   const inner = Array.isArray(args.tools) ? args.tools.map((t: any) => t.arguments ?? t.args ?? t) : [args];
   const flat = inner.map((a: any) => Object.entries(a ?? {}).filter(([, v]) => typeof v !== 'object' || v === null).slice(0, 6).map(([k, v]) => `${k}: ${String(v).slice(0, 160)}`).join('\n'));
   return flat.join('\n\n').slice(0, 1200);

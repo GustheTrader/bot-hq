@@ -1,10 +1,14 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
+import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { composioTools } from './composio.js';
 import { mcpToken, primaryBotId } from './engine.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, turnDepth } from './agent/loop.js';
 import { policyFor, runComposioTool, toolMap, TOOLS, type ToolCtx } from './agent/tools.js';
+import { macroRpc } from './macro-client.js';
+import { macroProgramNeedsApproval } from './macro-guard.js';
+import { macroEnabled, macroToolReads } from './macro.js';
 import { listLibrarySkills, readLibrarySkill, SkillError } from './skill-library.js';
 import { codeModeOn, noteInnerCall, RUN_CODE, runCode, runCodeTool, runForToken, splitTools, typesFor, type McpTool } from './codemode.js';
 
@@ -91,13 +95,6 @@ async function runTool(botId: string, userId: string, name: string, args: any, r
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage, depth: turnDepth(botId) };
   try {
     const own = toolMap.get(name);
-    if (own) {
-      const r = await own.impl(args, ctx);
-      if (r.endTurn) markSilent(botId);
-      noteToolOutcome(botId, rowSeq, { status: 'done', summary: r.summary });
-      return text(r.output);
-    }
-
     const pol = policyFor(userId, name, args);
     if (pol.decision === 'block') {
       noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Not allowed' });
@@ -109,6 +106,12 @@ async function runTool(botId: string, userId: string, name: string, args: any, r
     if (pol.decision === 'ask') {
       const answer = await requestApproval({ userId, botId }, pol, args, rowSeq);
       if (answer !== 'allow') return text(answer === 'deny' ? DECLINED : SKIPPED);
+    }
+    if (own) {
+      const r = await own.impl(args, ctx);
+      if (r.endTurn) markSilent(botId);
+      noteToolOutcome(botId, rowSeq, { status: 'done', summary: r.summary });
+      return text(r.output);
     }
     const r = await runComposioTool(ctx, name, args);
     noteToolOutcome(botId, rowSeq, { status: r.summary === 'failed' ? 'error' : 'done', summary: r.summary === 'failed' ? 'Failed' : undefined });
@@ -191,6 +194,80 @@ async function handle(msg: any, botId: string | null): Promise<object | null> {
 }
 
 export const mcpApi = new Hono();
+
+/**
+ * One Macro tool call from a bot. Reading goes straight through; a program that changes or sends something (or that
+ * can't be shown to only read) waits for the user, unless they chose "Always allow" for it.
+ */
+async function callMacro(botId: string | null, name: string, args: any): Promise<object> {
+  const bot = botId ? getBotRow(botId) : null;
+  if (!botId || !bot) return text('The team app has no bot for this agent yet. Ask the user to open the app once, then try again.', true);
+  const userId: string = bot.user_id;
+  const rowSeq = await claimToolRow(botId, name);
+  try {
+    if (!macroToolReads(name)) {
+      const program = name === 'ExecuteCode';
+      const key = program ? 'MACRO_EXECUTE_CODE' : `MACRO_${name}`;
+      const mode = (db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any)?.mode;
+      if (mode === 'blocked') {
+        noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Not allowed' });
+        return text(DECLINED);
+      }
+      const why = program ? macroProgramNeedsApproval(args.source) : 'Bot HQ does not know this Macro tool';
+      if (why && mode !== 'always_allow') {
+        const shown = program ? { program: String(args.source ?? ''), why } : args;
+        const answer = await requestApproval({ userId, botId }, { key, title: 'Macro: run a program that changes or sends' }, shown, rowSeq);
+        if (answer !== 'allow') return text(answer === 'deny' ? DECLINED : SKIPPED);
+      }
+    }
+    // Exactly the arguments that were checked.
+    const result = await macroRpc('tools/call', { name, arguments: args });
+    noteToolOutcome(botId, rowSeq, { status: result?.isError ? 'error' : 'done' });
+    return result;
+  } catch (e: any) {
+    const msg = String(e?.message ?? e);
+    noteToolOutcome(botId, rowSeq, { status: 'error', summary: msg.slice(0, 200) });
+    return text(`Macro error: ${msg}`, true);
+  }
+}
+
+/** Answer one JSON-RPC message of the Macro pass-through; null for notifications. */
+async function handleMacro(msg: any, botId: string | null): Promise<object | null> {
+  // The handshake and pings are the same as for the app's own tools.
+  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || msg.id === undefined || msg.id === null) return handle(msg, botId);
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    const asked = String(params?.protocolVersion ?? '');
+    return { jsonrpc: '2.0', id, result: { protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'macro', title: 'Macro', version: '1.0.0' } } };
+  }
+  if (method === 'ping') return handle(msg, botId);
+  if (method === 'tools/list') {
+    try { return { jsonrpc: '2.0', id, result: { tools: (await macroRpc('tools/list', {}))?.tools ?? [] } }; }
+    catch (e: any) { return rpcError(id, -32603, String(e?.message ?? e)); }
+  }
+  if (method === 'tools/call') {
+    const name = params?.name;
+    if (typeof name !== 'string' || !name) return rpcError(id, -32602, 'Missing tool name');
+    const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    return { jsonrpc: '2.0', id, result: await callMacro(botId, name, args) };
+  }
+  return rpcError(id, -32601, `Method not found: ${method}`);
+}
+
+mcpApi.post('/:bot/macro', async (c) => {
+  const who = caller(c.req.param('bot'), c.req.header('authorization'));
+  if (!who) return c.json(rpcError(null, -32001, 'Unauthorized'), 401);
+  if (!macroEnabled()) return c.json(rpcError(null, -32601, 'Macro is not set up on this server.'), 404);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json(rpcError(null, -32700, 'Parse error'), 400); }
+  if (Array.isArray(body)) {
+    const answers = (await Promise.all(body.map((m) => handleMacro(m, who.botId)))).filter(Boolean);
+    return answers.length ? c.json(answers) : c.body(null, 202);
+  }
+  const answer = await handleMacro(body, who.botId);
+  return answer ? c.json(answer) : c.body(null, 202);
+});
+mcpApi.all('/:bot/macro', (c) => c.body(null, 405, { Allow: 'POST' }));
 
 mcpApi.post('/:bot', async (c) => {
   const who = caller(c.req.param('bot'), c.req.header('authorization'));
