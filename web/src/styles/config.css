@@ -275,4 +275,5 @@
 .bk-schedule { flex-wrap: wrap; gap: 8px; }
 .bk-schedule .text-input { width: auto; flex: 0 0 auto; }
 .bk-tz { margin-left: auto; }
-@media (max-width: 600px) { .cfg-row .text-input.bk-repo { width: 100%; flex-basis: 100%; } }
+.bk-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: contents; }
+@media (max-width: 600px) { .bk-repo-row { flex-wrap: wrap; } .cfg-row .text-input.bk-repo { width: 100%; flex-basis: 100%; } }

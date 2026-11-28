@@ -28,9 +28,9 @@ export type Spawn = (cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv
  * One sign-in at a time per key: 'computer' is the computer's own gh sign-in (routes-workspace.ts); 'user:<id>' is a
  * person's own GitHub account for their backups (github-backup.ts), kept in its own GH_CONFIG_DIR.
  */
-type Slot = { current: { proc: ChildProcess; state: DeviceState; timer: NodeJS.Timeout } | null; last: DeviceState };
+type Slot = { current: { proc: ChildProcess; state: DeviceState; timer: NodeJS.Timeout } | null; last: DeviceState; starting: Promise<{ code: string; url: string }> | null };
 const slots = new Map<string, Slot>();
-const slot = (key: string) => slots.get(key) ?? slots.set(key, { current: null, last: { state: 'idle' } }).get(key)!;
+const slot = (key: string) => slots.get(key) ?? slots.set(key, { current: null, last: { state: 'idle' }, starting: null }).get(key)!;
 const COMPUTER = 'computer';
 
 export function deviceStatus(key = COMPUTER): DeviceState {
@@ -50,7 +50,9 @@ export function startDeviceLogin(spawn: Spawn = nodeSpawn as unknown as Spawn, s
 export function startDeviceLoginFor(key: string, extraEnv: Record<string, string>, spawn: Spawn = nodeSpawn as unknown as Spawn, after: () => Promise<void> = async () => {}): Promise<{ code: string; url: string }> {
   const s = slot(key);
   if (s.current?.state.state === 'waiting') return Promise.resolve({ code: s.current.state.code, url: s.current.state.url });
-  return new Promise((resolve, reject) => {
+  // A second start before gh has printed its code waits for the same one instead of starting another gh.
+  if (s.starting) return s.starting;
+  const started = new Promise<{ code: string; url: string }>((resolve, reject) => {
     let proc: ChildProcess;
     try {
       // GH_BROWSER/BROWSER = `true`: gh "opens" a browser by running a no-op, since there is none on the computer.
@@ -101,6 +103,10 @@ export function startDeviceLoginFor(key: string, extraEnv: Record<string, string
       if (!settled) { settled = true; reject(new Error(text.trim().split('\n').pop()?.slice(0, 200) || 'GitHub sign-in stopped before it showed a code.')); }
     });
   });
+  s.starting = started;
+  const clear = () => { if (s.starting === started) s.starting = null; };
+  started.then(clear, clear);
+  return started;
 }
 
 /** Stops a sign-in that is waiting (the person closed it). */

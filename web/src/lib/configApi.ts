@@ -84,7 +84,7 @@ export type BackupStatus = {
 
 export const configApi = {
   backups: () => req<BackupStatus>('GET', '/backups'),
-  saveBackups: (c: Partial<BackupConfig>) => req<BackupStatus>('PUT', '/backups', c),
+  saveBackups: (c: Partial<Omit<BackupConfig, 'include'>> & { include?: Partial<BackupConfig['include']> }) => req<BackupStatus>('PUT', '/backups', c),
   backupConnect: () => req<{ code: string; url: string }>('POST', '/backups/connect'),
   backupConnectCancel: () => req<{ ok: true }>('DELETE', '/backups/connect'),
   backupDisconnect: () => req<BackupStatus>('POST', '/backups/disconnect'),

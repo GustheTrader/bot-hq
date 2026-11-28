@@ -3,11 +3,18 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import { BackupError, cancelConnect, connect, disconnect, runBackup, saveConfig, status } from './github-backup.js';
 
 /**
- * /api/backups: the signed-in person's GitHub backups (Settings → Backups). Everything here is the person's own:
+ * /api/backups: the workspace owner's GitHub backups (Settings → Backups). Everything here is the owner's own:
  * their GitHub sign-in, their private repo, their schedule.
  */
 export const backupsApi = new Hono<AuthVars>();
 backupsApi.use('*', requireUser);
+// The backups are the workspace owner's: their GitHub account, repo and schedule. Members (who act inside the
+// owner's workspace) can't see or change them, the same as the Macro sign-in.
+backupsApi.use('*', async (c, next) => {
+  const u = c.get('user');
+  if (u.actorId && u.actorId !== u.id) return c.json({ error: 'Only the workspace owner manages backups.' }, 403);
+  await next();
+});
 
 const guard = async (c: Context<AuthVars>, fn: () => Promise<Response>) => {
   try { return await fn(); } catch (e) {

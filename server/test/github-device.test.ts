@@ -75,3 +75,15 @@ test('a cancelled sign-in stays idle when gh exits afterwards, and per-person si
   await new Promise((r) => setTimeout(r, 20)); // gh exits non-zero after the kill
   assert.deepEqual(D.deviceStatus('user:usr_a'), { state: 'idle' });
 });
+
+test('two starts before gh prints its code share one gh process and one code', async () => {
+  const { EventEmitter } = await import('node:events');
+  let spawned = 0;
+  const proc: any = new EventEmitter();
+  proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter(); proc.stdin = { write() {} }; proc.kill = () => {};
+  const spawn = () => { spawned++; setTimeout(() => proc.stdout.emit('data', Buffer.from('First copy your one-time code: QQQQ-1111\n')), 10); return proc; };
+  const [a, b] = await Promise.all([D.startDeviceLoginFor('user:usr_twice', {}, spawn as any), D.startDeviceLoginFor('user:usr_twice', {}, spawn as any)]);
+  assert.equal(spawned, 1);
+  assert.deepEqual(a, b);
+  D.cancelDeviceLogin('user:usr_twice');
+});

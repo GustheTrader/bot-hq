@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { configApi, type BackupConfig, type BackupStatus } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { ConfirmButton } from './ui';
@@ -21,7 +21,10 @@ const errText = (e: unknown, f: string) => (e instanceof Error && e.message ? e.
 export function BackupsSection() {
   const [st, setSt] = useState<BackupStatus | null>(null);
   const [form, setForm] = useState<BackupConfig | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirtyState] = useState(false);
+  // Read by load(), which may finish after the person started editing: never overwrite unsaved edits.
+  const dirtyRef = useRef(false);
+  const setDirty = (d: boolean) => { dirtyRef.current = d; setDirtyState(d); };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,9 +32,9 @@ export function BackupsSection() {
     try {
       const s = await configApi.backups();
       setSt(s);
-      setForm((f) => (f && dirty ? f : { ...s.config, timezone: s.config.schedule === 'off' && s.config.timezone === 'UTC' ? browserTz() : s.config.timezone }));
+      setForm((f) => (f && dirtyRef.current ? f : { ...s.config, timezone: s.config.schedule === 'off' && s.config.timezone === 'UTC' ? browserTz() : s.config.timezone }));
     } catch (e) { setError(errText(e, 'Could not load backups')); }
-  }, [dirty]);
+  }, []);
   useEffect(() => { void load(); }, [load]);
   // While GitHub is waiting for the code, or a backup is running, check again every few seconds.
   const waiting = st?.device.state === 'waiting' || st?.running;
@@ -64,7 +67,7 @@ export function BackupsSection() {
               <div className="cfg-row__sub">Backups go to a private repo in your own GitHub account. Bot HQ never sees your GitHub password or token: GitHub’s own sign-in keeps it on the computer, for your backups only.</div>
             </div>
             {st.connected ? (
-              <ConfirmButton confirmLabel="Disconnect GitHub?" className="cfg-btn cfg-btn--secondary" onConfirm={() => act('disconnect', () => configApi.backupDisconnect())}>Disconnect</ConfirmButton>
+              <ConfirmButton confirmLabel="Disconnect GitHub?" className="cfg-btn cfg-btn--secondary" disabled={st.running || !!busy} title={st.running ? 'Wait for the backup that is running to finish' : undefined} onConfirm={() => act('disconnect', () => configApi.backupDisconnect())}>Disconnect</ConfirmButton>
             ) : dev.state !== 'waiting' && (
               <button type="button" className="cfg-btn cfg-btn--primary" disabled={!!busy} onClick={() => act('connect', () => configApi.backupConnect())}>{busy === 'connect' ? 'Starting…' : 'Connect GitHub'}</button>
             )}
@@ -95,10 +98,12 @@ export function BackupsSection() {
         </div>
       </section>
 
+      {/* Locked while saving, so an edit made meanwhile can't be marked saved without being sent. */}
+      <fieldset className="bk-fieldset" disabled={busy === 'save'}>
       <section className="cfg-section">
         <div className="cfg-section__label">What to back up</div>
         <div className="cfg-card">
-          <div className="cfg-row">
+          <div className="cfg-row bk-repo-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">Repository</div>
               <div className="cfg-row__sub">One private repo for all your bots, a folder per bot. Made for you on the first backup; a public repo is never used.</div>
@@ -143,13 +148,15 @@ export function BackupsSection() {
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__sub">
-                {st.nextAt ? `Next backup ${new Date(st.nextAt).toLocaleString()}.` : form.schedule !== 'off' && !st.connected ? 'The schedule starts once GitHub is connected.' : 'No backup is scheduled.'}
+                {st.nextAt ? `Next backup ${new Date(st.nextAt).toLocaleString([], { timeZone: st.config.timezone, dateStyle: 'medium', timeStyle: 'short' })} (${st.config.timezone}).` : form.schedule !== 'off' && !st.connected ? 'The schedule starts once GitHub is connected.' : 'No backup is scheduled.'}
               </div>
             </div>
             <button type="button" className="cfg-btn cfg-btn--primary" disabled={!dirty || !!busy} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
           </div>
         </div>
       </section>
+
+      </fieldset>
 
       <section className="cfg-section">
         <div className="cfg-section__label">Back up now</div>
@@ -161,7 +168,7 @@ export function BackupsSection() {
               </div>
               <div className="cfg-row__sub">
                 {st.last?.status === 'error' ? st.last.error : st.last ? `${st.last.files} files${st.last.commit ? ` · commit ${st.last.commit}` : ''}${st.last.note ? ` · ${st.last.note}` : ''}` : 'Pushes everything above to your repo now.'}
-                {st.repoUrl && <> · <a href={st.repoUrl} target="_blank" rel="noreferrer noopener">Open the repo</a></>}
+                {st.repoUrl && (st.last?.status === 'ok' || st.last?.status === 'unchanged') && <> · <a href={st.repoUrl} target="_blank" rel="noreferrer noopener">Open the repo</a></>}
               </div>
             </div>
             <button type="button" className="cfg-btn" disabled={!st.connected || st.running || !!busy || dirty} title={dirty ? 'Save your changes first' : !st.connected ? 'Connect GitHub first' : undefined} onClick={() => act('run', () => configApi.backupRun())}>{st.running ? 'Running…' : 'Back up now'}</button>

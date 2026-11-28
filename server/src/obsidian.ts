@@ -437,7 +437,8 @@ export async function exportBanks(vault: string, userId: string, banks: Bank[], 
     const label = ofSpace ? bank.label.replace(/^Everyone at /, '') : bank.layer === 'everyone' ? 'Shared' : bank.label.replace(/ \(own\)$/, '').replace(/^Team /, '');
     const folder = ofSpace ? `Memory/Workspaces/${safeName(label)}` : bank.layer === 'everyone' ? 'Memory/Shared' : `Memory/${LAYER_DIRS[bank.layer]}/${safeName(label)}`;
     const raw = await memoryGraph(bank.id, opts.limit ?? 250, opts.fetchFn);
-    const kept = raw.nodes.filter((n) => !ignore.has(n.label.toLowerCase()));
+    // An entity whose name looks like a key or token is left out entirely: its name would be a file name and heading.
+    const kept = raw.nodes.filter((n) => !ignore.has(n.label.toLowerCase()) && !looksSecret(n.label));
     const keep = new Set(kept.map((n) => n.id));
     const g = { ...raw, nodes: kept, edges: raw.edges.filter((e) => keep.has(e.source) && keep.has(e.target)) };
     let withheld = 0;

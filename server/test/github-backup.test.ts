@@ -185,3 +185,51 @@ test('GET/PUT /api/backups and /run: signed out refused; settings saved; run nee
   assert.equal((await app.request('/b/run', { method: 'POST' })).status, 409, 'not connected');
   G.setRunnerForTests(null);
 });
+
+test('keys in names, labels and authors are withheld; same-named bots never share a folder', () => {
+  const u = mkUser();
+  mkBot(u, 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', { label: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' });
+  mkBot(u, 'X'); mkBot(u, 'x'); mkBot(u, 'x');
+  const files = G.botFiles(u, { memory: false, hindsight: false, threads: false, skills: false });
+  const all = [...files.entries()].map(([k, v]) => k + '\n' + v).join('\n');
+  assert.doesNotMatch(all, /ghp_abcdef|sk-ant-api03/, 'no key in a path, a name or a label');
+  const folders = [...files.keys()].map((k) => k.split('/')[1]);
+  assert.equal(new Set(folders.map((f) => f.toLowerCase())).size, folders.length, 'every folder distinct');
+  assert.ok(folders.some((f) => /^bot \w+$/.test(f)), 'a key-like name uses the id instead');
+});
+
+test('turning Hindsight off removes only notes Bot HQ wrote; a symbolic link in the repo is refused', () => {
+  const root = fs.mkdtempSync(path.join(dir, 'mem-'));
+  const mem = path.join(root, 'Memory', 'Bots', 'Sam');
+  fs.mkdirSync(mem, { recursive: true });
+  fs.writeFileSync(path.join(mem, 'gen.md'), '---\ntype: person\ngenerated: bot-hq\n---\n# Gen\n');
+  fs.writeFileSync(path.join(root, 'Memory', 'mine.md'), '# My own note\n');
+  G.removeGenerated(path.join(root, 'Memory'));
+  assert.ok(!fs.existsSync(path.join(mem, 'gen.md')));
+  assert.ok(!fs.existsSync(path.join(root, 'Memory', 'Bots')), 'emptied folders go too');
+  assert.ok(fs.existsSync(path.join(root, 'Memory', 'mine.md')), "someone's own note stays");
+
+  fs.mkdirSync(path.join(root, '.git', 'x'), { recursive: true });
+  G.assertNoLinks(root); // fine without links
+  try { fs.symlinkSync('/etc', path.join(root, 'bots')); } catch { return; } // no symlink rights here (Windows)
+  assert.throws(() => G.assertNoLinks(root), /symbolic link at bots/);
+});
+
+test("an existing repo's default branch is used for fetch and push", async () => {
+  const u = mkUser();
+  mkBot(u, 'Builder');
+  G.saveConfig(u, { include: { hindsight: false } });
+  fs.mkdirSync(G.ghDir(u), { recursive: true });
+  const calls = fake((cmd, args) => {
+    if (cmd === 'gh' && args[0] === 'api') return { stdout: 'octo 42' };
+    if (cmd === 'gh' && args[1] === 'view') return { stdout: JSON.stringify({ isPrivate: true, defaultBranchRef: { name: 'trunk' } }) };
+    if (cmd === 'git' && gitArgs({ args })[0] === 'diff') return { code: 1 };
+    return undefined;
+  });
+  await G.runBackup(u);
+  assert.deepEqual(gitArgs(calls.find((c) => c.cmd === 'git' && gitArgs(c)[0] === 'fetch')!), ['fetch', '-q', 'origin', 'trunk']);
+  assert.deepEqual(gitArgs(calls.find((c) => c.cmd === 'git' && gitArgs(c)[0] === 'push')!), ['push', '-q', 'origin', 'HEAD:trunk']);
+  G.setRunnerForTests(null);
+});
+
+test.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* the database may still be open on Windows */ } });

@@ -134,6 +134,8 @@ export function saveConfig(userId: string, input: Partial<Record<keyof BackupCon
     if (!validTz(tz)) throw new BackupError('Unknown time zone.');
     next.timezone = tz;
   }
+  // A different repo starts from a fresh local copy, never while a backup is using the current one.
+  if (next.repo !== cur.repo && running.has(userId)) throw new BackupError('Wait for the backup that is running to finish.', 409);
   if (input.include !== undefined && input.include && typeof input.include === 'object') {
     for (const k of Object.keys(DEFAULT_INCLUDE) as (keyof Include)[]) {
       const v = (input.include as Record<string, unknown>)[k];
@@ -181,6 +183,7 @@ export async function account(userId: string): Promise<{ login: string; id: stri
 }
 
 export async function disconnect(userId: string) {
+  if (running.has(userId)) throw new BackupError('Wait for the backup that is running to finish.', 409);
   cancelConnect(userId);
   await gh(userId, ['auth', 'logout', '--hostname', 'github.com']).catch(() => null);
   fs.rmSync(path.join(baseDir(), safeId(userId)), { recursive: true, force: true });
@@ -191,13 +194,27 @@ export async function disconnect(userId: string) {
 // ---------- what goes in the repo ----------
 
 const redact = (text: string) => text.split('\n').map((l) => (looksSecret(l) ? WITHHELD : l)).join('\n');
+/** A one-line field (name, label, author…): withheld whole when it looks like a key or token. */
+const field = (v: unknown) => { const s = String(v ?? ''); return looksSecret(s) ? WITHHELD : s; };
 const iso = (t: number) => new Date(t).toISOString();
 const day = (t: number) => iso(t).slice(0, 16).replace('T', ' ');
+const idPiece = (id: unknown) => String(id).replace(/[^A-Za-z0-9]/g, '').slice(-6);
+
+/** A file or folder name not used yet (compared without case): the base, else base + id piece, else numbered. */
+function uniqueName(base: string, id: unknown, used: Set<string>): string {
+  let name = base;
+  for (let n = 1; used.has(name.toLowerCase()); n++) name = n === 1 ? `${base} (${idPiece(id)})` : `${base} (${idPiece(id)}-${n})`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** The bot settings that reproduce it (never keys or tokens: those live elsewhere and are not exported). */
+const SETTINGS = ['mode', 'is_primary', 'effort', 'harness', 'harness_model', 'model', 'provider', 'code_mode', 'voice', 'voice_speed', 'voice_language', 'avatar_shape', 'avatar_color', 'space_id', 'pinned'] as const;
 
 /**
  * The files for every bot, keyed by path under the repo: bots/<name>/bot.md, memories.md, skills/<name>.md and
- * threads/<YYYY-MM>.md. Folder names come from bot names (an id piece is added when two clean up the same).
- * Anything that looks like a key or token is withheld line by line.
+ * threads/<YYYY-MM>.md. Folder names come from bot names (made unique; a name that looks like a key uses the id).
+ * Anything that looks like a key or token is withheld: line by line in text, whole in one-line fields.
  */
 export function botFiles(userId: string, include: Include): Map<string, string> {
   const out = new Map<string, string>();
@@ -205,29 +222,27 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
   const used = new Set<string>();
   for (const b of bots) {
     if (b.hidden) continue;
-    let folder = safeName(b.name);
-    if (used.has(folder.toLowerCase())) folder = `${folder} (${String(b.id).replace(/[^A-Za-z0-9]/g, '').slice(-6)})`;
-    used.add(folder.toLowerCase());
+    const name = field(b.name);
+    const folder = uniqueName(name === WITHHELD ? `bot ${idPiece(b.id)}` : safeName(name), b.id, used);
     const dir = `bots/${folder}`;
     const kind = b.kind === 'team' ? 'team' : 'bot';
+    const settings = SETTINGS.filter((k) => b[k] !== undefined && b[k] !== null && b[k] !== '').map((k) => `${k}: ${JSON.stringify(typeof b[k] === 'string' ? field(b[k]) : b[k])}`);
     out.set(`${dir}/bot.md`, [
-      '---', `id: ${b.id}`, `kind: ${kind}`, `name: ${JSON.stringify(b.name)}`, `label: ${JSON.stringify(b.label ?? '')}`,
-      `engine: ${b.harness ?? 'hermes'}`, ...(b.model ? [`model: ${JSON.stringify(b.model)}`] : []), `effort: ${b.effort ?? 'medium'}`, '---', '',
-      `# ${b.name}`, '', b.description ? `${redact(b.description)}\n` : '', '## Instructions', '', redact(b.instructions || '(none)'), '',
+      '---', `id: ${b.id}`, `kind: ${kind}`, `name: ${JSON.stringify(name)}`, `label: ${JSON.stringify(field(b.label))}`, ...settings, '---', '',
+      `# ${name}`, '', b.description ? `${redact(b.description)}\n` : '', '## Instructions', '', redact(b.instructions || '(none)'), '',
     ].join('\n'));
 
     if (include.memory) {
       const mems = db.prepare('SELECT text, created_at FROM memories WHERE bot_id=? ORDER BY created_at').all(b.id) as any[];
-      out.set(`${dir}/memories.md`, [`# What ${b.name} remembers`, '', ...(mems.length ? mems.map((m) => `- ${redact(String(m.text)).replace(/\n+/g, ' ')} (${iso(m.created_at).slice(0, 10)})`) : ['(nothing yet)']), ''].join('\n'));
+      out.set(`${dir}/memories.md`, [`# What ${name} remembers`, '', ...(mems.length ? mems.map((m) => `- ${redact(String(m.text)).replace(/\n+/g, ' ')} (${iso(m.created_at).slice(0, 10)})`) : ['(nothing yet)']), ''].join('\n'));
     }
     if (include.skills) {
       const skills = db.prepare('SELECT * FROM skills WHERE bot_id=? ORDER BY name').all(b.id) as any[];
       const names = new Set<string>();
       for (const s of skills) {
-        let name = safeName(s.name);
-        if (names.has(name.toLowerCase())) name = `${name} (${String(s.id).slice(-6)})`;
-        names.add(name.toLowerCase());
-        out.set(`${dir}/skills/${name}.md`, ['---', `name: ${JSON.stringify(s.name)}`, ...(s.description ? [`description: ${JSON.stringify(s.description)}`] : []), '---', '', redact(String(s.body)), ''].join('\n'));
+        const sName = field(s.name);
+        const file = uniqueName(sName === WITHHELD ? `skill ${idPiece(s.id)}` : safeName(sName), s.id, names);
+        out.set(`${dir}/skills/${file}.md`, ['---', `name: ${JSON.stringify(sName)}`, ...(s.description ? [`description: ${JSON.stringify(field(s.description))}`] : []), '---', '', redact(String(s.body)), ''].join('\n'));
       }
     }
     if (include.threads) {
@@ -238,11 +253,11 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
         try { m = JSON.parse(r.body); } catch { continue; }
         const text = typeof m?.text === 'string' ? m.text.trim() : '';
         if (!text) continue;
-        const who = m.role === 'user' ? (m.author || 'You') : m.role === 'assistant' ? (m.author || b.name) : (m.author || m.role || 'Note');
+        const who = field(m.role === 'user' ? (m.author || 'You') : m.role === 'assistant' ? (m.author || name) : (m.author || m.role || 'Note'));
         const month = iso(r.created_at).slice(0, 7);
         (byMonth.get(month) ?? byMonth.set(month, []).get(month)!).push(`### ${day(r.created_at)} · ${who}\n\n${redact(text)}\n`);
       }
-      for (const [month, parts] of byMonth) out.set(`${dir}/threads/${month}.md`, [`# ${b.name}: ${month}`, '', ...parts].join('\n'));
+      for (const [month, parts] of byMonth) out.set(`${dir}/threads/${month}.md`, [`# ${name}: ${month}`, '', ...parts].join('\n'));
     }
   }
   return out;
@@ -269,14 +284,44 @@ function setLast(userId: string, status: 'ok' | 'unchanged' | 'error', fields: {
     .run(userId, now(), status, fields.error ?? null, fields.commit ?? null, fields.files ?? 0, fields.note ?? null);
 }
 
-/** Writes the files under `root`, replacing what is under bots/ (so deleted bots and skills disappear). */
+/**
+ * Refuses a checkout that holds a symbolic link anywhere outside .git: one pulled from GitHub could otherwise point
+ * a write at a file elsewhere on the computer.
+ */
+export function assertNoLinks(root: string, rel = '') {
+  for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+    if (!rel && e.name === '.git') continue;
+    const sub = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isSymbolicLink()) throw new BackupError(`The repo has a symbolic link at ${sub}. Backups don't write through links: remove it on GitHub.`, 409);
+    if (e.isDirectory()) assertNoLinks(root, sub);
+  }
+}
+
+const GENERATED = /^---\r?\n(?:.*\r?\n)*?generated: bot-hq\r?\n/;
+
+/** Removes the Hindsight export (notes Bot HQ wrote: `generated: bot-hq`) and leaves anyone's own files in Memory/. */
+export function removeGenerated(dir: string) {
+  if (!fs.existsSync(dir)) return;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      removeGenerated(p);
+      if (!fs.readdirSync(p).length) fs.rmdirSync(p);
+    } else if (e.isFile() && e.name.endsWith('.md') && GENERATED.test(fs.readFileSync(p, 'utf8').slice(0, 4000))) {
+      fs.rmSync(p);
+    }
+  }
+}
+
+/** Writes the files under `root`, replacing what is under bots/ (so deleted bots and skills disappear). Owner-only permissions. */
 function writeTree(root: string, files: Map<string, string>) {
+  assertNoLinks(root);
   fs.rmSync(path.join(root, 'bots'), { recursive: true, force: true });
   for (const [rel, text] of files) {
     const file = path.join(root, ...rel.split('/'));
     if (!path.resolve(file).startsWith(path.resolve(root) + path.sep)) continue; // never outside the repo
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, text, { mode: 0o600 });
   }
 }
 
@@ -291,7 +336,8 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
     const full = `${who.login}/${cfg.repo}`;
 
     // The repo: created private if missing; never pushed to when it is public.
-    const view = await gh(userId, ['repo', 'view', full, '--json', 'isPrivate,url']);
+    const view = await gh(userId, ['repo', 'view', full, '--json', 'isPrivate,url,defaultBranchRef']);
+    let branch = 'main';
     if (view.code !== 0) {
       if (!/could not resolve|not found|404/i.test(view.stderr + view.stdout)) throw new BackupError(`GitHub: ${firstLine(view)}`);
       const made = await gh(userId, ['repo', 'create', full, '--private', '--description', 'Bot HQ backup: bot memory, Hindsight, threads and skills']);
@@ -300,6 +346,9 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
       let info: any = null;
       try { info = JSON.parse(view.stdout); } catch { /* checked below */ }
       if (!info || info.isPrivate !== true) throw new BackupError(`${full} is public. Backups only go to a private repo: make it private on GitHub or pick another name.`, 409);
+      // Back up to the branch GitHub shows (an existing repo may not use main).
+      const def = info.defaultBranchRef?.name;
+      if (typeof def === 'string' && /^[\w./-]{1,100}$/.test(def) && !def.includes('..')) branch = def;
     }
 
     // The local copy, on top of whatever is on GitHub (so edits made there don't block the push).
@@ -307,15 +356,18 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
     const url = `https://github.com/${full}.git`;
     if (!fs.existsSync(path.join(dir, '.git'))) {
       fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(dir, { recursive: true });
-      for (const args of [['init', '-q', '-b', 'main'], ['remote', 'add', 'origin', url]]) {
+      // The copy holds the same private data as the repo: only the server's own user may read it.
+      fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+      fs.chmodSync(path.dirname(dir), 0o700);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      for (const args of [['init', '-q', '-b', branch], ['remote', 'add', 'origin', url]]) {
         const r = await git(userId, args, dir);
         if (r.code !== 0) throw new BackupError(`git ${args[0]}: ${firstLine(r)}`);
       }
     } else {
       await git(userId, ['remote', 'set-url', 'origin', url], dir);
     }
-    const fetched = await git(userId, ['fetch', '-q', 'origin', 'main'], dir);
+    const fetched = await git(userId, ['fetch', '-q', 'origin', branch], dir);
     if (fetched.code === 0) {
       const reset = await git(userId, ['reset', '-q', '--hard', 'FETCH_HEAD'], dir);
       if (reset.code !== 0) throw new BackupError(`git reset: ${firstLine(reset)}`);
@@ -337,7 +389,7 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
         note = `Hindsight could not be read (${String(e?.message ?? e).slice(0, 120)}); the rest was backed up.`;
       }
     } else {
-      fs.rmSync(path.join(dir, 'Memory'), { recursive: true, force: true });
+      removeGenerated(path.join(dir, 'Memory'));
     }
 
     const add = await git(userId, ['add', '-A'], dir);
@@ -351,7 +403,7 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
     const author = { GIT_AUTHOR_NAME: who.login, GIT_AUTHOR_EMAIL: `${who.id ? `${who.id}+` : ''}${who.login}@users.noreply.github.com` };
     const commit = await git(userId, ['commit', '-q', '-m', `Bot HQ backup ${iso(now()).slice(0, 16).replace('T', ' ')} UTC`], dir, { ...author, GIT_COMMITTER_NAME: author.GIT_AUTHOR_NAME, GIT_COMMITTER_EMAIL: author.GIT_AUTHOR_EMAIL });
     if (commit.code !== 0) throw new BackupError(`git commit: ${firstLine(commit)}`);
-    const push = await git(userId, ['push', '-q', 'origin', 'HEAD:main'], dir);
+    const push = await git(userId, ['push', '-q', 'origin', `HEAD:${branch}`], dir);
     if (push.code !== 0) throw new BackupError(`Push to ${full} failed: ${firstLine(push)}`);
     const sha = (await git(userId, ['rev-parse', '--short', 'HEAD'], dir)).stdout.trim() || null;
     const last = { at: now(), status: 'ok' as const, error: null, commit: sha, files: files.size, note };
