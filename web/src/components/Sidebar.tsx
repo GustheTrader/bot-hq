@@ -10,6 +10,8 @@ import { api } from '../lib/api';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { LiveSignal } from './LiveSignal';
+import { popOut } from '../lib/popout';
+import { PopOutIcon } from './PopOutIcon';
 import { useActiveBotCount } from './HqView';
 
 function initials(name: string) {
@@ -90,6 +92,9 @@ export function Sidebar() {
               </button>
               <button type="button" className="icon-btn" onClick={() => setModal('create')} aria-label="New Bot" title="New Bot">
                 <Icon name="plus" opacity={0.66} />
+              </button>
+              <button type="button" className="icon-btn" onClick={() => popOut()} aria-label="Pop out this view" title="Pop out this view into its own window (⇧⌘O / Ctrl+Shift+O)">
+                <PopOutIcon />
               </button>
             </>
           )}

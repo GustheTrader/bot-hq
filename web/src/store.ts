@@ -54,7 +54,10 @@ const LS_DETAILS = 'grokbot.detailsOpen';
 const LS_SIDEBAR = 'grokbot.sidebarCollapsed';
 const LS_SPACE = 'grokbot.activeSpace';
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
-const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+// A pop-out window (lib/popout.ts) never writes these: they are shared with the main window, which would
+// otherwise reopen on the popped-out bot or lose its sidebar setting.
+const popoutWindow = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('popout') === '1';
+const lsSet = (k: string, v: string) => { if (popoutWindow) return; try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
 export const useStore = create<State>((set, get) => ({
   user: null,
