@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { cardBrief, cardShown, createCard, deleteCard, getCard, listCards, updateCard } from './board.js';
 import { ProjectError } from './projects.js';
+import { listReviews } from './bot-reviews.js';
 import { guard, startWork } from './routes-launch.js';
 
 /**
@@ -18,6 +19,9 @@ boardApi.get('/', (c) => {
   const p = c.req.query('project');
   return c.json({ cards: listCards(c.get('user').id, { projectId: p === undefined || p === '' ? undefined : p === 'none' ? null : p }) });
 });
+
+/** Performance reviews for every bot, from the board's history. ?days= (1–365, default 30). Registered before /:id. */
+boardApi.get('/reviews', (c) => c.json(listReviews(c.get('user').id, Number(c.req.query('days') ?? 30))));
 
 boardApi.post('/', (c) => guard(c, async () => c.json({ card: createCard(c.get('user').id, await body(c)) }, 201)));
 

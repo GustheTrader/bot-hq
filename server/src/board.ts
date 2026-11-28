@@ -16,7 +16,7 @@ export const STAGES: readonly BoardStage[] = ['backlog', 'todo', 'doing', 'revie
 /** The stages a bot may move its own card to. Done is the person's call. */
 export const BOT_STAGES: readonly BoardStage[] = ['todo', 'doing', 'review'];
 
-export const BOARD_LIMITS = { cards: 1000, title: 160, note: 4000 } as const;
+export const BOARD_LIMITS = { cards: 1000, title: 160, note: 4000, reason: 600 } as const;
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS board_cards (
@@ -34,6 +34,24 @@ CREATE TABLE IF NOT EXISTS board_cards (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS board_cards_user ON board_cards(user_id, stage, position);
+-- Every column change, kept even after the card is deleted (with its title then), for performance reviews.
+CREATE TABLE IF NOT EXISTS board_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  -- The bot the card was assigned to at the time (null = unassigned).
+  bot_id TEXT,
+  from_stage TEXT,
+  to_stage TEXT NOT NULL,
+  -- 'user', or 'bot:<id>'.
+  actor TEXT NOT NULL,
+  -- Why a person sent it back (optional).
+  reason TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_moves_bot ON board_moves(user_id, bot_id, at);
+CREATE INDEX IF NOT EXISTS board_moves_card ON board_moves(card_id, at);
 `);
 
 /** Who is changing a card: the signed-in person, or one of their bots (through its tools). */
@@ -53,6 +71,12 @@ const toCard = (r: any): BoardCard => ({
 const row = (userId: string, id: string) => db.prepare('SELECT * FROM board_cards WHERE id=? AND user_id=?').get(id, userId) as any;
 
 const changed = (userId: string) => hub.emit(userId, { type: 'board' });
+
+const actorId = (a: Actor) => (a.kind === 'bot' ? `bot:${a.botId}` : 'user');
+function logMove(userId: string, card: { id: string; title: string; bot_id: string | null }, from: BoardStage | null, to: BoardStage, actor: Actor, reason = '', at = now()) {
+  db.prepare('INSERT INTO board_moves(user_id,card_id,title,bot_id,from_stage,to_stage,actor,reason,at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(userId, card.id, card.title, card.bot_id, from, to, actorId(actor), reason, at);
+}
 
 /** One of the person's own bots that can do work (a team channel can't: work goes to a single bot). */
 function ownBot(userId: string, botId: unknown): string | null {
@@ -89,7 +113,8 @@ export function getCard(userId: string, id: string): BoardCard | null {
   return r ? toCard(r) : null;
 }
 
-export interface CardInput { title?: unknown; note?: unknown; stage?: unknown; projectId?: unknown; botId?: unknown; position?: unknown }
+/** `reason`: why a person sent the card back (kept in its history for the bot's review; never stored on the card). */
+export interface CardInput { title?: unknown; note?: unknown; stage?: unknown; projectId?: unknown; botId?: unknown; position?: unknown; reason?: unknown }
 
 export function createCard(userId: string, input: CardInput, actor: Actor = { kind: 'user' }): BoardCard {
   const title = oneLine(input.title, BOARD_LIMITS.title);
@@ -104,7 +129,8 @@ export function createCard(userId: string, input: CardInput, actor: Actor = { ki
   const id = newId('card');
   const t = now();
   db.prepare('INSERT INTO board_cards(id,user_id,project_id,bot_id,title,note,stage,position,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(id, userId, projectId, botId, title, clean(input.note, BOARD_LIMITS.note), stage, endOf(userId, stage), actor.kind === 'bot' ? `bot:${actor.botId}` : 'user', t, t);
+    .run(id, userId, projectId, botId, title, clean(input.note, BOARD_LIMITS.note), stage, endOf(userId, stage), actorId(actor), t, t);
+  logMove(userId, { id, title, bot_id: botId }, null, stage, actor, '', t);
   changed(userId);
   return getCard(userId, id)!;
 }
@@ -137,6 +163,11 @@ export function updateCard(userId: string, id: string, input: CardInput, actor: 
   }
   db.prepare('UPDATE board_cards SET title=?, note=?, stage=?, project_id=?, bot_id=?, position=?, updated_at=? WHERE id=? AND user_id=?')
     .run(next.title, next.note, next.stage, next.project_id, next.bot_id, next.position, now(), id, userId);
+  if (next.stage !== r.stage) {
+    // A reason only counts when a person sends a card back out of Review.
+    const sentBack = actor.kind === 'user' && r.stage === 'review' && next.stage !== 'done';
+    logMove(userId, { id, title: next.title, bot_id: next.bot_id }, r.stage, next.stage, actor, sentBack ? clean(input.reason, BOARD_LIMITS.reason) : '');
+  }
   changed(userId);
   return getCard(userId, id)!;
 }

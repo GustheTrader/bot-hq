@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { BotReview } from '@shared/types';
+import { configApi } from '../../lib/configApi';
+import { relativeShort } from '../../lib/time';
+import { useStore } from '../../store';
+import { useConfigUI, useVersion } from '../../configStore';
+import { BotAvatarFor } from '../../avatar/BotAvatar';
+import { errText } from '../work/shared';
+import { openBotChat } from './openBot';
+
+const PERIODS = [7, 30, 90] as const;
+const VERDICT: Record<BotReview['verdict'], string> = { new: 'Not enough yet', strong: 'Strong', steady: 'Steady', coaching: 'Needs coaching' };
+
+function duration(ms: number | null): string {
+  if (ms === null) return '–';
+  if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} min`;
+  if (ms < 2 * 86_400_000) return `${(ms / 3_600_000).toFixed(1)} h`;
+  return `${(ms / 86_400_000).toFixed(1)} d`;
+}
+
+function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+  return (
+    <div className="perf-stat" title={hint}>
+      <div className="perf-stat__value">{value}</div>
+      <div className="perf-stat__label">{label}</div>
+    </div>
+  );
+}
+
+/**
+ * Performance reviews for bots, worked out from the board: what each bot picked up, how much was approved the
+ * first time, how long its work waited for you, what is stuck, and why you sent work back. Bots read their own
+ * review with my_review, which closes the loop: the send-back reasons are what they learn from.
+ */
+export function PerformancePage() {
+  const allBots = useStore((s) => s.bots);
+  const byId = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
+  const boardVersion = useVersion('board');
+  const [days, setDays] = useState<number>(30);
+  const [data, setData] = useState<{ days: number; bots: BotReview[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    configApi.reviews(days).then((r) => { if (current) { setData(r); setError(null); } }).catch((e) => { if (current) setError(errText(e, 'Could not load the reviews')); });
+    return () => { current = false; };
+  }, [days, boardVersion]);
+
+  if (error) return <div className="card__error" role="alert">{error}</div>;
+  if (!data) return <div className="gw-lede">Loading…</div>;
+  const anyWork = data.bots.some((b) => b.started || b.handedIn || b.approved || b.sentBack || b.open);
+
+  return (
+    <div className="perf">
+      <p className="gw-lede">Each bot’s review comes from the board: what it picked up, how much you approved the first time, how long its work waited for you, and why you sent work back. Bots read their own review (my_review) and see your send-back reasons on their cards.</p>
+      <div className="perf-bar" role="group" aria-label="Period">
+        {PERIODS.map((p) => (
+          <button key={p} type="button" className={`perf-period${days === p ? ' is-active' : ''}`} aria-pressed={days === p} onClick={() => setDays(p)}>Last {p} days</button>
+        ))}
+      </div>
+      {!anyWork && (
+        <div className="perf-empty">
+          No board work yet. Reviews fill in as bots move cards: assign a card, Start it, then Approve or Send back.{' '}
+          <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().setWorkTab('board')}>Open the board →</button>
+        </div>
+      )}
+      <div className="perf-list">
+        {data.bots.map((r) => {
+          const bot = byId.get(r.botId);
+          const pct = r.firstPassRate === null ? '–' : `${Math.round(r.firstPassRate * 100)}%`;
+          return (
+            <section key={r.botId} className="perf-card" aria-labelledby={`perf-${r.botId}`}>
+              <header className="perf-card__head">
+                {bot && <BotAvatarFor bot={bot} size={28} />}
+                <div className="perf-card__who">
+                  <h2 id={`perf-${r.botId}`} className="perf-card__name">{r.name}</h2>
+                  <div className="perf-card__summary">{r.summary}</div>
+                </div>
+                <span className={`perf-verdict perf-verdict--${r.verdict}`}>{VERDICT[r.verdict]}</span>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => openBotChat(r.botId)}>Chat</button>
+              </header>
+              <div className="perf-stats">
+                <Stat label="First-time approval" value={pct} hint="Approved cards that were never sent back first" />
+                <Stat label="Approved" value={r.approved} />
+                <Stat label="Sent back" value={r.sentBack} />
+                <Stat label="Started" value={r.started} />
+                <Stat label="Wait in Review" value={duration(r.avgReviewWaitMs)} hint="From handing in to your decision (your side of the loop)" />
+                <Stat label="Start to approval" value={duration(r.avgCycleMs)} />
+              </div>
+              <div className="perf-now">
+                Now: {r.open} open · {r.inReview} waiting for you{r.stuck ? <> · <span className="perf-warn">{r.stuck} stuck 3+ days</span></> : null}
+              </div>
+              {r.feedback.length > 0 && (
+                <div className="perf-feedback">
+                  <div className="perf-feedback__title">Why work came back</div>
+                  <ul>
+                    {r.feedback.map((f) => (
+                      <li key={`${f.cardId}:${f.at}`}><span className="perf-feedback__card">{f.title}</span> {f.reason} <span className="perf-feedback__when">{relativeShort(f.at)}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

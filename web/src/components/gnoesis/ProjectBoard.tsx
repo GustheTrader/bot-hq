@@ -83,6 +83,9 @@ export function ProjectBoard() {
   const [filter, setFilter] = useState<Filter>('all');
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
+  // The Review card being sent back, and why (the reason goes into the bot's review and its board_list).
+  const [sendingBack, setSendingBack] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<BoardStage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +177,7 @@ export function ProjectBoard() {
                     const bot = c.botId ? botById.get(c.botId) : undefined;
                     const byBot = c.createdBy.startsWith('bot:') ? botById.get(c.createdBy.slice(4)) : undefined;
                     return (
-                      <article key={c.id} className={`kb-card${dragging === c.id ? ' is-dragging' : ''}${editing === c.id ? ' is-editing' : ''}`} draggable={editing !== c.id}
+                      <article key={c.id} className={`kb-card${dragging === c.id ? ' is-dragging' : ''}${editing === c.id ? ' is-editing' : ''}`} draggable={editing !== c.id && sendingBack !== c.id}
                         onDragStart={(e) => { setDragging(c.id); e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; }}
                         onDragEnd={() => { setDragging(null); setOver(null); }} onDragOver={(e) => e.preventDefault()} onDrop={drop(col.id, c)}
                         onClick={() => setEditing(editing === c.id ? null : c.id)}>
@@ -199,14 +202,23 @@ export function ProjectBoard() {
                               {bot && (c.stage === 'backlog' || c.stage === 'todo') && (
                                 <button type="button" className="btn btn--primary btn--sm" onClick={(e) => { e.stopPropagation(); void act(() => configApi.startCard(c.id)); }} title={`Send this card to ${bot.name} and move it to In progress`}>Start</button>
                               )}
-                              {c.stage === 'review' && (
+                              {c.stage === 'review' && sendingBack !== c.id && (
                                 <>
-                                  <button type="button" className="btn btn--secondary btn--sm" onClick={(e) => { e.stopPropagation(); void act(() => configApi.updateCard(c.id, { stage: 'todo' })); }} title="Not right yet: back to To do">Send back</button>
+                                  <button type="button" className="btn btn--secondary btn--sm" onClick={(e) => { e.stopPropagation(); setSendingBack(c.id); setReason(''); }} title="Not right yet: say why and send it back to To do">Send back</button>
                                   <button type="button" className="btn btn--primary btn--sm" onClick={(e) => { e.stopPropagation(); void act(() => configApi.updateCard(c.id, { stage: 'done' })); }}>Approve</button>
                                 </>
                               )}
                               </span>
                             </div>
+                            {sendingBack === c.id && (
+                              <form className="kb-back" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); setSendingBack(null); void act(() => configApi.updateCard(c.id, { stage: 'todo', reason })); }}>
+                                <input className="text-input" autoFocus value={reason} placeholder="What needs to change? (optional; the bot sees it)" onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setSendingBack(null); }} aria-label="Why it is sent back" />
+                                <div className="kb-back__row">
+                                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => setSendingBack(null)}>Cancel</button>
+                                  <button type="submit" className="btn btn--primary btn--sm">Send back</button>
+                                </div>
+                              </form>
+                            )}
                           </>
                         )}
                       </article>

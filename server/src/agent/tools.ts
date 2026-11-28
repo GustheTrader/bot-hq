@@ -19,6 +19,7 @@ import { crmConfig, listLeads, setupCrm, upsertLeads } from '../leads-crm.js';
 import { webRead, webSearch, webSearchEnabled } from '../websearch.js';
 import { listLibrarySkills, readLibrarySkill, skillFiles, SkillError } from '../skill-library.js';
 import { BOT_STAGES, createCard, listCards, updateCard } from '../board.js';
+import { lastSendBacks, listReviews, reviewText } from '../bot-reviews.js';
 import { listProjects, ProjectError } from '../projects.js';
 
 export interface ToolCtx {
@@ -248,6 +249,19 @@ function boardProject(userId: string, ref: unknown): string | null | undefined {
 }
 const BOARD_TOOLS: ToolDef[] = [
   {
+    name: 'my_review',
+    description: 'Your performance review from the project board: how much of your work was approved the first time, how long it waited in Review, what is stuck, and why the person sent work back. Read it before starting board work and learn from the send-back reasons.',
+    parameters: obj({ days: { type: 'number', description: 'Period in days, 1-365 (default 30).' } }),
+    activity: 'working',
+    label: 'Reading my review',
+    impl: async (a, ctx) => {
+      const r = listReviews(ctx.userId, a.days ?? 30);
+      const me = r.bots.find((b) => b.botId === ctx.botId);
+      if (!me) return { output: 'No review: you are not one of the bots that take board cards.' };
+      return { output: reviewText(me, r.days), summary: me.summary.slice(0, 80) };
+    },
+  },
+  {
     name: 'board_list',
     description: 'The project board (kanban: backlog, todo, doing, review, done). By default lists the cards assigned to you; give `project` (name or id) to see that project\'s whole board, or all=true for every card.',
     parameters: obj({ project: { type: 'string' }, all: { type: 'boolean' } }),
@@ -260,7 +274,8 @@ const BOARD_TOOLS: ToolDef[] = [
         if (!cards.length) return { output: 'No cards.', summary: 'Board: no cards' };
         const names = new Map(listProjects(ctx.userId).map((p) => [p.id, p.name]));
         const bots = new Map((db.prepare('SELECT id, name FROM bots WHERE user_id=?').all(ctx.userId) as any[]).map((b) => [b.id, b.name]));
-        const lines = cards.slice(0, BOARD_SHOW).map((c) => `- [${c.stage}] ${c.title} (card_id ${c.id}${c.projectId ? `, project ${names.get(c.projectId) ?? c.projectId}` : ''}${c.botId ? `, assigned to ${c.botId === ctx.botId ? 'you' : bots.get(c.botId) ?? c.botId}` : ', unassigned'})${c.note ? `\n  ${c.note.slice(0, 300).replace(/\n/g, ' ')}` : ''}`);
+        const why = lastSendBacks(ctx.userId, cards.slice(0, BOARD_SHOW).map((c) => c.id));
+        const lines = cards.slice(0, BOARD_SHOW).map((c) => `- [${c.stage}] ${c.title} (card_id ${c.id}${c.projectId ? `, project ${names.get(c.projectId) ?? c.projectId}` : ''}${c.botId ? `, assigned to ${c.botId === ctx.botId ? 'you' : bots.get(c.botId) ?? c.botId}` : ', unassigned'})${c.note ? `\n  ${c.note.slice(0, 300).replace(/\n/g, ' ')}` : ''}${why.has(c.id) ? `\n  Sent back by the person: ${why.get(c.id)}` : ''}`);
         return { output: lines.join('\n') + (cards.length > BOARD_SHOW ? `\n…and ${cards.length - BOARD_SHOW} more.` : ''), summary: `Board: ${cards.length} cards` };
       } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
     },

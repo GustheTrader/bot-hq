@@ -35,8 +35,8 @@ export const PILLARS: Pillar[] = [
     items: [
       { text: 'Skill Studio & shared org-wide skills', status: 'partial', how: 'Bot skills, project skills, and the shared library (Zo, Hermes, Anthropic) every bot can read. No version history yet.', go: { tab: 'projects' }, goLabel: 'Projects' },
       { text: 'Evals & saved test runs', status: 'planned', how: 'An offline eval set exists for the data plane; saved test inputs per bot are not in the app yet.' },
-      { text: 'Active learning loops, quality metrics', status: 'partial', how: 'Bots keep learned memories and shared memory banks. No quality scores yet.' },
-      { text: 'Performance reviews for agents', status: 'planned', how: 'Next: a per-bot review from its board history (cards approved vs sent back, time in Review).' },
+      { text: 'Active learning loops, quality metrics', status: 'partial', how: 'First-time approval per bot, and your send-back reasons reach the bot (on its cards and in my_review). Bots also keep learned memories. Instructions are not updated automatically.', go: { tab: 'performance' }, goLabel: 'Performance' },
+      { text: 'Performance reviews for agents', status: 'live', how: 'A review per bot from its board history: first-time approval, sent back, wait in Review, start to approval, stuck work, and your reasons.', go: { tab: 'performance' }, goLabel: 'Performance' },
     ],
   },
   {

@@ -24,7 +24,7 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
  * GnoesisWork's sections (the full-page Work view): where to start, what needs the person, every task, projects,
  * the project board, the org chart, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
-export type WorkTab = 'launch' | 'attention' | 'all' | 'board' | 'org' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
+export type WorkTab = 'launch' | 'attention' | 'all' | 'board' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
 export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'account';
 
 interface ConfigUI {

@@ -334,6 +334,29 @@ export interface BoardCard {
   updatedAt: number;
 }
 
+/** A bot's performance review, worked out from the board's history over a period. Times are in ms; null = no data. */
+export interface BotReview {
+  botId: string;
+  name: string;
+  /** Cards it started, cards it handed in for review, and the person's decisions on them. */
+  started: number;
+  handedIn: number;
+  approved: number;
+  sentBack: number;
+  /** Share of approved cards that were never sent back first (0–1). */
+  firstPassRate: number | null;
+  avgReviewWaitMs: number | null;
+  avgCycleMs: number | null;
+  open: number;
+  inReview: number;
+  /** In progress with no change for 3+ days. */
+  stuck: number;
+  /** Why the person sent work back, newest first. */
+  feedback: { cardId: string; title: string; reason: string; at: number }[];
+  verdict: 'new' | 'strong' | 'steady' | 'coaching';
+  summary: string;
+}
+
 /** A skill that belongs to a project (unlike a bot's own skills, any bot working in the project gets it). */
 export interface ProjectSkill { id: string; projectId: string; name: string; description: string; body: string; createdAt: number; updatedAt: number }
 
