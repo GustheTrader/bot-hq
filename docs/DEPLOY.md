@@ -24,3 +24,30 @@ To retry a commit that failed, remove `failed` from `data/deploy/state.json`.
 To pause automatic deploys, stop the `bothq-deploy` service. One manual check:
 
     node scripts/auto-deploy.mjs --once
+
+## Code tab tools (T3 Code, OpenCode, herdr)
+
+Each tool runs on the Zo computer on a loopback port and is shown in the Code tab from its own subdomain, which
+Bot HQ routes (`server/src/code-apps.ts`). Only the owner of the bots' computer can open them: they run commands there.
+
+On Zo (already set up 2026-11-29):
+
+| Tool | Service | Port |
+| --- | --- | --- |
+| T3 Code | T3's own background service (`t3 serve`) | 3090 |
+| OpenCode | `code-opencode` (`opencode web`) | 4096 |
+| herdr | `code-herdr` (ttyd 1.7.7 running herdr 0.9.5, both in `/opt/code-tools`) | 7681 |
+
+To turn it on:
+
+1. Pick a domain you own, e.g. `example.com`, and attach these names to the `bot-hq` Zo service as custom domains
+   (Zo settings, Services, bot-hq), adding the DNS records Zo asks for: `hq.example.com`, `t3.example.com`,
+   `opencode.example.com`, `herdr.example.com`.
+2. In Bot HQ's `.env` on Zo: `CODE_DOMAIN=example.com` (optional `CODE_APPS=t3=http://127.0.0.1:3090,...` to
+   change ports). Restart `bot-hq`, or let the next deploy do it.
+3. Open Bot HQ at `https://hq.example.com`. The tools keep their sign-in in browser storage, which browsers allow
+   inside a page only when it is on the same site, so from another address (the Vercel one) the Code tab says so and
+   offers a new tab instead. If you sign in with Google there, set `APP_URL` to that address too.
+
+T3 pairs each browser once: Bot HQ issues a two-minute pairing token with T3's own CLI the first time a browser
+opens it. The pairs show in T3's connections list as "Bot HQ".

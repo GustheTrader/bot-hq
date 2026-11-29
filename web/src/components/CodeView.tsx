@@ -50,6 +50,9 @@ export function CodeView() {
   else if (!info.owner) notice = 'Only the owner of the bots’ computer can open the Code tools, because they run commands on it.';
   else if (!app) notice = `${tab.name} is not set up on this server.`;
   else if (!app.running) notice = `${tab.name} is not running on the computer right now. Try Reload in a moment.`;
+  // The tools keep their sign-in in browser storage, which browsers only allow inside a page on the same site.
+  const home = info?.domain ? `https://hq.${info.domain}/` : null;
+  const sameSite = !!info?.domain && (location.hostname === info.domain || location.hostname.endsWith(`.${info.domain}`));
 
   return (
     <main className="chat buildflow-view code-view">
@@ -65,6 +68,11 @@ export function CodeView() {
           <button type="button" className="code-view__action" onClick={newTab} disabled={!app?.running} title={`Open ${tab.name} in a new tab`} aria-label={`Open ${tab.name} in a new tab`}><ExternalLink size={15} aria-hidden /></button>
         </div>
       </header>
+      {info?.owner && home && !sameSite && (
+        <div className="code-view__hint" role="note">
+          These tools work inside this page when Bot HQ is opened at <a href={home}>{home.replace(/\/$/, '')}</a>. From this address, use Open in a new tab.
+        </div>
+      )}
       {notice && !frames[active] && <div className="code-view__notice" role="status">{notice}</div>}
       {CODE_TABS.map((t) => frames[t.id] && (
         <iframe key={`${t.id}:${frames[t.id]}`} className="buildflow-view__frame" src={frames[t.id]} title={t.name}

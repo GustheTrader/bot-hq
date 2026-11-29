@@ -110,3 +110,5 @@
 .code-view__action:disabled { opacity: .4; cursor: default; }
 .code-view__notice { margin: 32px auto; max-width: 520px; padding: 0 16px; font-size: 14px; line-height: 1.5; color: var(--color-text-secondary); text-align: center; }
 .code-view .buildflow-view__frame[hidden] { display: none; }
+.code-view__hint { padding: 8px 16px; font-size: 13px; line-height: 1.45; color: var(--color-text-secondary); background: var(--color-bg-hover); border-bottom: 1px solid var(--color-border-secondary); }
+.code-view__hint a { color: var(--color-text-primary); text-decoration: underline; }
