@@ -190,7 +190,7 @@ export async function mirrorLead(run: Run, userId: string, sheetId: string, lead
       cache?.set(oldView.tab, next);
       detail = here.length === 1 ? `finished moving from ${oldView.tab}` : `moved from ${oldView.tab}`;
     }
-    return { outcome: wrote.length || here.length === 0 ? 'mirrored' : 'unchanged', detail };
+    return { outcome: wrote.length || here.length === 0 || was.length === 1 ? 'mirrored' : 'unchanged', detail };
   } catch (e: any) {
     return { outcome: 'pending', detail: 'error', error: String(e?.message ?? e).slice(0, 200) };
   }

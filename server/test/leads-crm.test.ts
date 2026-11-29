@@ -230,7 +230,9 @@ test('a Sheet write that fails is queued, never counted as mirrored, and a retry
   assert.match(r.mirrorError ?? '', /timed out/);
   assert.equal(crm.pendingMirrors(user), 1);
 
-  const tick = await crm.retryMirrors(fakeRun, { userId: user, force: true });
+  // Due, as the scheduler finds it after the backoff: this retry runs in normal mode, no force.
+  db.prepare('UPDATE leads_mirror SET next_at=0 WHERE user_id=? AND lead_key=?').run(user, key);
+  const tick = await crm.retryMirrors(fakeRun, { userId: user });
   assert.equal(tick.delivered, 1);
   assert.equal(crm.pendingMirrors(user), 0);
   assert.ok(sheetRowFor('Handyman', key), 'the retry appended it');
@@ -371,6 +373,20 @@ test('a category change moves the row without deleting the old one', async () =>
   const stale = sheet['Outdoor Jobs'].find((row) => row[0].startsWith(key))!;
   assert.match(stale[0], /\[moved to Handyman\]/);
   assert.deepEqual([stale[12], stale[14]], ['Contacted', 'prefers a call'], 'manual columns kept, nothing deleted');
+});
+
+test('a move that stopped halfway is finished, and says so', async () => {
+  const key = 'reno.craigslist.org/x/halfmove.html';
+  await crm.upsertLeads(user, [lead({ name: 'Half move', category: 'Outdoor', url: 'https://reno.craigslist.org/x/halfmove.html' })]);
+  const oldRow = sheetRowFor('Outdoor Jobs', key)!;
+  // Simulate a crash between the append and the marker: the same key is in both tabs.
+  sheet.Handyman.push(oldRow.slice());
+  calls.length = 0;
+  const r = await crm.upsertLeads(user, [lead({ name: 'Half move', category: 'Handyman', url: 'https://reno.craigslist.org/x/halfmove.html' })]);
+  assert.equal(r.records[0].sheet, 'mirrored', 'finishing the move is a write, not a no-op');
+  assert.match(r.records[0].detail ?? '', /finished moving from Outdoor Jobs/);
+  assert.match(sheet['Outdoor Jobs'].find((row) => row[0].startsWith(key))![0], /\[moved to Handyman\]/);
+  assert.equal(sheet.Handyman.filter((row) => row[0] === key).length, 1);
 });
 
 test('listing asks Notion for best score first, filtered by tier', async () => {

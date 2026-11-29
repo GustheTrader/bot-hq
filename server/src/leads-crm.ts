@@ -189,7 +189,7 @@ export function validateLead(l: any): LeadIn | string {
   maybe('area', l.area, 200);
   // Source is a single-select in Notion, so a comma there would split the option; normalise it here,
   // not only at write time, or every refresh looks like a change and rewrites the page.
-  maybe('source', String(l.source ?? '').replace(/,/g, ' '), 80);
+  maybe('source', typeof l.source === 'string' ? l.source.replace(/,/g, ' ') : '', 80);
   maybe('url', l.url, 600); maybe('phone', l.phone, 40);
   maybe('email', l.email, 200);
   maybe('reason', l.reason, 1900);
