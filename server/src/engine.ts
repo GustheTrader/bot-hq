@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { patchConfig, patchEnv, patchFile, savedEnv } from './provider-keys.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -187,7 +188,8 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   if (macroEnabled()) cfg.mcp_servers[MACRO_SERVER] = macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId));
   else delete cfg.mcp_servers[MACRO_SERVER];
   unlinkMacroTokens(home);
-  writePrivate(cfgFile, YAML.stringify(cfg));
+  // Cheaper Inference, while its key is saved (see provider-keys.ts).
+  writePrivate(cfgFile, patchConfig(YAML.stringify(cfg), botId, mcpToken(botId)));
 
   if (!fs.existsSync(path.join(home, 'SOUL.md'))) fs.writeFileSync(path.join(home, 'SOUL.md'), soul(b));
 
@@ -207,6 +209,8 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     const v = primaryEnv[k] ?? process.env[k];
     if (v && !vars[k]) vars[k] = v;
   }
+  // Keys saved under Settings → Subscriptions win over copies made earlier.
+  Object.assign(vars, savedEnv());
   Object.assign(vars, { API_SERVER_ENABLED: 'true', API_SERVER_KEY: key, API_SERVER_PORT: String(b.engine_port), API_SERVER_HOST: '127.0.0.1' });
   if (cdp) vars.BROWSER_CDP_URL = cdp; else delete vars.BROWSER_CDP_URL;
   writePrivate(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
@@ -221,6 +225,27 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
 export function macroRouteCurrent(botId: string, home = homeFor(botId)): boolean {
   const want = macroEnabled() ? macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId)).url : undefined;
   try { return readYaml(path.join(home, 'config.yaml'))?.mcp_servers?.[MACRO_SERVER]?.url === want; } catch { return false; }
+}
+
+/**
+ * Puts a key change into one agent's files: a managed bot's home, or the primary agent's own (`null`), which is
+ * managed by hand, so only the lines this app is responsible for change.
+ */
+export function writeKeys(botId: string | null, changes: Record<string, string | null>, previous: string | null) {
+  const home = botId ? homeFor(botId) : env.hermesHome;
+  if (!fs.existsSync(path.join(home, 'config.yaml'))) {
+    if (botId) return; // not set up yet: it gets the keys when it first starts
+    throw new Error('the primary agent has no config.yaml');
+  }
+  patchFile(path.join(home, '.env'), (text) => patchEnv(text, changes, previous));
+  const slug = botId ?? 'primary';
+  patchFile(path.join(home, 'config.yaml'), (text) => patchConfig(text, slug, mcpToken(slug)));
+}
+
+/** Restarts a managed agent that is running, so it reads changed keys. One that isn't reads them when it next starts. */
+export async function restartIfRunning(botId: string): Promise<void> {
+  await starting.get(botId)?.catch(() => {});
+  if (gatewayPid(homeFor(botId))) await restartEngine(botId);
 }
 
 // ---------- a managed bot's gateway ----------

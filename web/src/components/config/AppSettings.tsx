@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Subscription, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
-import { configApi, type ComputerDetails } from '../../lib/configApi';
+import { configApi, type ComputerDetails, type KeyList } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import type { CSSProperties } from 'react';
 import { PALETTES, useConfigUI, type AppSection, type Palette, type Theme } from '../../configStore';
@@ -223,6 +223,50 @@ const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, {
 /** "Codex and Hermes", "Codex, Hermes and Pi". */
 const listNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
+/** API keys for model providers: paste once, and every Hermes bot can use that provider. */
+function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
+  const [data, setData] = useState<KeyList | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { configApi.providerKeys().then(setData).catch(() => setData({ providers: [], manage: false })); }, []);
+  if (!data?.manage) return null;
+  const run = async (id: string, work: () => Promise<KeyList>) => {
+    setBusy(id); setError(null);
+    try {
+      const next = await work();
+      setData({ ...next, manage: true });
+      setDrafts((d) => ({ ...d, [id]: '' }));
+      if (next.failed) setError(`Saved, but ${next.failed} agent${next.failed === 1 ? '' : 's'} could not be updated. See the server log.`);
+      onChanged();
+    } catch (e) { setError(e instanceof Error ? e.message : 'That did not work'); }
+    finally { setBusy(null); }
+  };
+  return (
+    <section className="cfg-section">
+      <div className="cfg-field__label">API keys</div>
+      <div className="cfg-card">
+        {error && <div className="card__error" role="alert">{error}</div>}
+        {data.providers.map((p) => (
+          <form key={p.id} className="cfg-row cfg-key" onSubmit={(e) => { e.preventDefault(); const key = (drafts[p.id] ?? '').trim(); if (key) run(p.id, () => configApi.saveProviderKey(p.id, key)); }}>
+            <span className={`computer-status-dot is-${p.saved ? 'on' : 'off'}`} aria-hidden />
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">{p.name}{p.saved ? ' · Key saved' : ''}</div>
+              <div className="cfg-row__sub">{p.note} <a href={p.keyUrl} target="_blank" rel="noreferrer noopener">Get a key</a></div>
+            </div>
+            <div className="cfg-key__actions">
+              <input className="text-input cfg-key__input" type="password" autoComplete="off" spellCheck={false} value={drafts[p.id] ?? ''} onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))} placeholder={p.saved ? 'Paste a new key' : 'Paste key'} aria-label={`${p.name} API key`} />
+              <button type="submit" className="cfg-btn cfg-btn--primary" disabled={busy !== null || !(drafts[p.id] ?? '').trim()}>{busy === p.id ? 'Saving…' : 'Save'}</button>
+              {p.saved && <button type="button" className="cfg-btn cfg-btn--secondary" disabled={busy !== null} onClick={() => { if (window.confirm(`Remove the ${p.name} key from every bot?`)) run(p.id, () => configApi.removeProviderKey(p.id)); }}>Remove</button>}
+            </div>
+          </form>
+        ))}
+      </div>
+      <div className="cfg-field__hint">Keys go to your main Bot and every Bot that runs on Hermes; pick each Bot’s model in its Engine panel. Bots restart once idle to read a change, and your main Bot reads it when its agent next restarts. A Bot with a terminal on the computer could read a saved key. Bots on Codex, Claude Code, Pi or OpenCode keep their own sign-ins.</div>
+    </section>
+  );
+}
+
 function SubscriptionsSection() {
   const [data, setData] = useState<{ subscriptions: Subscription[]; local: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -232,6 +276,7 @@ function SubscriptionsSection() {
   return (
     <>
       <PageHead title="Subscriptions" sub="The model plans and keys on your Bots’ computer, and which agent programs use each one." />
+      <ApiKeysSection onChanged={load} />
       <section className="cfg-section">
         <div className="cfg-card">
           {failed ? (

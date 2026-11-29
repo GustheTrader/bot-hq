@@ -74,6 +74,9 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
+/** Whether this bot has a turn running or waiting to run. */
+export const busyBot = (botId: string) => queues.has(botId) || turns.has(botId);
+
 /** Bots with a turn running or waiting to run. */
 export const busyBotCount = () => new Set([...queues.keys(), ...turns.keys()]).size;
 
