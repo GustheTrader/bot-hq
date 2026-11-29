@@ -15,6 +15,7 @@ process.env.HERMES_HOME_PRIMARY = path.join(tmp, 'primary');
 
 // A stand-in for Cheaper Inference's MCP server that records what reaches it.
 const reached: any[] = [];
+let refusal: string | null = null; // when set, the stand-in turns the handshake down with this message
 const remote = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => (raw += d));
@@ -23,6 +24,10 @@ const remote = http.createServer((req, res) => {
     const m = JSON.parse(raw);
     if (m.id === undefined) { res.writeHead(202); return res.end(); }
     if (m.method === 'tools/call') reached.push(m.params);
+    if (m.method === 'initialize' && refusal) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: refusal } }));
+    }
     const result = m.method === 'tools/list' ? { tools: [{ name: 'list_models' }] } : m.method === 'tools/call' ? { content: [{ type: 'text', text: 'from cheaper' }] } : {};
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
@@ -149,6 +154,20 @@ test('“Always allow” covers lookups, never a tool that can spend', async () 
   resolveApproval(user, approval.id, 'deny');
   await spend;
   assert.equal(reached.length, before + 1);
+});
+
+test('a refused connection tells the bot why, and sends no tool call', async () => {
+  db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')").run(user, 'CHEAPER_get_balance');
+  const before = reached.length;
+  refusal = 'this account is paused';
+  try {
+    const call = (await (await rpc('tools/call', { name: 'get_balance', arguments: {} })).json()) as any;
+    assert.equal(call.result.isError, true);
+    assert.match(call.result.content[0].text, /this account is paused/);
+    const list = (await (await rpc('tools/list', {})).json()) as any;
+    assert.match(list.error.message, /this account is paused/);
+    assert.equal(reached.length, before);
+  } finally { refusal = null; }
 });
 
 test('a removed key is remembered, and an unreadable store is never overwritten', () => {
