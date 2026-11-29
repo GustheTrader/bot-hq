@@ -38,13 +38,16 @@ const setV = (p: Partial<VoiceState>) => useVoice.setState(p);
 
 let current: VoiceCall | null = null;
 
-/** Start a call with a bot. Must be called from a user gesture (click) so audio can start. */
-export function startCall(botId: string) {
+/**
+ * Start a call with a bot. Must be called from a user gesture (click) so audio can start. `about` is what the call
+ * is about (a contact or company); a call with a subject replaces one already running.
+ */
+export function startCall(botId: string, about?: string) {
   if (current && !current.ended) {
-    if (current.botId === botId) return;
+    if (current.botId === botId && !about) return;
     current.end();
   }
-  current = new VoiceCall(botId);
+  current = new VoiceCall(botId, about);
   void current.start();
 }
 
@@ -87,7 +90,7 @@ class VoiceCall {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private onUnload = () => { if (this.sess && !this.ended) voiceApi.endBeacon(this.botId, this.sess.callId, this.transcript()); };
 
-  constructor(readonly botId: string) {
+  constructor(readonly botId: string, private readonly about?: string) {
     // Created synchronously inside the click so autoplay policy lets it run.
     this.ctx = createAudioContext();
     this.player = new PcmPlayer(this.ctx);
@@ -111,7 +114,7 @@ class VoiceCall {
     try {
       this.mic = new MicCapture(this.ctx, stream, (pcm) => this.sendAudio(pcm));
       await this.mic.start();
-      this.sess = await voiceApi.session(this.botId);
+      this.sess = await voiceApi.session(this.botId, this.about);
       if (this.ended) { void voiceApi.end(this.botId, this.sess.callId, [], 'Cancelled'); return; }
       setV({ callId: this.sess.callId });
       this.connect(this.sess);

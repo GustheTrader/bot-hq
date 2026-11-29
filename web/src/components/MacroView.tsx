@@ -4,12 +4,14 @@ import { api } from '../lib/api';
 import { relativeShort } from '../lib/time';
 import { useStore } from '../store';
 import { useConfigUI } from '../configStore';
+import { startCall } from '../voice/call';
 
 /**
- * GTM: the Macro workspace inside Bot HQ, edge to edge. macro.com itself refuses to be framed (X-Frame-Options:
+ * Macro/CRM/Call: the Macro workspace inside Bot HQ, edge to edge. macro.com itself refuses to be framed (X-Frame-Options:
  * DENY), so this is a native view over Macro's own MCP server on the bots' shared sign-in (server/src/macro-gtm.ts).
  * Inbox, companies and contacts on the left; the selected thread, company or contact on the right, with a hand-off
- * to any bot. Companies and contacts come from Macro's CRM when the Macro account is in a team, else from email.
+ * to any bot, or a voice call with a bot about a company or contact. Companies and contacts come from Macro's CRM
+ * when the Macro account is in a team, else from email.
  */
 
 type Tab = 'inbox' | 'companies' | 'contacts';
@@ -51,7 +53,7 @@ export function MacroView() {
       {/* Three zones: brand and search on the left, Macro's sections in the middle, actions on the right. */}
       <header className="gtm__bar">
         <div className="gtm__left">
-          <div className="gtm__brand"><span className="gtm__title">GTM</span><span className="gtm__by">Macro</span></div>
+          <div className="gtm__brand"><span className="gtm__title">Macro/CRM/Call</span></div>
           <form className="gtm__search" onSubmit={(e) => { e.preventDefault(); setSel(null); setQuery(q.trim()); }}>
             <input className="text-input" type="search" placeholder="Search Macro: people, companies, email…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search Macro" />
           </form>
@@ -120,8 +122,8 @@ export function MacroView() {
   );
 }
 
-/** Send a short brief about the selected item to a bot, then open that bot's chat. */
-function HandOff({ brief }: { brief: string }) {
+/** Send a short brief about the selected item to a bot, then open that bot's chat. `callAbout` adds a voice call on it. */
+function HandOff({ brief, callAbout }: { brief: string; callAbout?: string }) {
   const bots = useStore((s) => s.bots);
   // Bots and team channels alike: a team hands the brief to its lead.
   const agents = useMemo(() => bots.filter((b) => !(b as { hidden?: boolean }).hidden), [bots]);
@@ -130,6 +132,14 @@ function HandOff({ brief }: { brief: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   if (!agents.length) return null;
+  // A team channel has no voice of its own.
+  const isTeam = (agents.find((b) => b.id === botId)?.kind ?? 'agent') === 'team';
+  // Started inside the click, so the browser lets the call play sound; the call bar lives in the bot's chat.
+  const call = () => {
+    startCall(botId, callAbout);
+    useStore.getState().selectBot(botId);
+    useConfigUI.getState().setView('chat');
+  };
   const send = async () => {
     setBusy(true); setErr(null);
     try {
@@ -145,6 +155,11 @@ function HandOff({ brief }: { brief: string }) {
       </select>
       <input className="text-input gtm-handoff__ask" value={ask} onChange={(e) => setAsk(e.target.value)} aria-label="What should the bot do?" />
       <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !ask.trim()}>{busy ? 'Sending…' : 'Hand to bot'}</button>
+      {callAbout && (
+        <button type="button" className="btn btn--secondary btn--sm" onClick={call} disabled={isTeam} title={isTeam ? 'Pick a bot: a team channel can’t take a voice call' : 'Voice call with this bot about this'}>
+          Call
+        </button>
+      )}
       {err && <span className="card__error">{err}</span>}
     </form>
   );
@@ -196,13 +211,14 @@ function CompanyDetail({ row, onThread }: { row: GtmCompanyRow; onThread: (id: s
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { configApi.gtmCompany({ id: row.id, domain: row.domain }).then(setC).catch((e) => setError(e instanceof Error ? e.message : 'Could not open the company')); }, [row.id, row.domain]);
   const name = c?.name || row.name || row.domain || 'Company';
+  const about = `Company ${name}${(c?.domain || row.domain) ? ` (${c?.domain || row.domain})` : ''}${row.id ? `, Macro CRM company id ${row.id}` : ''}`;
   return (
     <div className="gtm-detail">
       <div className="gtm-detail__head">
         <h2 className="gtm-detail__title">{name}</h2>
         <div className="gtm-detail__sub">{[c?.domain || row.domain, row.source === 'crm' ? 'Macro CRM' : 'From email'].filter(Boolean).join(' · ')}</div>
         {c?.description && <p className="gtm-detail__desc">{c.description}</p>}
-        <HandOff brief={`Company ${name}${(c?.domain || row.domain) ? ` (${c?.domain || row.domain})` : ''}${row.id ? `, Macro CRM company id ${row.id}` : ''}. Look it up in Macro: its people and email history.`} />
+        <HandOff brief={`${about}. Look it up in Macro: its people and email history.`} callAbout={about} />
       </div>
       <div className="gtm-detail__scroll">
         {error && <div className="card__error" role="alert">{error}</div>}
@@ -222,12 +238,13 @@ function CompanyDetail({ row, onThread }: { row: GtmCompanyRow; onThread: (id: s
 function ContactDetail({ row, threads, onThread }: { row: GtmContactRow; threads: GtmThread[]; onThread: (id: string) => void }) {
   const email = row.email?.toLowerCase();
   const mine = threads.filter((t) => email && t.participants.some((p) => p.email?.toLowerCase() === email));
+  const about = `Contact ${row.name || ''}${row.email ? ` <${row.email}>` : ''}${row.company ? ` at ${row.company}` : ''}${row.id ? `, Macro CRM contact id ${row.id}` : ''}`;
   return (
     <div className="gtm-detail">
       <div className="gtm-detail__head">
         <h2 className="gtm-detail__title">{row.name || row.email}</h2>
         <div className="gtm-detail__sub">{[row.name && row.email, row.company, row.source === 'crm' ? 'Macro CRM' : 'From email'].filter(Boolean).join(' · ')}</div>
-        <HandOff brief={`Contact ${row.name || ''}${row.email ? ` <${row.email}>` : ''}${row.company ? ` at ${row.company}` : ''}${row.id ? `, Macro CRM contact id ${row.id}` : ''}. Look them up in Macro: their email history.`} />
+        <HandOff brief={`${about}. Look them up in Macro: their email history.`} callAbout={about} />
       </div>
       <div className="gtm-detail__scroll">
         <div className="gtm-detail__label">Recent email</div>
