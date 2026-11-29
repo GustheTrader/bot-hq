@@ -13,3 +13,12 @@ export function BuildflowView() {
     </main>
   );
 }
+
+/** Home Service Team: the Sierra Home Pros operations app, a Build-flow sub page served under /homeservice/ the same way. */
+export function HomeServiceView() {
+  return (
+    <main className="chat buildflow-view">
+      <iframe className="buildflow-view__frame" src="/homeservice/" title="Home Service Team" />
+    </main>
+  );
+}
