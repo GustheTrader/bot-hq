@@ -11,7 +11,8 @@ const crm = await import('../src/leads-crm.js');
 type Call = { slug: string; args: any };
 const calls: Call[] = [];
 const rows = new Map<string, { id: string; props: Record<string, any> }>();
-const HEADER = ['Key', 'Lead', 'Area', 'Service', 'Type', 'Tier', 'Phone', 'Source', 'URL', 'Reason', 'Reply draft', 'Budget', 'Status', 'Posted', 'Notes', 'Found'];
+// The tabs as they actually are today (verified against the live header row).
+const HEADER = ['Lead ID', 'Name / handle from prior tracker', 'Area', 'Reported request / proposed service', 'Record type', 'Priority', 'Phone - unverified', 'Source', 'Source URL', 'Evidence / qualification', 'Next action', 'Budget', 'CRM status', 'Prior tracker date', 'Original tracker row', 'Date Added'];
 const sheet: Record<string, string[][]> = { Handyman: [HEADER.slice()], 'Outdoor Jobs': [HEADER.slice()] };
 const appendFails = new Set<string>();
 const getFails = new Set<string>();
@@ -307,11 +308,11 @@ test('two rows sharing a key are reported as ambiguous and left alone', async ()
 
 test('a renamed or rebuilt tab is refused with a header error, not written blind', async () => {
   const good = sheet.Handyman;
-  sheet.Handyman = [['Post ID', 'Lead', 'Area', 'Service', 'Type', 'Tier', 'Phone', 'Source', 'URL', 'Reason', 'Reply draft', 'Budget', 'Status', 'Posted', 'Notes', 'Found']];
+  sheet.Handyman = [['Post ID', ...HEADER.slice(1)]];
   calls.length = 0;
   const r = await crm.upsertLeads(user, [lead({ name: 'Headerless', category: 'Handyman', url: 'https://reno.craigslist.org/x/header.html' })]);
   assert.equal(r.records[0].sheet, 'failed');
-  assert.match(r.records[0].error ?? '', /column A is "Post ID", not Key/);
+  assert.match(r.records[0].error ?? '', /column A is "Post ID"; expected Lead ID/);
   assert.ok(!calls.some((x) => x.slug === 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND' && x.args.range.includes('Handyman')));
   sheet.Handyman = good;
 });
@@ -329,7 +330,7 @@ test('a formula a person put in a CRM column is left alone', async () => {
 
 test('a short tab is refused before any write', async () => {
   const good = sheet.Handyman;
-  sheet.Handyman = [['Key', 'Lead', 'Area', 'Service', 'Type', 'Tier', 'Phone', 'Source', 'URL', 'Reason', 'Reply draft', 'Budget']];
+  sheet.Handyman = [HEADER.slice(0, 12)];
   calls.length = 0;
   const r = await crm.upsertLeads(user, [lead({ name: 'Short tab', category: 'Handyman', url: 'https://reno.craigslist.org/x/short.html' })]);
   assert.equal(r.records[0].sheet, 'failed');
@@ -387,6 +388,41 @@ test('a move that stopped halfway is finished, and says so', async () => {
   assert.match(r.records[0].detail ?? '', /finished moving from Outdoor Jobs/);
   assert.match(sheet['Outdoor Jobs'].find((row) => row[0].startsWith(key))![0], /\[moved to Handyman\]/);
   assert.equal(sheet.Handyman.filter((row) => row[0] === key).length, 1);
+});
+
+test('the real tab headers are accepted and never rewritten', async () => {
+  const before = sheet.Handyman[0].slice();
+  const r = await crm.upsertLeads(user, [lead({ name: 'Real headers', category: 'Handyman', url: 'https://reno.craigslist.org/x/real.html' })]);
+  assert.equal(r.records[0].sheet, 'mirrored', 'no header error on the live header row');
+  assert.deepEqual(sheet.Handyman[0], before, 'the header row is untouched');
+});
+
+test('an update leaves Next action and Prior tracker date alone', async () => {
+  const key = 'reno.craigslist.org/x/manual2.html';
+  await crm.upsertLeads(user, [lead({ name: 'Manual two', category: 'Handyman', url: 'https://reno.craigslist.org/x/manual2.html' })]);
+  const row = sheetRowFor('Handyman', key)!;
+  row[10] = 'Call back Tuesday'; // Next action
+  row[13] = '2025-12-01'; // Prior tracker date
+  calls.length = 0;
+  await crm.upsertLeads(user, [lead({ name: 'Manual two', category: 'Handyman', score: 30, url: 'https://reno.craigslist.org/x/manual2.html' })]);
+  const after = sheetRowFor('Handyman', key)!;
+  assert.deepEqual([after[10], after[13]], ['Call back Tuesday', '2025-12-01']);
+  assert.equal(after[5], 'Cold');
+  const ranges = calls.filter((c) => c.slug === 'GOOGLESHEETS_VALUES_UPDATE').map((c) => c.args.range as string);
+  assert.ok(!ranges.some((r) => /[KN]\d+/.test(r)), `no write to K or N: ${ranges}`);
+});
+
+test('an identical upsert repairs a Sheet row that is behind, without touching Notion', async () => {
+  const key = 'reno.craigslist.org/x/stale.html';
+  await crm.upsertLeads(user, [lead({ name: 'Stale row', category: 'Handyman', url: 'https://reno.craigslist.org/x/stale.html' })]);
+  const row = sheetRowFor('Handyman', key)!;
+  row[9] = 'old evidence from before the deploy'; // Evidence
+  calls.length = 0;
+  const r = await crm.upsertLeads(user, [lead({ name: 'Stale row', category: 'Handyman', url: 'https://reno.craigslist.org/x/stale.html' })]);
+  assert.equal(r.records[0].notion, 'unchanged');
+  assert.equal(r.records[0].sheet, 'mirrored', 'the no-op upsert still reconciles the Sheet');
+  assert.notEqual(sheetRowFor('Handyman', key)![9], 'old evidence from before the deploy');
+  assert.ok(!calls.some((c) => c.slug === 'NOTION_UPDATE_ROW_DATABASE' || c.slug === 'NOTION_INSERT_ROW_DATABASE'));
 });
 
 test('listing asks Notion for best score first, filtered by tier', async () => {

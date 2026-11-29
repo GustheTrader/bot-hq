@@ -21,7 +21,14 @@ export type Run = (userId: string, slug: string, args: Record<string, unknown>) 
 export const TABS: Record<Category, string> = { Handyman: 'Handyman', Outdoor: 'Outdoor Jobs' };
 
 /** CRM-owned columns, 1-based. Everything else is left to the people working the sheet. */
-export const CRM_COLUMNS = [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14] as const;
+/**
+ * Columns the CRM writes on an existing row, 1-based: Lead ID, Name, Area, Service, Priority, Phone,
+ * Source, Source URL, Evidence, Budget. Record type, Next action, CRM status, Prior tracker date,
+ * Original tracker row and Date Added belong to the people working the sheet and are never rewritten.
+ */
+export const CRM_COLUMNS = [1, 2, 3, 4, 6, 7, 8, 9, 10, 12] as const;
+/** Written once, when the row is created; never touched by an update. */
+const INSERT_ONLY = { recordType: 5, nextAction: 11, status: 13, dateAdded: 16 } as const;
 const WIDTH = 16;
 const CHUNK = 2000;
 const MAX_CHUNKS = 10;
@@ -35,29 +42,43 @@ export type TabCache = Map<string, TabView>;
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : v === null || v === undefined ? '' : String(v));
 
-/** The row the CRM would write for this lead, in tab-column order (16 values, as the tabs have). */
+/** The row the CRM writes, in the order of the real tabs: Lead ID … Date Added. */
 export function sheetRow(lead: LeadIn, key: string): string[] {
   const today = new Date().toISOString().slice(0, 10);
-  return [
+  const row: string[] = [
     key, lead.name, lead.area ?? '', lead.service, 'Lead', tier(lead.score), lead.phone ?? '', lead.source ?? '',
     lead.url ?? '', lead.reason ?? '', lead.reply_draft ? 'Reply draft ready' : 'Review', lead.budget ?? '',
-    'New', lead.posted ?? '', '', today,
+    'New', '', '', today,
   ];
+  // Record type, Next action, CRM status and Date Added are initial values only; the two legacy
+  // tracker columns (Prior tracker date, Original tracker row) are left for the people who know them.
+  row[INSERT_ONLY.recordType - 1] = 'Lead';
+  row[INSERT_ONLY.nextAction - 1] = lead.reply_draft ? 'Reply draft ready' : 'Review';
+  row[INSERT_ONLY.status - 1] = 'New';
+  row[INSERT_ONLY.dateAdded - 1] = today;
+  return row;
 }
 
 const tier = (score: number) => (score >= 70 ? 'Hot' : score >= 40 ? 'Warm' : 'Cold');
 
 /**
- * A tab is usable only when its header still matches the contract: Key in A, Tier in F, Status in M,
- * and at least 16 columns. A renamed, reordered or rebuilt tab is refused, never written blind.
+ * The tabs the team already works from, by the header they actually carry. A tab is usable only
+ * when the lead key, the priority and the CRM status columns are where this module expects them and
+ * the tab is at least 16 columns wide. Anything else is refused, never written blind.
  */
+const HEADER_ALIASES = {
+  key: /lead id|^key$/,
+  priority: /priority|tier/,
+  status: /crm status|status/,
+};
+
 function headerProblem(view: TabView): string | null {
   if (!view.headerWidth) return `the ${view.tab} tab is empty (no header row)`;
   if (view.headerWidth < WIDTH) return `the ${view.tab} tab has ${view.headerWidth} columns; the contract needs ${WIDTH}`;
   const head = view.header.map((h) => h.toLowerCase());
-  if (head[0] !== 'key') return `the ${view.tab} tab column A is "${view.header[0]}", not Key`;
-  if (!head[5]?.includes('tier')) return `the ${view.tab} tab column F is "${view.header[5]}", not Tier`;
-  if (!head[12]?.includes('status')) return `the ${view.tab} tab column M is "${view.header[12]}", not Status`;
+  if (!HEADER_ALIASES.key.test(head[0] ?? '')) return `the ${view.tab} tab column A is "${view.header[0]}"; expected Lead ID`;
+  if (!HEADER_ALIASES.priority.test(head[5] ?? '')) return `the ${view.tab} tab column F is "${view.header[5]}"; expected Priority`;
+  if (!HEADER_ALIASES.status.test(head[12] ?? '')) return `the ${view.tab} tab column M is "${view.header[12]}"; expected CRM status`;
   return null;
 }
 
