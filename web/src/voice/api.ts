@@ -12,6 +12,8 @@ export interface VoiceSession {
   authSubprotocols?: string[];
   sampleRate: number;
   instructions: string;
+  /** The record the call is about, to send as a message once connected. */
+  subject?: string;
   voice: string;
   speed: number;
   language: string;
