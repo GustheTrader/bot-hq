@@ -173,8 +173,6 @@ export async function mirrorLead(run: Run, userId: string, sheetId: string, lead
   }
 }
 
-const oldTabName = (lead: LeadIn) => TABS[lead.category === 'Handyman' ? 'Outdoor' : 'Handyman'];
-
 // ---------- the mirror outbox ----------
 
 db.exec(`
