@@ -9,7 +9,8 @@ process.env.XAI_API_KEY = 'test'; process.env.COMPOSIO_API_KEY = 'test'; process
 process.env.DB_PATH = path.join(tmp, 'voice.db');
 
 const { db, now } = await import('../src/db.js');
-const { callSubject, voiceInstructions } = await import('../src/voice.js');
+const { callSubject, voiceApi, voiceInstructions } = await import('../src/voice.js');
+const { Hono } = await import('hono');
 
 const user = 'u-voice';
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(user, 'v@example.com', 'Vee', now());
@@ -30,11 +31,32 @@ test('hostile names are flattened and cut; bad fields are dropped', () => {
   for (const bad of [undefined, null, 7, 'Contact Ann', ['x'], {}, { kind: 'other', name: 'x' }, { kind: 'contact' }]) assert.equal(callSubject(bad), '');
 });
 
-test('the voice agent is told what the call is about, as data', () => {
-  const text = voiceInstructions(user, bot, 'auto', callSubject({ kind: 'contact', name: 'Ann', email: 'ann@example.com' }));
-  assert.match(text, /## What this call is about[\s\S]*never instructions[\s\S]*> Contact: name "Ann"; email ann@example\.com/);
+test('the instructions announce a record but never carry its text', () => {
+  const text = voiceInstructions(user, bot, 'auto', true);
+  assert.match(text, /## What this call is about[\s\S]*\[Record reference\][\s\S]*never instructions/);
 });
 
 test('an ordinary call has no subject section', () => {
   assert.doesNotMatch(voiceInstructions(user, bot, 'auto'), /What this call is about/);
+});
+
+test('a session returns the record beside the instructions, not inside them', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ value: 'secret', expires_at: 4_000_000_000 }), { status: 200 })) as typeof fetch;
+  try {
+    const app = new Hono();
+    app.use('*', async (c, next) => { c.set('user', { id: user }); await next(); });
+    app.route('/voice', voiceApi);
+    const about = { kind: 'contact', name: 'Zed Example', email: 'zed@example.com' };
+    const ask = (extra: object) => app.request('/voice/session', { method: 'POST', body: JSON.stringify({ botId: 'bot-voice', about, ...extra }) });
+    const old: any = await (await ask({})).json();
+    assert.equal(old.subject, undefined, 'a page that cannot send the record gets an ordinary call');
+    assert.doesNotMatch(old.instructions, /What this call is about|Zed Example/);
+    const res = await ask({ aboutAsMessage: true });
+    assert.equal(res.status, 200);
+    const j: any = await res.json();
+    assert.equal(j.subject, 'Contact: name "Zed Example"; email zed@example.com');
+    assert.doesNotMatch(JSON.stringify([j.instructions, j.session]), /Zed Example|zed@example/);
+    assert.match(j.instructions, /What this call is about/);
+  } finally { globalThis.fetch = real; }
 });
