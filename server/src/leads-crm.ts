@@ -1,6 +1,6 @@
 import { db, now } from './db.js';
 import { executeComposio } from './composio.js';
-import { clearMirror, mirrorLead, pendingMirrors, queueMirror, retryMirrors, startLeadsMirrorRetry, type Run, type TabCache } from './leads-sheet.js';
+import { claimMirror, failMirror, finishMirror, mirrorLead, pendingMirrors, queueMirror, retryMirrors, startLeadsMirrorRetry, type Run, type TabCache } from './leads-sheet.js';
 
 export { pendingMirrors, retryMirrors, startLeadsMirrorRetry };
 
@@ -186,9 +186,17 @@ export function validateLead(l: any): LeadIn | string {
     const v = clip(value, n);
     if (v) (out as any)[field] = v;
   };
-  maybe('area', l.area, 200); maybe('source', l.source, 80); maybe('url', l.url, 600); maybe('phone', l.phone, 40);
-  maybe('email', l.email, 200); maybe('posted', l.posted, 40); maybe('reason', l.reason, 1900);
+  maybe('area', l.area, 200);
+  // Source is a single-select in Notion, so a comma there would split the option; normalise it here,
+  // not only at write time, or every refresh looks like a change and rewrites the page.
+  maybe('source', String(l.source ?? '').replace(/,/g, ' '), 80);
+  maybe('url', l.url, 600); maybe('phone', l.phone, 40);
+  maybe('email', l.email, 200);
+  maybe('reason', l.reason, 1900);
   maybe('reply_draft', l.reply_draft, 1900); maybe('budget', l.budget, 100);
+  // A date Notion cannot hold is dropped here, so Notion and the Sheet never disagree about it.
+  const posted = isoDate(clip(l.posted, 40));
+  if (posted) out.posted = posted;
   return out;
 }
 
@@ -339,17 +347,27 @@ export async function upsertLeads(userId: string, raw: unknown[]): Promise<Upser
       out.records.push(record);
 
       if (!cfg.sheetId) { record.sheet = 'not_set_up'; continue; }
+      const token = claimMirror(userId, key, current);
+      if (token === null) {
+        // A retry holds this lead's lease: leave the write to it, with the newest payload queued.
+        queueMirror(userId, key, current, 'a retry is applying this lead');
+        out.pending++;
+        record.sheet = 'pending';
+        record.detail = 'queued behind a running retry';
+        continue;
+      }
       const m = await mirrorLead(live, userId, cfg.sheetId, current, key, cache);
       record.sheet = m.outcome === 'pending' ? 'pending' : m.outcome === 'failed' ? 'failed' : m.outcome;
       record.detail = m.detail;
-      if (m.outcome === 'mirrored') { out.mirrored++; clearMirror(userId, key); }
-      else if (m.outcome === 'unchanged') clearMirror(userId, key);
-      else {
+      if (m.outcome === 'mirrored' || m.outcome === 'unchanged') {
+        if (m.outcome === 'mirrored') out.mirrored++;
+        finishMirror(userId, key, token);
+      } else {
         // Never claimed as mirrored: the lead stays queued until a retry lands or gives up.
         out.pending++;
         out.mirrorError ??= m.error ?? m.detail;
         record.error = m.error;
-        queueMirror(userId, key, current, m.error ?? m.detail);
+        failMirror(userId, key, token, m.error ?? m.detail);
       }
     } catch (e: any) {
       const error = String(e?.message ?? e).slice(0, 200);

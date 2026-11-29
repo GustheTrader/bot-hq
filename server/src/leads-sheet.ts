@@ -11,20 +11,25 @@ import type { Category, LeadIn } from './leads-crm.js';
  * place instead of appended again, and a row whose Key the CRM does not know (a legacy prospect) is
  * never touched, promoted, recategorised or removed.
  *
- * Writes that fail are queued per lead in `leads_mirror` and retried later; a retry re-reads the tab
- * first, so an append whose answer was lost (timeout, 5xx) is detected instead of duplicated.
+ * Every write goes through a lease on the lead's outbox row, so a retry and a live upsert for the
+ * same lead cannot interleave; a failed write is queued and retried, and a retry re-reads the tab
+ * first, so an append whose answer was lost is detected instead of duplicated.
  */
 
 export type Run = (userId: string, slug: string, args: Record<string, unknown>) => Promise<any>;
 
 export const TABS: Record<Category, string> = { Handyman: 'Handyman', Outdoor: 'Outdoor Jobs' };
 
-/** CRM-owned columns, 1-based, in the order sheetRow writes them. Everything else is left alone. */
+/** CRM-owned columns, 1-based. Everything else is left to the people working the sheet. */
 export const CRM_COLUMNS = [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14] as const;
 const WIDTH = 16;
-const READ_ROWS = 2000;
+const CHUNK = 2000;
+const MAX_CHUNKS = 10;
+const LEASE_MS = 120_000;
+const MAX_ATTEMPTS = 8;
+const BACKOFF_MS = 60_000;
 
-export interface TabView { tab: string; header: string[]; rows: string[][]; byKey: Map<string, number[]> }
+export interface TabView { tab: string; header: string[]; headerWidth: number; rows: string[][]; byKey: Map<string, number[]> }
 
 export type TabCache = Map<string, TabView>;
 
@@ -42,28 +47,39 @@ export function sheetRow(lead: LeadIn, key: string): string[] {
 
 const tier = (score: number) => (score >= 70 ? 'Hot' : score >= 40 ? 'Warm' : 'Cold');
 
-/** A tab is usable only when its first header cell says Key: a renamed or rebuilt tab is refused, not guessed at. */
+/**
+ * A tab is usable only when its header still matches the contract: Key in A, Tier in F, Status in M,
+ * and at least 16 columns. A renamed, reordered or rebuilt tab is refused, never written blind.
+ */
 function headerProblem(view: TabView): string | null {
-  if (!view.rows.length) return `the ${view.tab} tab is empty (no header row)`;
+  if (!view.headerWidth) return `the ${view.tab} tab is empty (no header row)`;
+  if (view.headerWidth < WIDTH) return `the ${view.tab} tab has ${view.headerWidth} columns; the contract needs ${WIDTH}`;
   const head = view.header.map((h) => h.toLowerCase());
-  if (head[0] !== 'key') return `the ${view.tab} tab does not start with a Key column`;
-  if (view.header.length < 12) return `the ${view.tab} tab has ${view.header.length} columns; at least 12 are expected`;
-  if (!head[5]?.includes('tier')) return `the ${view.tab} tab column F is not Tier`;
+  if (head[0] !== 'key') return `the ${view.tab} tab column A is "${view.header[0]}", not Key`;
+  if (!head[5]?.includes('tier')) return `the ${view.tab} tab column F is "${view.header[5]}", not Tier`;
+  if (!head[12]?.includes('status')) return `the ${view.tab} tab column M is "${view.header[12]}", not Status`;
   return null;
 }
 
-/** Reads a tab once per batch, padding ragged rows so fixed-column indexing is safe. */
+/** Reads a tab once per batch, in chunks so a tab past 2,000 rows still matches its keys. */
 export async function readTab(run: Run, userId: string, sheetId: string, tab: string, cache?: TabCache): Promise<TabView> {
   const hit = cache?.get(tab);
   if (hit) return hit;
-  const range = `'${tab}'!A1:P${READ_ROWS}`;
-  const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS' });
-  const values: unknown[][] = Array.isArray(r?.values) ? r.values : [];
-  const rows = values.map((row) => {
+  const raw: unknown[][] = [];
+  let headerWidth = 0;
+  for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
+    const from = chunk * CHUNK + 1;
+    const range = `'${tab}'!A${from}:P${from + CHUNK - 1}`;
+    const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS' });
+    const values: unknown[][] = Array.isArray(r?.values) ? r.values : [];
+    if (chunk === 0 && values[0]) headerWidth = Array.isArray(values[0]) ? values[0].length : 0;
+    raw.push(...values);
+    if (values.length < CHUNK) break;
+  }
+  const rows = raw.map((row) => {
     const cells = Array.isArray(row) ? row.map(text) : [];
     return [...cells, ...Array(Math.max(0, WIDTH - cells.length)).fill('')].slice(0, WIDTH);
   });
-  const header = rows[0] ?? [];
   const byKey = new Map<string, number[]>();
   rows.forEach((row, i) => {
     if (i === 0) return; // header
@@ -71,7 +87,7 @@ export async function readTab(run: Run, userId: string, sheetId: string, tab: st
     if (!key) return;
     byKey.set(key, [...(byKey.get(key) ?? []), i + 1]); // 1-based sheet row
   });
-  const view: TabView = { tab, header, rows, byKey };
+  const view: TabView = { tab, header: rows[0] ?? [], headerWidth, rows, byKey };
   cache?.set(tab, view);
   return view;
 }
@@ -88,7 +104,6 @@ async function writeRow(run: Run, userId: string, sheetId: string, view: TabView
     if (before !== text(target[col - 1])) changed.push(col);
   }
   if (!changed.length) return [];
-  // Contiguous runs keep this to one call for the usual case (a handful of neighbouring columns).
   const runs: number[][] = [];
   for (const col of changed) {
     const last = runs[runs.length - 1];
@@ -121,16 +136,27 @@ async function appendRow(run: Run, userId: string, sheetId: string, tab: string,
   });
 }
 
+/** Marks the row in the tab a lead just left, so the same Key never lives in two tabs. */
+async function markMoved(run: Run, userId: string, sheetId: string, view: TabView, rowNumber: number, toTab: string, key: string) {
+  await run(userId, 'GOOGLESHEETS_VALUES_UPDATE', {
+    spreadsheet_id: sheetId,
+    range: `'${view.tab}'!A${rowNumber}:A${rowNumber}`,
+    value_input_option: 'RAW',
+    major_dimension: 'ROWS',
+    values: [[`${key} [moved to ${toTab}]`]],
+  });
+}
+
 export interface MirrorOutcome { outcome: 'mirrored' | 'unchanged' | 'pending' | 'failed'; detail: string; error?: string }
 
 /**
- * Brings one lead's row in line with Notion. Idempotent: it re-reads the tab first, so running it
- * twice writes nothing the second time, and a retry after a lost answer finds the row instead of
- * appending a duplicate.
+ * Brings one lead's row in line with Notion. Idempotent: it re-reads the tabs first, so running it
+ * twice writes nothing the second time, a retry after a lost answer finds the row instead of
+ * appending a duplicate, and a half-finished category move is completed rather than left behind.
  */
 export async function mirrorLead(run: Run, userId: string, sheetId: string, lead: LeadIn, key: string, cache?: TabCache): Promise<MirrorOutcome> {
   const tab = TABS[lead.category];
-  const other = TABS[lead.category === 'Handyman' ? 'Outdoor' : 'Handyman'];
+  const otherTab = TABS[lead.category === 'Handyman' ? 'Outdoor' : 'Handyman'];
   try {
     const view = await readTab(run, userId, sheetId, tab, cache);
     const bad = headerProblem(view);
@@ -139,35 +165,32 @@ export async function mirrorLead(run: Run, userId: string, sheetId: string, lead
     const here = view.byKey.get(key) ?? [];
     if (here.length > 1) return { outcome: 'failed', detail: 'ambiguous', error: `${here.length} rows in ${tab} share the key (rows ${here.join(', ')})` };
 
-    if (here.length === 1) {
-      const wrote = await writeRow(run, userId, sheetId, view, here[0], sheetRow(lead, key));
-      return wrote.length ? { outcome: 'mirrored', detail: `updated ${wrote.join(' ')}` } : { outcome: 'unchanged', detail: 'row already current' };
-    }
-
-    // Not in its own tab: it may have changed category, in which case the old row keeps every manual
-    // column and only stops matching the CRM key. Nothing is deleted.
-    const oldView = await readTab(run, userId, sheetId, other, cache);
+    const oldView = await readTab(run, userId, sheetId, otherTab, cache);
     const oldBad = headerProblem(oldView);
     if (oldBad) return { outcome: 'failed', detail: 'header', error: oldBad };
     const was = oldView.byKey.get(key) ?? [];
-    if (was.length > 1) return { outcome: 'failed', detail: 'ambiguous', error: `${was.length} rows in ${oldView.tab} share the key` };
+    if (was.length > 1) return { outcome: 'failed', detail: 'ambiguous', error: `${was.length} rows in ${oldView.tab} share the key (rows ${was.join(', ')})` };
 
-    await appendRow(run, userId, sheetId, tab, sheetRow(lead, key));
+    let wrote: string[] = [];
+    let detail = '';
+    if (here.length === 1) {
+      wrote = await writeRow(run, userId, sheetId, view, here[0], sheetRow(lead, key));
+      detail = wrote.length ? `updated ${wrote.join(' ')}` : 'row already current';
+    } else {
+      await appendRow(run, userId, sheetId, tab, sheetRow(lead, key));
+      detail = 'added';
+    }
+
+    // A move that stopped halfway (the new tab has the row, the old one still has the key) is finished
+    // here: the old row keeps every manual column, only its Key stops matching.
     if (was.length === 1) {
-      const row = was[0];
-      await run(userId, 'GOOGLESHEETS_VALUES_UPDATE', {
-        spreadsheet_id: sheetId,
-        range: `'${oldView.tab}'!A${row}:A${row}`,
-        value_input_option: 'RAW',
-        major_dimension: 'ROWS',
-        values: [[`${key} [moved to ${tab}]`]],
-      });
+      await markMoved(run, userId, sheetId, oldView, was[0], tab, key);
       const next = await readTab(run, userId, sheetId, oldView.tab);
       next.byKey.delete(key);
       cache?.set(oldView.tab, next);
-      return { outcome: 'mirrored', detail: `moved from ${oldView.tab} to ${tab}` };
+      detail = here.length === 1 ? `finished moving from ${oldView.tab}` : `moved from ${oldView.tab}`;
     }
-    return { outcome: 'mirrored', detail: 'added' };
+    return { outcome: wrote.length || here.length === 0 ? 'mirrored' : 'unchanged', detail };
   } catch (e: any) {
     return { outcome: 'pending', detail: 'error', error: String(e?.message ?? e).slice(0, 200) };
   }
@@ -190,18 +213,50 @@ CREATE TABLE IF NOT EXISTS leads_mirror (
 );
 `);
 
-const MAX_ATTEMPTS = 8;
+/**
+ * Takes the per-lead write lease and stores the payload to write. Returns the lease token, or null
+ * when a retry already holds the lease — the caller then leaves the work to that retry.
+ */
+export function claimMirror(userId: string, key: string, lead: LeadIn): number | null {
+  const t = now();
+  const row = db.prepare('SELECT lease_until FROM leads_mirror WHERE user_id=? AND lead_key=?').get(userId, key) as any;
+  if (row && Number(row.lease_until) > t) return null;
+  db.prepare(`INSERT INTO leads_mirror(user_id,lead_key,payload,attempts,last_error,next_at,lease_until,created_at,updated_at)
+    VALUES (?,?,?,0,NULL,?,?,?,?)
+    ON CONFLICT(user_id,lead_key) DO UPDATE SET payload=excluded.payload, attempts=0, last_error=NULL,
+      next_at=excluded.next_at, lease_until=excluded.lease_until, updated_at=excluded.updated_at`)
+    .run(userId, key, JSON.stringify(lead), t, t + LEASE_MS, t, t);
+  return t;
+}
 
-/** Queues (or refreshes) one lead for the Sheet. The payload is the lead as Notion now has it. */
+/** The write landed: drop the queued row, but only if nobody refreshed it underneath us. */
+export function finishMirror(userId: string, key: string, token: number) {
+  db.prepare('DELETE FROM leads_mirror WHERE user_id=? AND lead_key=? AND updated_at=?').run(userId, key, token);
+}
+
+/** The write did not land: release the lease and schedule the next attempt. */
+export function failMirror(userId: string, key: string, token: number, error: string) {
+  const t = now();
+  const row = db.prepare('SELECT attempts FROM leads_mirror WHERE user_id=? AND lead_key=? AND updated_at=?').get(userId, key, token) as any;
+  if (!row) return; // refreshed or finished by someone else: leave their state alone
+  const attempts = Number(row.attempts) + 1;
+  if (attempts >= MAX_ATTEMPTS) {
+    db.prepare('DELETE FROM leads_mirror WHERE user_id=? AND lead_key=? AND updated_at=?').run(userId, key, token);
+    return;
+  }
+  db.prepare('UPDATE leads_mirror SET attempts=?, last_error=?, next_at=?, lease_until=0 WHERE user_id=? AND lead_key=? AND updated_at=?')
+    .run(attempts, error.slice(0, 300), t + Math.min(3_600_000, BACKOFF_MS * 2 ** attempts), userId, key, token);
+}
+
+/** Refreshes the payload of a queued lead without touching another attempt's lease. */
 export function queueMirror(userId: string, key: string, lead: LeadIn, error?: string) {
   const t = now();
-  // Eligible at once: the attempt that produced this row already failed, so the next tick may try it
-  // again; retryMirrors applies the backoff from there.
   db.prepare(`INSERT INTO leads_mirror(user_id,lead_key,payload,attempts,last_error,next_at,lease_until,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,0,?,?)
+    VALUES (?,?,?,1,?,?,0,?,?)
     ON CONFLICT(user_id,lead_key) DO UPDATE SET payload=excluded.payload, last_error=excluded.last_error,
-      next_at=excluded.next_at, lease_until=0, updated_at=excluded.updated_at`)
-    .run(userId, key, JSON.stringify(lead), error ? 1 : 0, error ? error.slice(0, 300) : null, t, t, t);
+      next_at=CASE WHEN leads_mirror.next_at > excluded.next_at THEN excluded.next_at ELSE leads_mirror.next_at END,
+      updated_at=excluded.updated_at`)
+    .run(userId, key, JSON.stringify(lead), error ? error.slice(0, 300) : null, t, t, t);
 }
 
 export function clearMirror(userId: string, key: string) {
@@ -212,38 +267,36 @@ export function pendingMirrors(userId: string): number {
   return (db.prepare('SELECT COUNT(*) n FROM leads_mirror WHERE user_id=?').get(userId) as any).n;
 }
 
-/** Tries every due lead once. `run` is optional so the timer can use the live Composio runner. */
-export async function retryMirrors(run: Run, opts: { userId?: string; limit?: number } = {}): Promise<{ delivered: number; waiting: number; failed: number }> {
+/** Tries every due lead once, under the same lease the live path uses. `force` ignores the backoff. */
+export async function retryMirrors(run: Run, opts: { userId?: string; limit?: number; force?: boolean } = {}): Promise<{ delivered: number; waiting: number; failed: number }> {
   const t = now();
+  const due = opts.force ? 'lease_until<?' : 'next_at<=? AND lease_until<?';
   const rows = db.prepare(`SELECT user_id, lead_key, payload, attempts FROM leads_mirror
-    WHERE next_at<=? AND lease_until<? ${opts.userId ? 'AND user_id=?' : ''} ORDER BY next_at LIMIT ?`)
-    .all(...([t, t, ...(opts.userId ? [opts.userId] : []), Math.min(opts.limit ?? 20, 50)] as any[])) as any[];
+    WHERE ${due} ${opts.userId ? 'AND user_id=?' : ''} ORDER BY next_at LIMIT ?`)
+    .all(...([...(opts.force ? [t] : [t, t]), ...(opts.userId ? [opts.userId] : []), Math.min(opts.limit ?? 20, 50)] as any[])) as any[];
   let delivered = 0;
   let failed = 0;
   for (const row of rows) {
-    // Lease so two ticks (or a running upsert) cannot apply the same lead at once.
+    const token = t + 1; // distinct from any live claim taken this millisecond
     const got = db.prepare('UPDATE leads_mirror SET lease_until=?, updated_at=? WHERE user_id=? AND lead_key=? AND lease_until<?')
-      .run(t + 120_000, t, row.user_id, row.lead_key, t);
+      .run(t + LEASE_MS, token, row.user_id, row.lead_key, t);
     if (!got.changes) continue;
     const cfg = db.prepare('SELECT sheet_id FROM leads_crm WHERE user_id=?').get(row.user_id) as any;
     if (!cfg?.sheet_id) {
-      db.prepare('UPDATE leads_mirror SET attempts=attempts+1, last_error=?, next_at=?, lease_until=0 WHERE user_id=? AND lead_key=?')
-        .run('no Sheet is configured for this account', t + 60_000, row.user_id, row.lead_key);
-      failed++;
+      // Same bounded budget as a write failure: a missing Sheet is a configuration fault, not a loop.
+      failMirror(row.user_id, row.lead_key, token, 'no Sheet is configured for this account');
+      if (Number(row.attempts) + 1 >= MAX_ATTEMPTS) failed++;
       continue;
     }
     const lead = JSON.parse(row.payload) as LeadIn;
     const out = await mirrorLead(run, row.user_id, cfg.sheet_id, lead, row.lead_key);
     if (out.outcome === 'mirrored' || out.outcome === 'unchanged') {
-      clearMirror(row.user_id, row.lead_key);
+      finishMirror(row.user_id, row.lead_key, token);
       delivered++;
       continue;
     }
-    const attempts = Number(row.attempts) + 1;
-    const giveUp = attempts >= MAX_ATTEMPTS;
-    db.prepare('UPDATE leads_mirror SET attempts=?, last_error=?, next_at=?, lease_until=0, updated_at=? WHERE user_id=? AND lead_key=?')
-      .run(attempts, (out.error ?? out.detail).slice(0, 300), t + Math.min(3_600_000, 60_000 * 2 ** attempts), t, row.user_id, row.lead_key);
-    if (giveUp) { db.prepare('DELETE FROM leads_mirror WHERE user_id=? AND lead_key=?').run(row.user_id, row.lead_key); failed++; }
+    failMirror(row.user_id, row.lead_key, token, out.error ?? out.detail);
+    if (Number(row.attempts) + 1 >= MAX_ATTEMPTS) failed++;
   }
   const waiting = (db.prepare(`SELECT COUNT(*) n FROM leads_mirror ${opts.userId ? 'WHERE user_id=?' : ''}`).get(...(opts.userId ? [opts.userId] : [])) as any).n;
   return { delivered, waiting, failed };
