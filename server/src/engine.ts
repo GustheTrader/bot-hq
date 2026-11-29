@@ -8,7 +8,7 @@ import { cdpUrlFor, screenFor } from './computer.js';
 import { db } from './db.js';
 import { env } from './env.js';
 import type { EngineInfo, EngineProvider } from './types.js';
-import { MACRO_SERVER, linkMacroTokens, macroEnabled, macroServerConfig } from './macro.js';
+import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -183,9 +183,10 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     ...extraMcpServers(),
     hq: { url: `${env.mcpBaseUrl}/mcp/${botId}`, headers: { Authorization: `Bearer ${mcpToken(botId)}` }, timeout: 1800, connect_timeout: 30 },
   };
-  // Macro (macro.com) through its own MCP server, on the one shared sign-in (see macro.ts).
-  if (macroEnabled() && linkMacroTokens(home)) cfg.mcp_servers[MACRO_SERVER] = macroServerConfig();
+  // Macro (macro.com), passed through Bot HQ so that changes can ask first (see macro.ts).
+  if (macroEnabled()) cfg.mcp_servers[MACRO_SERVER] = macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId));
   else delete cfg.mcp_servers[MACRO_SERVER];
+  unlinkMacroTokens(home);
   writePrivate(cfgFile, YAML.stringify(cfg));
 
   if (!fs.existsSync(path.join(home, 'SOUL.md'))) fs.writeFileSync(path.join(home, 'SOUL.md'), soul(b));
@@ -211,6 +212,15 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   writePrivate(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
 
   return { home, key, display };
+}
+
+/**
+ * Whether a bot's saved config reaches Macro the way this server writes it. A gateway still running from before that
+ * changed has to restart, or it keeps its old route, around the approvals.
+ */
+export function macroRouteCurrent(botId: string, home = homeFor(botId)): boolean {
+  const want = macroEnabled() ? macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId)).url : undefined;
+  try { return readYaml(path.join(home, 'config.yaml'))?.mcp_servers?.[MACRO_SERVER]?.url === want; } catch { return false; }
 }
 
 // ---------- a managed bot's gateway ----------
@@ -290,7 +300,7 @@ async function startGateway(botId: string): Promise<void> {
   const url = managedUrl(botId);
 
   // A gateway from an earlier run of this server is still good: use it as it is.
-  if ((await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if (macroRouteCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
     if (gatewayPid(homeFor(botId))) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);
@@ -365,7 +375,7 @@ export async function engineFor(botId: string): Promise<Engine> {
   }
   if (kind === 'primary') return { kind, url: env.hermesUrl, key: primaryKey(), home: env.hermesHome };
   const url = managedUrl(botId);
-  if (!(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
+  if (!macroRouteCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
   return { kind, url, key: managedKey(botId), home: homeFor(botId) };
 }
 

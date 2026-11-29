@@ -72,7 +72,7 @@ export function parseMcpReply(text: string, contentType: string, id: number): an
   return text ? JSON.parse(text) : null;
 }
 
-async function mcp(token: string, method: string, params: any, id: number | undefined, session: { id: string | null }, fetchFn: Fetch) {
+async function mcp(token: string, method: string, params: any, id: number | undefined, session: { id: string | null }, fetchFn: Fetch, timeoutMs = 45_000) {
   const r = await fetchFn(env.macroMcpUrl, {
     method: 'POST',
     headers: {
@@ -80,7 +80,7 @@ async function mcp(token: string, method: string, params: any, id: number | unde
       'mcp-protocol-version': '2025-06-18', ...(session.id ? { 'mcp-session-id': session.id } : {}),
     },
     body: JSON.stringify(id === undefined ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params }),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   session.id = r.headers.get('mcp-session-id') ?? session.id;
   const text = await r.text();
@@ -107,6 +107,25 @@ export async function callMacroTool(name: string, args: any, fetchFn: Fetch = fe
     if (!(e instanceof MacroError) || e.status !== 401 || e.message !== 'unauthorized') throw e;
     const t = await refreshTokens(fetchFn);
     return callToolOnce(t.access_token, name, args, fetchFn);
+  }
+}
+
+async function rpcOnce(token: string, method: string, params: any, fetchFn: Fetch, timeoutMs: number) {
+  const session = { id: null as string | null };
+  await mcp(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bot-hq', version: '1' } }, 1, session, fetchFn);
+  await mcp(token, 'notifications/initialized', {}, undefined, session, fetchFn);
+  const msg = await mcp(token, method, params, 2, session, fetchFn, timeoutMs);
+  if (msg?.error) throw new MacroError(String(msg.error.message ?? 'Macro tool error').slice(0, 300));
+  return msg?.result;
+}
+
+/** One MCP request to Macro, returning its result as sent; on 401, refreshes once and retries. For the bots' proxy. */
+export async function macroRpc(method: 'tools/list' | 'tools/call', params: any, fetchFn: Fetch = fetch as any): Promise<any> {
+  if (!env.macroMcpUrl) throw new MacroError('Macro is not set up on this server.', 503);
+  try { return await rpcOnce(await accessToken(fetchFn), method, params, fetchFn, 120_000); }
+  catch (e) {
+    if (!(e instanceof MacroError) || e.status !== 401 || e.message !== 'unauthorized') throw e;
+    return rpcOnce((await refreshTokens(fetchFn)).access_token, method, params, fetchFn, 120_000);
   }
 }
 

@@ -6,10 +6,10 @@ import { env } from './env.js';
 /**
  * Macro (macro.com) for every bot, through Macro's own MCP server (MACRO_MCP_URL).
  *
- * Macro's MCP server signs in with OAuth (browser + PKCE, loopback redirect; no device flow). One sign-in is kept
- * in a small Hermes home of its own (MACRO_AUTH_HOME); each bot's `mcp-tokens/` folder is a link to that home's,
- * so every bot uses the same Macro login and a token refresh by any bot is seen by all. Hermes writes token files
- * atomically (temp file + rename), which is why the whole folder is linked rather than the files.
+ * Macro's MCP server signs in with OAuth (browser + PKCE, loopback redirect; no device flow). One sign-in is kept in a
+ * small Hermes home of its own (MACRO_AUTH_HOME) and only Bot HQ uses it: bots reach Macro through Bot HQ's
+ * /mcp/<bot>/macro endpoint, where changes wait for the user's approval (see macro-guard.ts). That stops a bot changing things on its
+ * own say-so; a shell on this computer could still read the sign-in file, so it is not a wall against deliberate misuse.
  *
  * Signing in from Bot HQ: Hermes prints Macro's authorization link; the person opens it in their own browser,
  * approves, and the browser lands on http://127.0.0.1:<port>/callback?code=… on their machine, which cannot be
@@ -22,9 +22,16 @@ const AUTH_LINK = /https:\/\/\S+\/authorize\?\S+/;
 
 export const macroEnabled = () => !!env.macroMcpUrl;
 
-/** The `mcp_servers.macro` entry for a bot's Hermes config. */
-export function macroServerConfig(url = env.macroMcpUrl) {
-  return { url, auth: 'oauth', oauth: { timeout: LOGIN_TIMEOUT_S } };
+/** Macro tools that only read its SDK reference. Anything else is checked, and unknown tools ask. */
+const MACRO_READ_TOOLS = new Set(['ReadCodeDocs', 'DescribeCodeTools']);
+export const macroToolReads = (name: string) => MACRO_READ_TOOLS.has(name);
+
+/**
+ * The `mcp_servers.macro` entry for a bot's Hermes config: Bot HQ's own Macro endpoint, with the same bearer token as
+ * the app's tools. Calls pass through Bot HQ so that the ones that change or send something can ask first.
+ */
+export function macroServerConfig(hqUrl: string, token: string) {
+  return { url: `${hqUrl}/macro`, headers: { Authorization: `Bearer ${token}` }, timeout: 1800, connect_timeout: 30 };
 }
 
 const tokenDir = (home = env.macroAuthHome) => path.join(home, 'mcp-tokens');
@@ -37,25 +44,17 @@ function writeAuthHome() {
 }
 
 /**
- * Points a bot's `mcp-tokens/` at the shared Macro sign-in. Leaves a real folder that already holds files alone
- * (another OAuth server's tokens), so nothing of the bot's own is ever removed. Returns whether it is linked.
+ * Removes the link to the shared Macro sign-in that bot homes used to get, so a bot's engine no longer holds the
+ * token. Only that link is removed: a real folder, or a link elsewhere, is the bot's own and stays.
  */
-export function linkMacroTokens(botHome: string): boolean {
-  if (!macroEnabled()) return false;
-  fs.mkdirSync(tokenDir(), { recursive: true, mode: 0o700 });
+export function unlinkMacroTokens(botHome: string): boolean {
   const mine = tokenDir(botHome);
   try {
-    const st = fs.lstatSync(mine);
-    if (st.isSymbolicLink()) {
-      if (path.resolve(path.dirname(mine), fs.readlinkSync(mine)) === path.resolve(tokenDir())) return true;
-      fs.unlinkSync(mine);
-    } else if (st.isDirectory()) {
-      if (fs.readdirSync(mine).length) return false;
-      fs.rmdirSync(mine);
-    } else return false;
-  } catch { /* not there yet */ }
-  fs.symlinkSync(tokenDir(), mine, 'dir');
-  return true;
+    if (!fs.lstatSync(mine).isSymbolicLink()) return false;
+    if (path.resolve(path.dirname(mine), fs.readlinkSync(mine)) !== path.resolve(tokenDir())) return false;
+    fs.unlinkSync(mine);
+    return true;
+  } catch { return false; }
 }
 
 export interface MacroStatus { enabled: boolean; signedIn: boolean; expiresAt: number | null; signingIn: boolean }

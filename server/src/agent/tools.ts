@@ -778,8 +778,33 @@ export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
 
 export type Decision = 'allow' | 'ask' | 'block';
 
+/**
+ * The app's own tools that change business records: these ask first, like app actions do. Reading never asks.
+ * leads_upsert is left out on purpose, so a scheduled lead search can save what it finds; a stored policy still applies to it.
+ */
+const OWN_TOOL_ASKS: Record<string, string> = {
+  buildflow_add_daily_log: 'Build-flow: add a daily log',
+  buildflow_add_schedule_item: 'Build-flow: add a schedule item',
+  buildflow_update_schedule_item: 'Build-flow: change a schedule item',
+  buildflow_draft_change_order: 'Build-flow: draft a change order',
+  buildflow_update_lead: 'Build-flow: add or change a lead',
+  leads_crm_setup: 'Leads CRM: change its setup',
+};
+
+/** May need an approval card, so Code Mode keeps it callable as a normal tool too. */
+export const mayAskFirst = (toolName: string) => toolName in OWN_TOOL_ASKS;
+
+function ownToolPolicy(userId: string, name: string, args: any): { decision: Decision; key: string; title: string } {
+  const title = OWN_TOOL_ASKS[name] ?? name;
+  // Called with nothing to set, leads_crm_setup only says how the CRM is set up.
+  const reading = name === 'leads_crm_setup' && !args?.notion_page && !args?.notion_database && !args?.sheet;
+  const mode = (db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, name) as any)?.mode
+    ?? (name in OWN_TOOL_ASKS && !reading ? 'needs_approval' : 'always_allow');
+  return { decision: mode === 'blocked' ? 'block' : mode === 'needs_approval' && !reading ? 'ask' : 'allow', key: name, title };
+}
+
 export function policyFor(userId: string, toolName: string, args: any): { decision: Decision; key: string; toolkit?: string; title: string } {
-  if (toolMap.has(toolName)) return { decision: 'allow', key: toolName, title: toolName };
+  if (toolMap.has(toolName)) return ownToolPolicy(userId, toolName, args);
   const slugs = innerToolSlugs(toolName, args);
   if (!slugs.length) {
     // Composio's sandbox can run app actions from code, which would slip past the per-action

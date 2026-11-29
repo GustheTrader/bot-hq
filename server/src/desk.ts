@@ -324,6 +324,8 @@ function lookFor(bot: DeskBot, manageChrome: boolean): { stamp: string; payload:
 
 /** Calls for one screen run one after another, so a rename and a reset cannot trip over each other. */
 const queues = new Map<string, Promise<unknown>>();
+/** Screens being set up, reset or put away right now. */
+export const screensBusy = () => queues.size;
 function inTurn<T>(screenId: string, work: () => Promise<T>): Promise<T> {
   const next = (queues.get(screenId) ?? Promise.resolve()).then(work, work);
   const tail = next.catch(() => undefined);

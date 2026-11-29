@@ -375,7 +375,7 @@ function MacroSection() {
         <div className="cfg-row">
           <div className="cfg-row__text">
             <div className="cfg-row__title">Macro CRM, email and docs</div>
-            <div className="cfg-row__sub">Every bot uses your macro.com workspace through Macro’s own connector, with one shared sign-in. Macro’s actions run without approval cards.</div>
+            <div className="cfg-row__sub">Every bot uses your macro.com workspace through Macro’s own connector, with one shared sign-in. Reading runs straight away; anything that changes or sends asks you first.</div>
           </div>
           {st.signedIn && !link ? <span className="cfg-chip">Connected</span> : null}
           {!link && <button type="button" className="cfg-btn cfg-btn--secondary" disabled={busy} onClick={start}>{busy ? 'Starting…' : st.signedIn ? 'Sign in again' : 'Sign in to Macro'}</button>}

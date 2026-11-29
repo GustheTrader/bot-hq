@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from './env.js';
 import { getBotRow } from './store.js';
+import { mayAskFirst } from './agent/tools.js';
 
 /**
  * Code Mode (pilot): instead of each of the app's tools, a bot gets one `run_code` tool. It writes a
@@ -24,7 +25,7 @@ const TOKEN_TTL_MS = 2 * 60_000;
 export const codeModeAvailable = () => !!(env.codemodeUrl && env.codemodeSecret);
 export const codeModeOn = (botId: string | null) => !!botId && codeModeAvailable() && !!getBotRow(botId)?.code_mode;
 
-/** Composio meta-tools stay direct as well: few of them, and their approvals depend on each call. */
+/** Composio meta-tools, and app tools that ask first, stay direct as well: approval cards can't wait mid-script. */
 const isComposio = (name: string) => /^COMPOSIO_/i.test(name);
 
 /** Split a bot's tool list into the tools it keeps calling directly and the ones scripts call. */
@@ -33,7 +34,7 @@ export function splitTools(tools: McpTool[]): { direct: McpTool[]; scripted: Mcp
   const scripted: McpTool[] = [];
   for (const t of tools) {
     if (DIRECT_TOOLS.has(t.name)) direct.push(t);
-    else if (isComposio(t.name)) { direct.push(t); scripted.push(t); }
+    else if (isComposio(t.name) || mayAskFirst(t.name)) { direct.push(t); scripted.push(t); }
     else scripted.push(t);
   }
   return { direct, scripted };

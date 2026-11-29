@@ -19,22 +19,24 @@ test('parseCallback accepts only a loopback callback with a code (or error) and 
   assert.equal(M.parseCallback('not a url'), null);
 });
 
-test('macroServerConfig asks Hermes for OAuth with a 30-minute sign-in window', () => {
-  assert.deepEqual(M.macroServerConfig(), { url: 'https://mcp.example/mcp', auth: 'oauth', oauth: { timeout: 1800 } });
+test('macroServerConfig points Hermes at Bot HQ, not at Macro', () => {
+  assert.deepEqual(M.macroServerConfig('http://127.0.0.1:8797/mcp/bot1', 'tok'), { url: 'http://127.0.0.1:8797/mcp/bot1/macro', headers: { Authorization: 'Bearer tok' }, timeout: 1800, connect_timeout: 30 });
 });
 
-test('linkMacroTokens links a bot home to the shared sign-in, and never removes a folder with files', { skip: process.platform === 'win32' }, () => {
+test('unlinkMacroTokens removes only the link to the shared sign-in', { skip: process.platform === 'win32' }, () => {
+  const shared = path.join(tmp, 'auth', 'mcp-tokens');
+  fs.mkdirSync(shared, { recursive: true });
   const bot = path.join(tmp, 'bot1');
   fs.mkdirSync(bot);
-  assert.equal(M.linkMacroTokens(bot), true);
-  assert.equal(fs.realpathSync(path.join(bot, 'mcp-tokens')), fs.realpathSync(path.join(tmp, 'auth', 'mcp-tokens')));
-  assert.equal(M.linkMacroTokens(bot), true); // idempotent
+  fs.symlinkSync(shared, path.join(bot, 'mcp-tokens'), 'dir');
+  assert.equal(M.unlinkMacroTokens(bot), true);
+  assert.equal(fs.existsSync(path.join(bot, 'mcp-tokens')), false);
+  assert.ok(fs.existsSync(shared));
 
   const other = path.join(tmp, 'bot2');
   fs.mkdirSync(path.join(other, 'mcp-tokens'), { recursive: true });
-  fs.writeFileSync(path.join(other, 'mcp-tokens', 'figma.json'), '{}');
-  assert.equal(M.linkMacroTokens(other), false);
-  assert.ok(fs.existsSync(path.join(other, 'mcp-tokens', 'figma.json')));
+  assert.equal(M.unlinkMacroTokens(other), false);
+  assert.ok(fs.existsSync(path.join(other, 'mcp-tokens')));
 });
 
 test('macroStatus reads the shared token file', () => {
