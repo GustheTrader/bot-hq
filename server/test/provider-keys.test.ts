@@ -29,7 +29,7 @@ const remote = http.createServer((req, res) => {
   });
 });
 await new Promise<void>((r) => remote.listen(0, '127.0.0.1', () => r()));
-after(() => remote.close());
+after(() => { remote.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows keeps the open database file */ } });
 process.env.CHEAPER_INFERENCE_MCP_URL = `http://127.0.0.1:${(remote.address() as AddressInfo).port}/mcp`;
 
 const { db, now } = await import('../src/db.js');
@@ -44,6 +44,7 @@ const user = 'u-keys';
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(user, 'k@example.com', user, now());
 db.prepare('INSERT INTO bots(id,user_id,name,label,description,instructions,avatar_shape,avatar_color,mode,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
   .run('bot-keys', user, 'Gus', '', '', '', 'blob', 'blue', 'personal', 1, now(), now());
+db.prepare("UPDATE bots SET engine='primary' WHERE id='bot-keys'").run();
 
 test('a key must be one plain token', () => {
   assert.equal(K.cleanKey('  sk-abc_123.XYZ  '), 'sk-abc_123.XYZ');
@@ -132,7 +133,40 @@ test('Cheaper Inference tools go through Bot HQ and ask before running', async (
   assert.deepEqual(reached, [{ name: 'list_models', arguments: { q: 'x' } }]);
 });
 
+test('“Always allow” covers lookups, never a tool that can spend', async () => {
+  for (const tool of ['get_balance', 'prompt_studio_optimize_prompt']) db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')").run(user, `CHEAPER_${tool}`);
+  const before = reached.length;
+  await rpc('tools/call', { name: 'get_balance', arguments: {} });
+  assert.equal(reached.length, before + 1, 'a lookup runs');
+  const spend = rpc('tools/call', { name: 'prompt_studio_optimize_prompt', arguments: {} });
+  let approval: any;
+  for (let i = 0; i < 100 && !approval; i++) {
+    approval = db.prepare("SELECT id FROM approvals WHERE status='pending'").get();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.ok(approval, 'still asks');
+  assert.equal(reached.length, before + 1);
+  resolveApproval(user, approval.id, 'deny');
+  await spend;
+  assert.equal(reached.length, before + 1);
+});
+
+test('a removed key is remembered, and an unreadable store is never overwritten', () => {
+  K.storeKey('xai', 'xai-123456789');
+  const withKey = K.keysStamp();
+  K.storeKey('xai', null);
+  assert.equal(K.savedKeys().xai, undefined);
+  assert.ok(K.decidedEnv().has('XAI_API_KEY'));
+  assert.notEqual(K.keysStamp(), withKey);
+  const file = process.env.PROVIDER_KEYS_FILE!;
+  const good = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, '{ broken');
+  assert.throws(() => K.storeKey('openai', 'sk-123456789'));
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ broken');
+  fs.writeFileSync(file, good);
+});
+
 test('with no saved key there is no pass-through', async () => {
   K.storeKey('cheaper-inference', null);
-  assert.equal((await rpc('tools/list', {})).status, 404);
+  assert.equal((await rpc('tools/list', {})).status, 503);
 });

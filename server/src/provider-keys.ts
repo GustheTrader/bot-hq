@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,14 +47,28 @@ export function cleanKey(v: unknown): string {
 
 const storeFile = () => process.env.PROVIDER_KEYS_FILE || fileURLToPath(new URL('../../data/provider-keys.json', import.meta.url));
 
+/** The file as stored: a key per provider, or null where the owner removed one here. Throws if it can't be read. */
+function readStore(): Record<string, string | null> {
+  let text: string;
+  try { text = fs.readFileSync(storeFile(), 'utf8'); } catch (e: any) { if (e?.code === 'ENOENT') return {}; throw e; }
+  const v = JSON.parse(text);
+  return Object.fromEntries(Object.entries(v ?? {}).filter(([id, k]) => keyProvider(id) && (typeof k === 'string' || k === null))) as Record<string, string | null>;
+}
+
+const readableStore = () => { try { return readStore(); } catch { console.warn('[keys] could not read the saved keys'); return {}; } };
+
 export function savedKeys(): Record<string, string> {
-  try {
-    const v = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
-    return Object.fromEntries(Object.entries(v ?? {}).filter(([id, k]) => keyProvider(id) && typeof k === 'string')) as Record<string, string>;
-  } catch (e: any) {
-    if (e?.code !== 'ENOENT') console.warn('[keys] could not read the saved keys');
-    return {};
-  }
+  return Object.fromEntries(Object.entries(readableStore()).filter(([, k]) => typeof k === 'string')) as Record<string, string>;
+}
+
+/** Variables whose value is decided here (saved or removed), so the server's own environment must not fill them back in. */
+export const decidedEnv = (): Set<string> => new Set(Object.keys(readableStore()).flatMap((id) => keyProvider(id)!.env));
+
+/** Changes whenever a key does, so an agent started before a change can be told apart. Empty until a key is first saved. */
+export function keysStamp(): string {
+  const all = readableStore();
+  const ids = Object.keys(all).sort();
+  return ids.length ? crypto.createHash('sha256').update(JSON.stringify(ids.map((id) => [id, all[id]]))).digest('hex').slice(0, 16) : '';
 }
 
 function replaceFile(file: string, content: string) {
@@ -65,8 +80,9 @@ function replaceFile(file: string, content: string) {
 }
 
 export function storeKey(id: string, key: string | null) {
-  const all = savedKeys();
-  if (key === null) delete all[id]; else all[id] = key;
+  // Read strictly: writing over a file that can't be read would lose every other key.
+  const all = readStore();
+  all[id] = key;
   replaceFile(storeFile(), JSON.stringify(all, null, 2));
 }
 

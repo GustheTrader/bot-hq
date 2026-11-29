@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { patchConfig, patchEnv, patchFile, savedEnv } from './provider-keys.js';
+import { decidedEnv, keysStamp, patchConfig, patchEnv, patchFile, savedEnv } from './provider-keys.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -205,8 +205,9 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   const key = mine.API_SERVER_KEY || crypto.randomBytes(24).toString('hex');
   const primaryEnv = readDotenv(path.join(env.hermesHome, '.env'));
   const vars: Record<string, string> = { ...mine };
+  const decided = decidedEnv();
   for (const k of SHARED_ENV) {
-    const v = primaryEnv[k] ?? process.env[k];
+    const v = primaryEnv[k] ?? (decided.has(k) ? undefined : process.env[k]);
     if (v && !vars[k]) vars[k] = v;
   }
   // Keys saved under Settings → Subscriptions win over copies made earlier.
@@ -214,6 +215,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   Object.assign(vars, { API_SERVER_ENABLED: 'true', API_SERVER_KEY: key, API_SERVER_PORT: String(b.engine_port), API_SERVER_HOST: '127.0.0.1' });
   if (cdp) vars.BROWSER_CDP_URL = cdp; else delete vars.BROWSER_CDP_URL;
   writePrivate(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+  writePrivate(path.join(home, KEYS_STAMP), keysStamp());
 
   return { home, key, display };
 }
@@ -242,10 +244,23 @@ export function writeKeys(botId: string | null, changes: Record<string, string |
   patchFile(path.join(home, 'config.yaml'), (text) => patchConfig(text, slug, mcpToken(slug)));
 }
 
-/** Restarts a managed agent that is running, so it reads changed keys. One that isn't reads them when it next starts. */
-export async function restartIfRunning(botId: string): Promise<void> {
+const KEYS_STAMP = 'bothq-keys.stamp';
+/** Whether this agent was started with the keys saved now. */
+export function keysCurrent(botId: string, home = homeFor(botId)): boolean {
+  let had = '';
+  try { had = fs.readFileSync(path.join(home, KEYS_STAMP), 'utf8').trim(); } catch { /* started before keys were saved here */ }
+  return had === keysStamp();
+}
+
+/**
+ * Restarts a managed agent that is running, so it reads changed keys; one that isn't reads them when it next starts.
+ * False when it started working meanwhile and should be tried again.
+ */
+export async function restartIfRunning(botId: string, busy: () => boolean): Promise<boolean> {
   await starting.get(botId)?.catch(() => {});
+  if (busy()) return false;
   if (gatewayPid(homeFor(botId))) await restartEngine(botId);
+  return true;
 }
 
 // ---------- a managed bot's gateway ----------
@@ -325,7 +340,7 @@ async function startGateway(botId: string): Promise<void> {
   const url = managedUrl(botId);
 
   // A gateway from an earlier run of this server is still good: use it as it is.
-  if (macroRouteCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if (macroRouteCurrent(botId) && keysCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
     if (gatewayPid(homeFor(botId))) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);

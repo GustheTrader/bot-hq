@@ -126,7 +126,8 @@ export async function remoteRpc(url: string, token: string, method: 'tools/list'
     if (!r.ok) throw new Error(r.status === 401 ? 'it refused the saved key' : `it answered ${r.status}`);
     return id === undefined ? null : parseMcpReply(text, r.headers.get('content-type') ?? '', id);
   };
-  await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bot-hq', version: '1' } }, 1);
+  const hello = await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bot-hq', version: '1' } }, 1);
+  if (hello?.error) throw new Error(String(hello.error.message ?? 'it refused the connection').slice(0, 300));
   await send('notifications/initialized', {}, undefined);
   const msg = await send(method, params, 2);
   if (msg?.error) throw new Error(String(msg.error.message ?? 'tool error').slice(0, 300));

@@ -7,17 +7,29 @@ import { keyProvider, savedKeys, storeKey } from './provider-keys.js';
 
 const RETRY_MS = 15_000;
 const waiting = new Set<string>();
+const restarting = new Set<string>();
 let timer: NodeJS.Timeout | undefined;
 
-/** A managed agent reads its keys when it starts, so restart the running ones, waiting while they work. */
+/**
+ * A managed agent reads its keys when it starts, so restart the running ones, waiting while they work. One restart per
+ * agent at a time. If this server restarts first, startup restarts any agent whose keys are out of date.
+ */
 function restartWhenIdle() {
   for (const botId of [...waiting]) {
-    if (busyBot(botId)) continue;
+    if (busyBot(botId) || restarting.has(botId)) continue;
     waiting.delete(botId);
-    restartIfRunning(botId).catch((e) => console.warn(`[keys] could not restart ${botId}: ${e?.message ?? e}`));
+    restarting.add(botId);
+    restartIfRunning(botId, () => busyBot(botId))
+      .then((done) => { if (!done) waiting.add(botId); })
+      .catch((e) => console.warn(`[keys] could not restart ${botId}: ${e?.message ?? e}`))
+      .finally(() => { restarting.delete(botId); if (waiting.size) later(); });
   }
+  if (waiting.size) later();
+}
+
+function later() {
   clearTimeout(timer);
-  if (waiting.size) timer = setTimeout(restartWhenIdle, RETRY_MS).unref();
+  timer = setTimeout(restartWhenIdle, RETRY_MS).unref();
 }
 
 export interface Applied { bots: number; failed: number }

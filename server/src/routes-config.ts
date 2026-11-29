@@ -413,7 +413,8 @@ configApi.post('/computer/models-router/test', async (c) => {
 
 /** Keys reach every agent on the computer, so only the person who owns it (its primary bot) manages them. */
 const ownsComputer = (u: { id: string; actorId?: string }) =>
-  (u.actorId ?? u.id) === u.id && !!db.prepare('SELECT 1 FROM bots WHERE user_id=? AND is_primary=1').get(u.id);
+  (u.actorId ?? u.id) === u.id && !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(u.id);
+const KEYS_ELSEWHERE = 'Keys can be saved once the app runs on the Bots’ computer.';
 
 /** Which providers have a key saved. A saved key is never sent back. */
 const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: p.note, saved: !!saved[p.id] })); };
@@ -424,7 +425,8 @@ configApi.get('/computer/provider-keys', (c) => {
 });
 
 configApi.put('/computer/provider-keys/:id', async (c) => {
-  if (!box.local || !ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
+  if (!box.local) return c.json({ error: KEYS_ELSEWHERE }, 409);
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
   const id = c.req.param('id');
   if (!keyProvider(id)) return c.json({ error: 'Unknown provider.' }, 404);
   const body = (await c.req.json<{ key?: unknown } | null>().catch(() => null)) ?? {};
@@ -439,7 +441,8 @@ configApi.put('/computer/provider-keys/:id', async (c) => {
 });
 
 configApi.delete('/computer/provider-keys/:id', (c) => {
-  if (!box.local || !ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
+  if (!box.local) return c.json({ error: KEYS_ELSEWHERE }, 409);
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
   const id = c.req.param('id');
   if (!keyProvider(id)) return c.json({ error: 'Unknown provider.' }, 404);
   try { const applied = setProviderKey(id, null); return c.json({ providers: keyList(), ...applied }); }

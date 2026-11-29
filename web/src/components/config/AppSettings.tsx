@@ -229,7 +229,10 @@ function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { configApi.providerKeys().then(setData).catch(() => setData({ providers: [], manage: false })); }, []);
+  const [failed, setFailed] = useState(false);
+  const read = useCallback(() => { setFailed(false); configApi.providerKeys().then(setData).catch(() => setFailed(true)); }, []);
+  useEffect(() => { read(); }, [read]);
+  if (failed) return <section className="cfg-section"><div className="cfg-card"><div className="cfg-empty cfg-empty--flat">Couldn’t read the API keys. <button type="button" className="link-btn link-btn--small" onClick={read}>Try again</button></div></div></section>;
   if (!data?.manage) return null;
   const run = async (id: string, work: () => Promise<KeyList>) => {
     setBusy(id); setError(null);
@@ -237,14 +240,14 @@ function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
       const next = await work();
       setData({ ...next, manage: true });
       setDrafts((d) => ({ ...d, [id]: '' }));
-      if (next.failed) setError(`Saved, but ${next.failed} agent${next.failed === 1 ? '' : 's'} could not be updated. See the server log.`);
+      if (next.failed) setError(`${next.failed} agent${next.failed === 1 ? '' : 's'} could not be updated. See the server log.`);
       onChanged();
     } catch (e) { setError(e instanceof Error ? e.message : 'That did not work'); }
     finally { setBusy(null); }
   };
   return (
     <section className="cfg-section">
-      <div className="cfg-field__label">API keys</div>
+      <div className="cfg-section__label">API keys</div>
       <div className="cfg-card">
         {error && <div className="card__error" role="alert">{error}</div>}
         {data.providers.map((p) => (
@@ -256,7 +259,7 @@ function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
             </div>
             <div className="cfg-key__actions">
               <input className="text-input cfg-key__input" type="password" autoComplete="off" spellCheck={false} value={drafts[p.id] ?? ''} onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))} placeholder={p.saved ? 'Paste a new key' : 'Paste key'} aria-label={`${p.name} API key`} />
-              <button type="submit" className="cfg-btn cfg-btn--primary" disabled={busy !== null || !(drafts[p.id] ?? '').trim()}>{busy === p.id ? 'Saving…' : 'Save'}</button>
+              <button type="submit" className="cfg-btn cfg-btn--primary" disabled={busy !== null || !(drafts[p.id] ?? '').trim()}>{busy === p.id ? 'Working…' : 'Save'}</button>
               {p.saved && <button type="button" className="cfg-btn cfg-btn--secondary" disabled={busy !== null} onClick={() => { if (window.confirm(`Remove the ${p.name} key from every bot?`)) run(p.id, () => configApi.removeProviderKey(p.id)); }}>Remove</button>}
             </div>
           </form>
