@@ -12,6 +12,8 @@ export interface VoiceSession {
   authSubprotocols?: string[];
   sampleRate: number;
   instructions: string;
+  /** The record the call is about, to send as a message once connected. */
+  subject?: string;
   voice: string;
   speed: number;
   language: string;
@@ -41,7 +43,7 @@ export const voiceApi = {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json() as Promise<VoiceOptions>;
   }).catch((e) => { optionsPromise = null; throw e; })),
-  session: (botId: string, about?: CallSubject) => post<VoiceSession>('/session', { botId, about }),
+  session: (botId: string, about?: CallSubject) => post<VoiceSession>('/session', { botId, about, aboutAsMessage: true }),
   tool: (botId: string, callId: string, name: string, args: unknown) => post<{ output: string; taskSeq?: number }>('/tool', { botId, callId, name, args }),
   end: (botId: string, callId: string, transcript: { role: 'user' | 'assistant'; text: string }[], error?: string) => post<{ ok: true }>('/end', { botId, callId, transcript, error }),
   /** Best-effort end on tab close. */
