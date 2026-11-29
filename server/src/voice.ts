@@ -453,12 +453,13 @@ voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), langu
 
 voiceApi.post('/session', async (c) => {
   const user = c.get('user');
-  const { botId, about } = await c.req.json<{ botId: string; about?: unknown }>().catch(() => ({ botId: '', about: undefined }));
+  const { botId, about, aboutAsMessage } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false }));
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
   const s = settingsOf(bot);
 
-  const subject = callSubject(about);
+  // A page loaded before the record became a message of its own can't send it, so it gets an ordinary call.
+  const subject = aboutAsMessage === true ? callSubject(about) : '';
   const minted = await mintSession(bot, s, user.actorId ?? user.id, !!subject);
   if (!minted) {
     return c.json(

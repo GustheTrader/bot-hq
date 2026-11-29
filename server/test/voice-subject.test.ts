@@ -47,7 +47,12 @@ test('a session returns the record beside the instructions, not inside them', as
     const app = new Hono();
     app.use('*', async (c, next) => { c.set('user', { id: user }); await next(); });
     app.route('/voice', voiceApi);
-    const res = await app.request('/voice/session', { method: 'POST', body: JSON.stringify({ botId: 'bot-voice', about: { kind: 'contact', name: 'Zed Example', email: 'zed@example.com' } }) });
+    const about = { kind: 'contact', name: 'Zed Example', email: 'zed@example.com' };
+    const ask = (extra: object) => app.request('/voice/session', { method: 'POST', body: JSON.stringify({ botId: 'bot-voice', about, ...extra }) });
+    const old: any = await (await ask({})).json();
+    assert.equal(old.subject, undefined, 'a page that cannot send the record gets an ordinary call');
+    assert.doesNotMatch(old.instructions, /What this call is about|Zed Example/);
+    const res = await ask({ aboutAsMessage: true });
     assert.equal(res.status, 200);
     const j: any = await res.json();
     assert.equal(j.subject, 'Contact: name "Zed Example"; email zed@example.com');
