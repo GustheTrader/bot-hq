@@ -4,7 +4,7 @@
 import { create } from 'zustand';
 import type { Row } from '@shared/types';
 import { sortedRows, useStore } from '../store';
-import { voiceApi, type VoiceSession } from './api';
+import { voiceApi, type CallSubject, type VoiceSession } from './api';
 import { MicCapture, PcmPlayer, base64ToPcm, createAudioContext, micErrorMessage, openMic, pcmToBase64 } from './audio';
 
 export interface Caption { id: string; role: 'user' | 'assistant'; text: string; final: boolean }
@@ -40,11 +40,11 @@ let current: VoiceCall | null = null;
 
 /**
  * Start a call with a bot. Must be called from a user gesture (click) so audio can start. `about` is what the call
- * is about (a contact or company); a call with a subject replaces one already running.
+ * is about (a contact or company); a call about something else replaces one already running.
  */
-export function startCall(botId: string, about?: string) {
+export function startCall(botId: string, about?: CallSubject) {
   if (current && !current.ended) {
-    if (current.botId === botId && !about) return;
+    if (current.botId === botId && (!about || JSON.stringify(about) === JSON.stringify(current.about))) return;
     current.end();
   }
   current = new VoiceCall(botId, about);
@@ -90,7 +90,7 @@ class VoiceCall {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private onUnload = () => { if (this.sess && !this.ended) voiceApi.endBeacon(this.botId, this.sess.callId, this.transcript()); };
 
-  constructor(readonly botId: string, private readonly about?: string) {
+  constructor(readonly botId: string, readonly about?: CallSubject) {
     // Created synchronously inside the click so autoplay policy lets it run.
     this.ctx = createAudioContext();
     this.player = new PcmPlayer(this.ctx);

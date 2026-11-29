@@ -5,6 +5,7 @@ import { relativeShort } from '../lib/time';
 import { useStore } from '../store';
 import { useConfigUI } from '../configStore';
 import { startCall } from '../voice/call';
+import type { CallSubject } from '../voice/api';
 
 /**
  * Macro/CRM/Call: the Macro workspace inside Bot HQ, edge to edge. macro.com itself refuses to be framed (X-Frame-Options:
@@ -123,7 +124,7 @@ export function MacroView() {
 }
 
 /** Send a short brief about the selected item to a bot, then open that bot's chat. `callAbout` adds a voice call on it. */
-function HandOff({ brief, callAbout }: { brief: string; callAbout?: string }) {
+function HandOff({ brief, callAbout }: { brief: string; callAbout?: CallSubject }) {
   const bots = useStore((s) => s.bots);
   // Bots and team channels alike: a team hands the brief to its lead.
   const agents = useMemo(() => bots.filter((b) => !(b as { hidden?: boolean }).hidden), [bots]);
@@ -132,8 +133,9 @@ function HandOff({ brief, callAbout }: { brief: string; callAbout?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   if (!agents.length) return null;
-  // A team channel has no voice of its own.
-  const isTeam = (agents.find((b) => b.id === botId)?.kind ?? 'agent') === 'team';
+  // A call needs a bot that is still here; a team channel has no voice of its own.
+  const picked = agents.find((b) => b.id === botId);
+  const canCall = !!picked && (picked.kind ?? 'agent') !== 'team';
   // Started inside the click, so the browser lets the call play sound; the call bar lives in the bot's chat.
   const call = () => {
     startCall(botId, callAbout);
@@ -156,7 +158,7 @@ function HandOff({ brief, callAbout }: { brief: string; callAbout?: string }) {
       <input className="text-input gtm-handoff__ask" value={ask} onChange={(e) => setAsk(e.target.value)} aria-label="What should the bot do?" />
       <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !ask.trim()}>{busy ? 'Sending…' : 'Hand to bot'}</button>
       {callAbout && (
-        <button type="button" className="btn btn--secondary btn--sm" onClick={call} disabled={isTeam} title={isTeam ? 'Pick a bot: a team channel can’t take a voice call' : 'Voice call with this bot about this'}>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={call} disabled={!canCall} title={canCall ? 'Voice call with this bot about this' : 'Pick a bot: a team channel can’t take a voice call'}>
           Call
         </button>
       )}
@@ -218,7 +220,7 @@ function CompanyDetail({ row, onThread }: { row: GtmCompanyRow; onThread: (id: s
         <h2 className="gtm-detail__title">{name}</h2>
         <div className="gtm-detail__sub">{[c?.domain || row.domain, row.source === 'crm' ? 'Macro CRM' : 'From email'].filter(Boolean).join(' · ')}</div>
         {c?.description && <p className="gtm-detail__desc">{c.description}</p>}
-        <HandOff brief={`${about}. Look it up in Macro: its people and email history.`} callAbout={about} />
+        <HandOff brief={`${about}. Look it up in Macro: its people and email history.`} callAbout={{ kind: 'company', name, domain: c?.domain || row.domain, id: row.id }} />
       </div>
       <div className="gtm-detail__scroll">
         {error && <div className="card__error" role="alert">{error}</div>}
@@ -244,7 +246,7 @@ function ContactDetail({ row, threads, onThread }: { row: GtmContactRow; threads
       <div className="gtm-detail__head">
         <h2 className="gtm-detail__title">{row.name || row.email}</h2>
         <div className="gtm-detail__sub">{[row.name && row.email, row.company, row.source === 'crm' ? 'Macro CRM' : 'From email'].filter(Boolean).join(' · ')}</div>
-        <HandOff brief={`${about}. Look them up in Macro: their email history.`} callAbout={about} />
+        <HandOff brief={`${about}. Look them up in Macro: their email history.`} callAbout={{ kind: 'contact', name: row.name, email: row.email, company: row.company, id: row.id }} />
       </div>
       <div className="gtm-detail__scroll">
         <div className="gtm-detail__label">Recent email</div>

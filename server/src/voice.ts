@@ -233,12 +233,25 @@ export const VOICE_TOOLS = [
   },
 ];
 
+/** A name as it may appear in the prompt: letters, digits and name punctuation only, and short. */
+const subjectName = (v: unknown) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{M}\p{N} .,'’&()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim() : '');
+const subjectMatch = (v: unknown, shape: RegExp) => (typeof v === 'string' && v.length <= 100 && shape.test(v) ? v : '');
+
 /**
- * What the user opened the call about (a Macro contact or company), as one line of reference text. Names in it come
- * from outside email and CRM records, so the prompt marks it as data.
+ * What the user opened the call about (a Macro contact or company), as one line of reference text. Names come from
+ * outside email and CRM records and the voice agent can hand out real work, so nothing free-form is copied in: only
+ * these fields, each cut to its own shape.
  */
 export function callSubject(about: unknown): string {
-  return typeof about === 'string' ? clip(about.replace(/\s+/g, ' ').trim(), 500) : '';
+  const r = (about && typeof about === 'object' ? about : {}) as Record<string, unknown>;
+  if (r.kind !== 'contact' && r.kind !== 'company') return '';
+  const name = subjectName(r.name);
+  const company = subjectName(r.company);
+  const email = subjectMatch(r.email, /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/);
+  const domain = subjectMatch(r.domain, /^[\w-]+(\.[\w-]+)+$/);
+  const id = subjectMatch(r.id, /^[\w:-]+$/);
+  const fields = [name && `name "${name}"`, email && `email ${email}`, company && `company "${company}"`, domain && `domain ${domain}`, id && `Macro CRM id ${id}`].filter(Boolean);
+  return fields.length ? `${r.kind === 'contact' ? 'Contact' : 'Company'}: ${fields.join('; ')}` : '';
 }
 
 const subjectSection = (about: string) => (about ? `
