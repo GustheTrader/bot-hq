@@ -1,6 +1,7 @@
 import { Activity, Braces, Briefcase, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Users } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
-import { useConfigUI } from '../configStore';
+import { useConfigUI, type CodeAppId } from '../configStore';
+import { CODE_TABS } from './CodeView';
 import { TasksIsland } from './config/TasksView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
@@ -19,6 +20,9 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
 }
 
+
+/** The Code tools' sidebar icons; their names and order come from CODE_TABS. */
+const CODE_ICONS: Record<CodeAppId, typeof Braces> = { t3: PanelsTopLeft, opencode: Braces, herdr: SquareTerminal };
 export function TrafficLights() {
   return (
     <div className="traffic-lights" aria-hidden>
@@ -112,12 +116,15 @@ export function Sidebar() {
           <span className="sidebar-island__icon"><CodeXml size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Code</span>
         </button>
-        {([['t3', 'T3 Code', PanelsTopLeft], ['opencode', 'OpenCode', Braces], ['herdr', 'herdr', SquareTerminal]] as const).map(([id, label, Glyph]) => (
-          <button key={id} type="button" className={`sidebar-island is-sub${view === 'code' && codeApp === id ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().openCode(id)} title={label} aria-pressed={view === 'code' && codeApp === id}>
-            <span className="sidebar-island__icon"><Glyph size={16} aria-hidden /></span>
-            <span className="sidebar-island__label">{label}</span>
-          </button>
-        ))}
+        {CODE_TABS.map(({ id, name }) => {
+          const Glyph = CODE_ICONS[id];
+          return (
+            <button key={id} type="button" className={`sidebar-island is-sub${view === 'code' && codeApp === id ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().openCode(id)} title={name} aria-pressed={view === 'code' && codeApp === id}>
+              <span className="sidebar-island__icon"><Glyph size={16} aria-hidden /></span>
+              <span className="sidebar-island__label">{name}</span>
+            </button>
+          );
+        })}
         <TasksIsland />
         <button type="button" className={`sidebar-island${view === 'teams' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('teams')} title="Teams" aria-pressed={view === 'teams'}>
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>

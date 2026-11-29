@@ -11,6 +11,11 @@ process.env.DB_PATH = (await import('node:path')).join((await import('node:os'))
 // A stand-in tool: records what reached it, answers pages and echoes WebSocket messages.
 const seen: { url: string; cookie?: string; origin?: string; host?: string }[] = [];
 const tool = http.createServer((req, res) => {
+  if (req.url === '/api/auth/session') {
+    // T3's own check: a session is good only if T3 knows it.
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ authenticated: /t3_session_3090_ab=good/.test(req.headers.cookie ?? '') }));
+  }
   seen.push({ url: req.url ?? '', cookie: req.headers.cookie, origin: req.headers.origin, host: req.headers.host });
   res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'", 'set-cookie': 'tool_session=abc; Path=/' });
   res.end('<p>tool</p>');
@@ -18,6 +23,8 @@ const tool = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server: tool });
 wss.on('connection', (ws, req) => { seen.push({ url: `ws:${req.url}`, cookie: req.headers.cookie, origin: req.headers.origin, host: req.headers.host }); ws.on('message', (m) => ws.send(`echo:${m}`)); });
 await new Promise<void>((r) => tool.listen(0, '127.0.0.1', r));
+const closers: (() => void)[] = [() => wss.close(), () => tool.close()];
+after(() => { for (const close of closers) close(); });
 const port = (tool.address() as AddressInfo).port;
 process.env.CODE_DOMAIN = 'code.test';
 process.env.CODE_APPS = `t3=http://127.0.0.1:${port},opencode=http://127.0.0.1:${port},herdr=http://10.0.0.5:7681`;
@@ -91,15 +98,17 @@ C.setT3PairerForTests(async () => '/pair#token=one-time');
 test('opening T3 in a browser not yet paired goes through T3’s pairing link; a paired one goes straight in', async () => {
   const fresh = await enter('t3');
   assert.equal(fresh.res.headers.get('location'), '/pair#token=one-time');
-  const paired = await enter('t3', 't3_session_3090_ab=1');
+  const paired = await enter('t3', 't3_session_3090_ab=good');
   assert.equal(paired.res.headers.get('location'), '/projects');
+  const stale = await enter('t3', 't3_session_3090_ab=revoked');
+  assert.equal(stale.res.headers.get('location'), '/pair#token=one-time', 'a session T3 no longer accepts is paired again');
   const other = await enter('opencode');
   assert.equal(other.res.headers.get('location'), '/projects', 'only T3 pairs');
   assert.equal(C.partitionCookie('s=1; Path=/; SameSite=Lax; HttpOnly'), 's=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned');
 });
 
 test('a pass signs in once, for one tool, and the tool sees only its own cookies', async () => {
-  const { url, res } = await enter('t3', 't3_session_3090_ab=1');
+  const { url, res } = await enter('t3', 't3_session_3090_ab=good');
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('location'), '/projects');
   const setCookie = res.headers.get('set-cookie')!;
@@ -118,6 +127,11 @@ test('a pass signs in once, for one tool, and the tool sees only its own cookies
   assert.equal(got.cookie, 'tool_session=abc', 'Bot HQ’s pass never reaches the tool');
   assert.equal(got.origin, `http://127.0.0.1:${port}`);
   assert.equal((await onHost('opencode.code.test', '/', { headers: { cookie } })).status, 401, 'a t3 pass does not open OpenCode');
+
+  const odd = await onHost('t3.code.test', '//evil.example/steal?x=1', { headers: { cookie } });
+  assert.equal(odd.status, 200);
+  assert.equal(seen.at(-1)!.url, '//evil.example/steal?x=1', 'a //host path still goes to the tool on loopback');
+  assert.equal(C.upstreamUrl(C.codeApps()[0], '//evil.example/x', '?a=1').href, `http://127.0.0.1:${port}//evil.example/x?a=1`);
 });
 
 test('a pass stops working when its holder no longer owns the computer', async () => {
@@ -133,8 +147,11 @@ test('WebSockets pass through with the pass, and are refused without it', async 
   const { serve } = await import('@hono/node-server');
   const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }) as unknown as http.Server;
   C.attachCodeSockets(server);
+  // The screen relay is attached too, as in index.ts: it must leave a Code tool's sockets alone, even on its own path.
+  const { attachVncRelay } = await import('../src/vnc.js');
+  attachVncRelay(server);
   await new Promise<void>((r) => server.once('listening', () => r()));
-  after(() => { server.close(); tool.close(); wss.close(); });
+  closers.unshift(() => server.close());
   const hq = (server.address() as AddressInfo).port;
   const { res } = await enter('t3');
   const cookie = res.headers.get('set-cookie')!.split(';')[0];
@@ -147,6 +164,15 @@ test('WebSockets pass through with the pass, and are refused without it', async 
   });
   ws.close();
   assert.equal(reply, 'echo:hi');
+
+  const screenPath = new WebSocket(`ws://127.0.0.1:${hq}/api/bots/bot-o/screen`, { headers: { host: 't3.code.test', cookie } });
+  const viaTool = await new Promise<string>((resolve, reject) => {
+    screenPath.on('open', () => screenPath.send('ping'));
+    screenPath.on('message', (m) => resolve(String(m)));
+    screenPath.on('error', reject);
+  });
+  screenPath.close();
+  assert.equal(viaTool, 'echo:ping', 'the screen relay did not take a Code tool socket');
   const got = seen.filter((s) => s.url === 'ws:/ws').at(-1)!;
   assert.equal(got.cookie, 'tool_session=abc');
   assert.equal(got.origin, `http://127.0.0.1:${port}`);

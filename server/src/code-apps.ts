@@ -42,7 +42,7 @@ export function codeApps(): CodeApp[] {
   const out: CodeApp[] = [];
   for (const part of (process.env.CODE_APPS || DEFAULTS).split(',')) {
     const [id, raw] = part.split('=').map((s) => s?.trim());
-    if (!id || !raw || !(id in NAMES)) continue;
+    if (!id || !raw || !Object.hasOwn(NAMES, id)) continue;
     let target: URL;
     try { target = new URL(raw); } catch { continue; }
     if (target.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || target.pathname !== '/' || target.search) continue;
@@ -150,6 +150,23 @@ let pairT3 = (): Promise<string | null> => new Promise((resolve) => {
 });
 export function setT3PairerForTests(fn: () => Promise<string | null>) { pairT3 = fn; }
 
+/** The tool's address for this request: only the path and query change, so a `//host` path cannot leave loopback. */
+export function upstreamUrl(app: CodeApp, pathname: string, search: string): URL {
+  const u = new URL(app.target.href);
+  u.pathname = pathname;
+  u.search = search;
+  return u;
+}
+
+/** Does T3 accept this browser's session? Asked of T3 itself, so a stale or revoked cookie still leads to pairing. */
+async function t3SignedIn(app: CodeApp, cookies: string): Promise<boolean> {
+  if (!cookies) return false;
+  try {
+    const r = await fetch(upstreamUrl(app, '/api/auth/session', ''), { headers: { cookie: cookies }, signal: AbortSignal.timeout(3000) });
+    return r.ok && (await r.json() as { authenticated?: unknown })?.authenticated === true;
+  } catch { return false; }
+}
+
 export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response> {
   const url = new URL(c.req.url);
   if (url.pathname === '/__bothq/enter') {
@@ -157,7 +174,7 @@ export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response>
     if (!userId || !ownsComputer(userId)) return c.html(OPEN_FROM_HQ(app.name), 401);
     const next = url.searchParams.get('next') ?? '/';
     let safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
-    if (app.id === 't3' && !/(?:^|;\s*)t3_session_/.test(c.req.header('cookie') ?? '')) safe = (await pairT3()) ?? safe;
+    if (app.id === 't3' && !(await t3SignedIn(app, withoutOurCookie(c.req.header('cookie'))))) safe = (await pairT3()) ?? safe;
     return new Response(null, { status: 302, headers: {
       location: safe,
       'set-cookie': `${COOKIE}=${cookieValue(userId, app.id)}; Path=/; Max-Age=${COOKIE_TTL_S}; HttpOnly; Secure; SameSite=None; Partitioned`,
@@ -175,7 +192,7 @@ export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response>
   const method = c.req.method;
   let r: Response;
   try {
-    r = await fetch(new URL(url.pathname + url.search, app.target), {
+    r = await fetch(upstreamUrl(app, url.pathname, url.search), {
       method, headers, redirect: 'manual',
       body: method === 'GET' || method === 'HEAD' ? undefined : await c.req.arrayBuffer(),
     });
