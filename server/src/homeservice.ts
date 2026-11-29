@@ -25,8 +25,10 @@ export async function proxyHomeservice(c: Context): Promise<Response> {
   const path = url.pathname.replace(/^\/homeservice/, '') || '/';
   // Plain paths only: no dot segments, and no encoded slashes, backslashes or dots.
   if (/(^|\/)\.\.?(\/|$)/.test(path) || path.includes('\\') || /%2f|%5c|%2e/i.test(path)) return c.json({ error: 'Not found' }, 404);
-  const preview = (path === '/' || path === '/index.html') && url.searchParams.has('clientPreview') && c.req.method === 'GET';
-  if (!PUBLIC_ALWAYS.test(path) && !preview && !userFromCookieHeader(c.req.header('cookie'))) {
+  // Public paths are for reading only; any write needs a session.
+  const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
+  const preview = reading && (path === '/' || path === '/index.html') && url.searchParams.has('clientPreview');
+  if (!((reading && PUBLIC_ALWAYS.test(path)) || preview) && !userFromCookieHeader(c.req.header('cookie'))) {
     return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(SIGN_IN_FIRST, 401);
   }
   const headers = new Headers();

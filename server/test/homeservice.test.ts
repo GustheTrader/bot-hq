@@ -52,6 +52,11 @@ test('a homeowner preview link, its assets and its read-only view are public', a
   }
   assert.equal(seen.at(-1)!.path, '/api/client-preview/view/abc123');
   assert.equal((await app.request('/homeservice/api/crm/overview?clientPreview=abc123')).status, 401, 'the preview flag opens only the page');
+  const before = seen.length;
+  for (const [p, method] of [['/homeservice/api/client-preview/view/abc123', 'POST'], ['/homeservice/assets/x.js', 'PUT'], ['/homeservice/?clientPreview=abc', 'POST']]) {
+    assert.equal((await app.request(p, { method, body: '{}' })).status, 401, `${method} ${p}`);
+  }
+  assert.equal(seen.length, before, 'public paths are read-only');
 });
 
 test('signed in: requests pass through without Bot HQ’s cookie', async () => {

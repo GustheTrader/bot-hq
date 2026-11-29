@@ -63,7 +63,7 @@ app.all('/buildflow/*', (c) => proxyBuildflow(c));
 app.all('/field', (c) => proxyField(c));
 app.all('/field/*', (c) => proxyField(c));
 // Home Service Team (Sierra Home Pros operations), a Build-flow sub page behind Bot HQ's sign-in (see homeservice.ts).
-app.all('/homeservice', (c) => c.redirect('/homeservice/'));
+app.all('/homeservice', (c) => c.redirect(`/homeservice/${new URL(c.req.url).search}`));
 app.all('/homeservice/*', (c) => proxyHomeservice(c));
 app.route('/mcp', mcpApi);
 app.route('/api/checkins', checkinsApi);
