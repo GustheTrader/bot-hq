@@ -14,7 +14,7 @@ const tool = http.createServer((req, res) => {
   if (req.url === '/api/auth/session') {
     // T3's own check: a session is good only if T3 knows it.
     res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ authenticated: /t3_session_3090_ab=good/.test(req.headers.cookie ?? '') }));
+    return res.end(JSON.stringify({ authenticated: (req.headers.cookie ?? '').split(/;\s*/).includes('t3_session_3090_ab=good') }));
   }
   seen.push({ url: req.url ?? '', cookie: req.headers.cookie, origin: req.headers.origin, host: req.headers.host });
   res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'", 'set-cookie': 'tool_session=abc; Path=/' });
