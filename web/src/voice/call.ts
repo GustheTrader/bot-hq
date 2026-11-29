@@ -38,13 +38,16 @@ const setV = (p: Partial<VoiceState>) => useVoice.setState(p);
 
 let current: VoiceCall | null = null;
 
+/** Which record a call is about; a company's name and domain can fill in after the first press. */
+const subjectKey = (a?: CallSubject) => (a ? `${a.kind}:${a.id ?? a.email ?? a.domain ?? a.name}` : '');
+
 /**
  * Start a call with a bot. Must be called from a user gesture (click) so audio can start. `about` is what the call
  * is about (a contact or company); a call about something else replaces one already running.
  */
 export function startCall(botId: string, about?: CallSubject) {
   if (current && !current.ended) {
-    if (current.botId === botId && (!about || JSON.stringify(about) === JSON.stringify(current.about))) return;
+    if (current.botId === botId && (!about || subjectKey(about) === subjectKey(current.about))) return;
     current.end();
   }
   current = new VoiceCall(botId, about);
