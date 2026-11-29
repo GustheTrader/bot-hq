@@ -18,6 +18,8 @@ const appendFails = new Set<string>();
 const getFails = new Set<string>();
 const updateFails = new Set<string>();
 const loseAppendAnswer = new Set<string>(); // the write lands, then the call throws (a lost answer)
+// Cells that hold a formula: a FORMULA read returns these, a plain read returns the shown value in `sheet`.
+const formulaCells = new Map<string, string>(); // `${tab}|${row}|${col}`, 1-based
 const valueOf = (props: any[], name: string) => props.find((p) => p.name === name)?.value;
 
 /** Stored props, rendered the way the Notion API answers a query. */
@@ -73,7 +75,8 @@ const fakeRun = async (_u: string, slug: string, args: any) => {
   if (slug === 'GOOGLESHEETS_VALUES_GET') {
     const tab = tabOf(args.range);
     if (getFails.has(tab)) throw new Error('GOOGLESHEETS_VALUES_GET: timed out');
-    return { values: sheet[tab].map((r) => r.slice()) };
+    const asFormula = args.value_render_option === 'FORMULA';
+    return { values: sheet[tab].map((r, i) => r.map((v, c) => (asFormula && formulaCells.get(`${tab}|${i + 1}|${c + 1}`)) || v)) };
   }
   if (slug === 'GOOGLESHEETS_VALUES_UPDATE') {
     const tab = tabOf(args.range);
@@ -327,7 +330,33 @@ test('a formula a person put in a CRM column is left alone', async () => {
   assert.equal(sheetRowFor('Handyman', key)![9], '=HYPERLINK("https://example.com","open")', 'the formula survived');
   assert.equal(sheetRowFor('Handyman', key)![5], 'Warm', 'the rest of the row was refreshed');
   const reads = calls.filter((x) => x.slug === 'GOOGLESHEETS_VALUES_GET');
-  assert.ok(reads.length && reads.every((x) => x.args.value_render_option === 'FORMULA'), 'tabs are read as formulas, so the guard can see them');
+  assert.ok(reads.some((x) => x.args.value_render_option === 'FORMULA'), 'formulas are read, so the guard can see them');
+  assert.ok(reads.some((x) => x.args.value_render_option === undefined), 'shown values are read for matching');
+});
+
+test('a formula cell that shows a value is still left alone', async () => {
+  const key = 'reno.craigslist.org/x/formula-shown.html';
+  await crm.upsertLeads(user, [lead({ name: 'Formula shown', category: 'Handyman', url: 'https://reno.craigslist.org/x/formula-shown.html' })]);
+  const n = sheet.Handyman.findIndex((r) => r[0] === key) + 1;
+  sheet.Handyman[n - 1][9] = 'open';
+  formulaCells.set(`Handyman|${n}|10`, '=HYPERLINK("https://example.com","open")');
+  await crm.upsertLeads(user, [lead({ name: 'Formula shown', category: 'Handyman', score: 45, url: 'https://reno.craigslist.org/x/formula-shown.html' })]);
+  assert.equal(sheetRowFor('Handyman', key)![9], 'open', 'the formula cell was not overwritten');
+  assert.equal(sheetRowFor('Handyman', key)![5], 'Warm');
+  formulaCells.delete(`Handyman|${n}|10`);
+});
+
+test('a Key made by a formula still matches its row: updated in place, never appended again', async () => {
+  const key = 'reno.craigslist.org/x/formula-key.html';
+  await crm.upsertLeads(user, [lead({ name: 'Formula key', category: 'Handyman', url: 'https://reno.craigslist.org/x/formula-key.html' })]);
+  const n = sheet.Handyman.findIndex((r) => r[0] === key) + 1;
+  formulaCells.set(`Handyman|${n}|1`, '=CONCAT("reno.craigslist.org/x/","formula-key.html")');
+  calls.length = 0;
+  await crm.upsertLeads(user, [lead({ name: 'Formula key', category: 'Handyman', score: 45, url: 'https://reno.craigslist.org/x/formula-key.html' })]);
+  assert.ok(!calls.some((x) => x.slug === 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND'), 'no duplicate row');
+  assert.equal(sheet.Handyman.filter((r) => r[0] === key).length, 1);
+  assert.equal(sheetRowFor('Handyman', key)![5], 'Warm', 'the row was updated in place');
+  formulaCells.delete(`Handyman|${n}|1`);
 });
 
 test('a new row stops at column M, leaving N..P to the sheet', async () => {

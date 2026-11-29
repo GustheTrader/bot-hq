@@ -36,7 +36,8 @@ const LEASE_MS = 120_000;
 const MAX_ATTEMPTS = 8;
 const BACKOFF_MS = 60_000;
 
-export interface TabView { tab: string; header: string[]; headerWidth: number; rows: string[][]; byKey: Map<string, number[]> }
+/** `rows` = what the sheet shows (Keys match on these); `formulas` = the same cells as formulas, only to spot one. */
+export interface TabView { tab: string; header: string[]; headerWidth: number; rows: string[][]; formulas: string[][]; byKey: Map<string, number[]> }
 
 export type TabCache = Map<string, TabView>;
 
@@ -87,21 +88,27 @@ export async function readTab(run: Run, userId: string, sheetId: string, tab: st
   const hit = cache?.get(tab);
   if (hit) return hit;
   const raw: unknown[][] = [];
+  const rawFormulas: unknown[][] = [];
   let headerWidth = 0;
   for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
     const from = chunk * CHUNK + 1;
     const range = `'${tab}'!A${from}:P${from + CHUNK - 1}`;
-    // FORMULA: a formula cell reads as its formula ("=..."), so writeRow can see it and leave it alone.
-    const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS', value_render_option: 'FORMULA' });
+    // Two reads of the same range: the shown values (a Key made by a formula still matches), and the
+    // formulas ("=...") so writeRow can tell a formula cell and leave it alone.
+    const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS' });
+    const f = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS', value_render_option: 'FORMULA' });
     const values: unknown[][] = Array.isArray(r?.values) ? r.values : [];
     if (chunk === 0 && values[0]) headerWidth = Array.isArray(values[0]) ? values[0].length : 0;
     raw.push(...values);
+    rawFormulas.push(...(Array.isArray(f?.values) ? f.values : []));
     if (values.length < CHUNK) break;
   }
-  const rows = raw.map((row) => {
+  const pad = (row: unknown) => {
     const cells = Array.isArray(row) ? row.map(text) : [];
     return [...cells, ...Array(Math.max(0, WIDTH - cells.length)).fill('')].slice(0, WIDTH);
-  });
+  };
+  const rows = raw.map(pad);
+  const formulas = rawFormulas.map(pad);
   const byKey = new Map<string, number[]>();
   rows.forEach((row, i) => {
     if (i === 0) return; // header
@@ -109,7 +116,7 @@ export async function readTab(run: Run, userId: string, sheetId: string, tab: st
     if (!key) return;
     byKey.set(key, [...(byKey.get(key) ?? []), i + 1]); // 1-based sheet row
   });
-  const view: TabView = { tab, header: rows[0] ?? [], headerWidth, rows, byKey };
+  const view: TabView = { tab, header: rows[0] ?? [], headerWidth, rows, formulas, byKey };
   cache?.set(tab, view);
   return view;
 }
@@ -122,7 +129,9 @@ async function writeRow(run: Run, userId: string, sheetId: string, view: TabView
   const changed: number[] = [];
   for (const col of CRM_COLUMNS) {
     const before = text(current[col - 1]);
-    if (before.startsWith('=')) continue; // a formula the team added: leave it, do not overwrite
+    // A formula the team added: leave it, do not overwrite. (A failed formula read leaves `formulas`
+    // short; the shown value is checked too, so an unread formula that shows as "=..." is still kept.)
+    if (text(view.formulas[rowNumber - 1]?.[col - 1]).startsWith('=') || before.startsWith('=')) continue;
     if (before !== text(target[col - 1])) changed.push(col);
   }
   if (!changed.length) return [];
