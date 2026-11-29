@@ -215,9 +215,13 @@ async function callMacro(botId: string | null, name: string, args: any): Promise
       }
       const why = program ? macroProgramNeedsApproval(args.source) : 'Bot HQ does not know this Macro tool';
       if (why && mode !== 'always_allow') {
-        // An approval covers what the card shows, so a program too long to show in full is not offered.
-        if (program && String(args.source ?? '').length > MAX_PROGRAM) return text('That program is too long to be reviewed. Split it into shorter programs.', true);
-        const shown = program ? { program: String(args.source ?? ''), why } : args;
+        // An approval covers what the card shows, so a call too long to show in full is not offered.
+        const full = program ? String(args.source ?? '') : JSON.stringify(args, null, 2);
+        if (full.length > MAX_PROGRAM) {
+          noteToolOutcome(botId, rowSeq, { status: 'error', summary: 'Too long to review' });
+          return text('That call is too long to be reviewed. Split it into shorter ones.', true);
+        }
+        const shown = { program: full, why };
         const answer = await requestApproval({ userId, botId }, { key, title: program ? 'Macro: run a program that changes or sends' : `Macro: use ${name}` }, shown, rowSeq);
         if (answer !== 'allow') return text(answer === 'deny' ? DECLINED : SKIPPED);
       }
