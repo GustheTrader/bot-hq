@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { CHEAPER, savedKeys } from './provider-keys.js';
+import { remoteRpc } from './macro-client.js';
 import { Hono } from 'hono';
 import { db } from './db.js';
 import { getBotRow } from './store.js';
@@ -259,6 +261,76 @@ async function handleMacro(msg: any, botId: string | null): Promise<object | nul
   }
   return rpcError(id, -32601, `Method not found: ${method}`);
 }
+
+const cheaperUrl = () => process.env.CHEAPER_INFERENCE_MCP_URL || 'https://api.cheaperinference.com/mcp';
+
+/**
+ * Cheaper Inference tools that only look things up. Its others can spend the wallet, change settings or open pull
+ * requests, so "Always allow" is honoured only for these; anything else, new tools included, asks every time.
+ */
+const CHEAPER_LOOKUPS = /^(get_\w+|list_\w+|prompt_studio_(check_prompt|get_\w+|list_\w+)|repos_(get_connections|read_file))$/;
+
+/** One Cheaper Inference tool call. */
+async function callCheaper(botId: string | null, name: string, args: any, key: string): Promise<object> {
+  const bot = botId ? getBotRow(botId) : null;
+  if (!botId || !bot) return text('The team app has no bot for this agent yet. Ask the user to open the app once, then try again.', true);
+  const userId: string = bot.user_id;
+  const rowSeq = await claimToolRow(botId, name);
+  try {
+    const policy = `CHEAPER_${name}`;
+    const mode = (db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, policy) as any)?.mode;
+    if (mode === 'blocked') {
+      noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Not allowed' });
+      return text(DECLINED);
+    }
+    const lookup = CHEAPER_LOOKUPS.test(name);
+    if (!lookup || mode !== 'always_allow') {
+      const full = JSON.stringify(args, null, 2);
+      if (full.length > MAX_PROGRAM) {
+        noteToolOutcome(botId, rowSeq, { status: 'error', summary: 'Too long to review' });
+        return text('That call is too long to be reviewed. Split it into shorter ones.', true);
+      }
+      const answer = await requestApproval({ userId, botId }, { key: policy, title: `Cheaper Inference: use ${name}` }, { program: full, why: lookup ? undefined : 'it can spend your wallet or change things, so it asks every time' }, rowSeq);
+      if (answer !== 'allow') return text(answer === 'deny' ? DECLINED : SKIPPED);
+    }
+    const result = await remoteRpc(cheaperUrl(), key, 'tools/call', { name, arguments: args });
+    noteToolOutcome(botId, rowSeq, { status: !result || result.isError ? 'error' : 'done' });
+    return result ?? text('Cheaper Inference gave no answer.', true);
+  } catch (e: any) {
+    const msg = String(e?.message ?? e);
+    noteToolOutcome(botId, rowSeq, { status: 'error', summary: msg.slice(0, 200) });
+    return text(`Cheaper Inference error: ${msg}`, true);
+  }
+}
+
+mcpApi.post(`/:bot/${CHEAPER}`, async (c) => {
+  const who = caller(c.req.param('bot'), c.req.header('authorization'));
+  if (!who) return c.json(rpcError(null, -32001, 'Unauthorized'), 401);
+  const key = savedKeys()[CHEAPER];
+  if (!key) return c.json(rpcError(null, -32000, 'Cheaper Inference has no saved key.'), 503);
+  let msg: any;
+  try { msg = await c.req.json(); } catch { return c.json(rpcError(null, -32700, 'Parse error'), 400); }
+  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return c.json(rpcError(null, -32600, 'Invalid request'), 400);
+  if (msg.id === undefined || msg.id === null) return c.body(null, 202);
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    const asked = String(params?.protocolVersion ?? '');
+    return c.json({ jsonrpc: '2.0', id, result: { protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: CHEAPER, title: 'Cheaper Inference', version: '1.0.0' } } });
+  }
+  if (method === 'ping') return c.json({ jsonrpc: '2.0', id, result: {} });
+  if (method === 'tools/list') {
+    try { return c.json({ jsonrpc: '2.0', id, result: { tools: (await remoteRpc(cheaperUrl(), key, 'tools/list', {}))?.tools ?? [] } }); }
+    catch (e: any) { return c.json(rpcError(id, -32603, String(e?.message ?? e))); }
+  }
+  if (method === 'tools/call') {
+    const name = params?.name;
+    if (typeof name !== 'string' || !/^[\w.-]{1,100}$/.test(name)) return c.json(rpcError(id, -32602, 'Missing tool name'));
+    const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    return c.json({ jsonrpc: '2.0', id, result: await callCheaper(who.botId, name, args, key) });
+  }
+  return c.json(rpcError(id, -32601, `Method not found: ${method}`));
+});
+mcpApi.all(`/:bot/${CHEAPER}`, (c) => c.body(null, 405, { Allow: 'POST' }));
 
 mcpApi.post('/:bot/macro', async (c) => {
   const who = caller(c.req.param('bot'), c.req.header('authorization'));

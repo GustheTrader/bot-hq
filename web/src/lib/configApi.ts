@@ -55,6 +55,10 @@ export interface GtmContactRow { id: string | null; name: string | null; email: 
 export interface GtmOverview { crm: boolean; me: string | null; companies: GtmCompanyRow[]; contacts: GtmContactRow[]; threads: GtmThread[] }
 export interface GtmCompany { id: string | null; name: string | null; domain: string | null; domains: string[]; description: string | null; contacts: { id: string; name: string | null; email: string | null; lastAt: string | null }[]; threads: GtmThread[] }
 
+/** A provider whose API key can be saved (server/src/provider-keys.ts). A saved key is never sent back. */
+export interface KeyProviderRow { id: string; name: string; keyUrl: string; note: string; saved: boolean }
+export interface KeyList { providers: KeyProviderRow[]; manage?: boolean; failed?: number }
+
 export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode'>>;
 
 /** 9Router (Settings > Models). Mirrors server/src/ninerouter.ts; never carries a key back. */
@@ -93,6 +97,9 @@ export const configApi = {
   macroStatus: () => req<{ enabled: boolean; signedIn: boolean; expiresAt: number | null; signingIn: boolean }>('GET', '/macro'),
   macroLogin: () => req<{ url: string }>('POST', '/macro/login'),
   macroLoginFinish: (redirect: string) => req<{ enabled: boolean; signedIn: boolean; expiresAt: number | null; signingIn: boolean }>('POST', '/macro/login/finish', { redirect }),
+  providerKeys: () => req<KeyList>('GET', '/computer/provider-keys'),
+  saveProviderKey: (id: string, key: string) => req<KeyList>('PUT', `/computer/provider-keys/${id}`, { key }),
+  removeProviderKey: (id: string) => req<KeyList>('DELETE', `/computer/provider-keys/${id}`),
   gtmOverview: (q: string, fresh = false) => req<GtmOverview>('GET', `/macro/gtm?q=${encodeURIComponent(q)}${fresh ? '&fresh=1' : ''}`),
   gtmThread: (id: string) => req<{ id: string; messages: { id: string; from: GtmPerson | null; at: string | null; subject: string; body: string }[] }>('GET', `/macro/gtm/thread/${encodeURIComponent(id)}`),
   gtmCompany: (p: { id?: string | null; domain?: string | null }) => req<GtmCompany>('GET', `/macro/gtm/company?${p.id ? `id=${encodeURIComponent(p.id)}` : `domain=${encodeURIComponent(p.domain ?? '')}`}`),

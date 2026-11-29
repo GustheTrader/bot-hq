@@ -17,6 +17,8 @@ import { listMemories } from './engine-memory.js';
 import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
+import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
+import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
 import { HARNESSES, harnessInstalled, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
 import { interrupt } from './agent/loop.js';
@@ -407,6 +409,44 @@ configApi.post('/computer/models-router/test', async (c) => {
   const model = String(p.model ?? '');
   if (!(ROUTER_MODELS as readonly string[]).includes(model)) return c.json({ error: 'Unknown model group.' }, 400);
   return c.json(await testModel(model));
+});
+
+/** Keys reach every agent on the computer, so only the person who owns it (its primary bot) manages them. */
+const ownsComputer = (u: { id: string; actorId?: string }) =>
+  (u.actorId ?? u.id) === u.id && !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(u.id);
+const KEYS_ELSEWHERE = 'Keys can be saved once the app runs on the Bots’ computer.';
+
+/** Which providers have a key saved. A saved key is never sent back. */
+const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: p.note, saved: !!saved[p.id] })); };
+
+configApi.get('/computer/provider-keys', (c) => {
+  if (!box.local || !ownsComputer(c.get('user'))) return c.json({ providers: [], manage: false });
+  return c.json({ providers: keyList(), manage: true });
+});
+
+configApi.put('/computer/provider-keys/:id', async (c) => {
+  if (!box.local) return c.json({ error: KEYS_ELSEWHERE }, 409);
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
+  const id = c.req.param('id');
+  if (!keyProvider(id)) return c.json({ error: 'Unknown provider.' }, 404);
+  const body = (await c.req.json<{ key?: unknown } | null>().catch(() => null)) ?? {};
+  try {
+    const applied = setProviderKey(id, cleanKey(body.key));
+    return c.json({ providers: keyList(), ...applied });
+  } catch (e: any) {
+    if (e instanceof KeyError) return c.json({ error: e.message }, 400);
+    console.warn('[keys] save failed:', e?.message ?? e);
+    return c.json({ error: 'Could not save the key.' }, 500);
+  }
+});
+
+configApi.delete('/computer/provider-keys/:id', (c) => {
+  if (!box.local) return c.json({ error: KEYS_ELSEWHERE }, 409);
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer manages its keys.' }, 403);
+  const id = c.req.param('id');
+  if (!keyProvider(id)) return c.json({ error: 'Unknown provider.' }, 404);
+  try { const applied = setProviderKey(id, null); return c.json({ providers: keyList(), ...applied }); }
+  catch (e: any) { console.warn('[keys] remove failed:', e?.message ?? e); return c.json({ error: 'Could not remove the key.' }, 500); }
 });
 
 /** Model subscriptions and keys on the bots' computer: plan, renewal and which harnesses are signed in. */

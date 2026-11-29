@@ -110,6 +110,30 @@ export async function callMacroTool(name: string, args: any, fetchFn: Fetch = fe
   }
 }
 
+/** One request to another MCP server that takes a bearer key (Streamable HTTP). */
+export async function remoteRpc(url: string, token: string, method: 'tools/list' | 'tools/call', params: any, fetchFn: Fetch = fetch as any): Promise<any> {
+  let session: string | null = null;
+  const send = async (m: string, p: any, id: number | undefined) => {
+    const r = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'mcp-protocol-version': '2025-06-18', ...(session ? { 'mcp-session-id': session } : {}) },
+      body: JSON.stringify({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method: m, params: p }),
+      signal: AbortSignal.timeout(120_000),
+      redirect: 'error',
+    });
+    session = r.headers.get('mcp-session-id') ?? session;
+    const text = await r.text();
+    if (!r.ok) throw new Error(r.status === 401 ? 'it refused the saved key' : `it answered ${r.status}`);
+    return id === undefined ? null : parseMcpReply(text, r.headers.get('content-type') ?? '', id);
+  };
+  const hello = await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bot-hq', version: '1' } }, 1);
+  if (hello?.error) throw new Error(String(hello.error.message ?? 'it refused the connection').slice(0, 300));
+  await send('notifications/initialized', {}, undefined);
+  const msg = await send(method, params, 2);
+  if (msg?.error) throw new Error(String(msg.error.message ?? 'tool error').slice(0, 300));
+  return msg?.result;
+}
+
 async function rpcOnce(token: string, method: string, params: any, fetchFn: Fetch, timeoutMs: number) {
   const session = { id: null as string | null };
   await mcp(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bot-hq', version: '1' } }, 1, session, fetchFn);
