@@ -1,0 +1,238 @@
+import crypto from 'node:crypto';
+import net from 'node:net';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { Hono, type Context } from 'hono';
+import { env } from './env.js';
+import { db, now } from './db.js';
+import { requireUser, type AuthVars } from './lib/auth.js';
+import { token } from './lib/ids.js';
+
+/**
+ * The Code tab's tools: T3 Code, OpenCode and herdr (in a web terminal), each running on this computer on a
+ * loopback port and shown inside Bot HQ. They expect the root of their own web address, so each one gets a
+ * subdomain of CODE_DOMAIN (t3.<domain>, opencode.<domain>, herdr.<domain>) pointed at this server, and this
+ * file routes those hosts to the tool, page requests and WebSockets alike.
+ *
+ * These tools run commands on the computer, so only its owner may open them. Bot HQ's session cookie does
+ * not reach another host, so the Code tab asks for a one-time ticket (one minute, one tool) and opens
+ * `https://<tool>.<domain>/__bothq/enter?t=<ticket>`; that sets a signed cookie for that host alone
+ * (Partitioned, so it also works inside Bot HQ's frame) and every later request checks it.
+ *
+ *   CODE_DOMAIN=example.com
+ *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681   (these are the defaults)
+ */
+
+export type CodeAppId = 't3' | 'opencode' | 'herdr';
+export interface CodeApp { id: CodeAppId; name: string; target: URL }
+
+const NAMES: Record<CodeAppId, string> = { t3: 'T3 Code', opencode: 'OpenCode', herdr: 'herdr' };
+const DEFAULTS = 't3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681';
+const COOKIE = 'bhq_code';
+const COOKIE_TTL_S = 12 * 3600;
+const TICKET_TTL_MS = 60_000;
+
+export const codeDomain = () => (process.env.CODE_DOMAIN ?? '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+
+/** The configured tools. A target must be a plain loopback http address: this never proxies anywhere else. */
+export function codeApps(): CodeApp[] {
+  if (!codeDomain()) return [];
+  const out: CodeApp[] = [];
+  for (const part of (process.env.CODE_APPS || DEFAULTS).split(',')) {
+    const [id, raw] = part.split('=').map((s) => s?.trim());
+    if (!id || !raw || !(id in NAMES)) continue;
+    let target: URL;
+    try { target = new URL(raw); } catch { continue; }
+    if (target.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || target.pathname !== '/' || target.search) continue;
+    out.push({ id: id as CodeAppId, name: NAMES[id as CodeAppId], target });
+  }
+  return out;
+}
+
+export const appUrl = (app: CodeApp) => `https://${app.id}.${codeDomain()}/`;
+
+/** The tool a request is for, by its host (Zo's front proxy may pass it on as X-Forwarded-Host). */
+export function appForHost(forwarded: string | null | undefined, host: string | null | undefined): CodeApp | null {
+  const domain = codeDomain();
+  if (!domain) return null;
+  for (const h of [forwarded, host]) {
+    const name = (h ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+    if (!name.endsWith(`.${domain}`)) continue;
+    const sub = name.slice(0, -domain.length - 1);
+    const app = codeApps().find((a) => a.id === sub);
+    if (app) return app;
+  }
+  return null;
+}
+
+/** Only the owner of the bots' computer (not a workspace member) may open tools that run commands on it. */
+export const ownsComputer = (userId: string) => !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(userId);
+
+// ---------- tickets and the per-host cookie ----------
+
+const tickets = new Map<string, { userId: string; app: CodeAppId; exp: number }>();
+
+export function mintTicket(userId: string, app: CodeAppId): string {
+  const t = now();
+  for (const [k, v] of tickets) if (v.exp <= t) tickets.delete(k);
+  const id = token();
+  tickets.set(id, { userId, app, exp: t + TICKET_TTL_MS });
+  return id;
+}
+
+/** Spends a ticket: valid once, for one tool, within a minute. */
+export function spendTicket(id: string | null | undefined, app: CodeAppId): string | null {
+  const got = id ? tickets.get(id) : undefined;
+  if (!got) return null;
+  tickets.delete(id!);
+  return got.app === app && got.exp > now() ? got.userId : null;
+}
+
+const sign = (body: string) => crypto.createHmac('sha256', env.sessionSecret).update(`code-app:${body}`).digest('base64url');
+
+export function cookieValue(userId: string, app: CodeAppId): string {
+  const body = Buffer.from(JSON.stringify({ u: userId, a: app, e: now() + COOKIE_TTL_S * 1000 })).toString('base64url');
+  return `${body}.${sign(body)}`;
+}
+
+/** The owner a request's cookie names, if it is genuine, unexpired, for this tool, and they still own the computer. */
+export function userFromCodeCookie(cookieHeader: string | undefined, app: CodeAppId): string | null {
+  const raw = cookieHeader?.split(/;\s*/).find((p) => p.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  const [body, sig] = (raw ?? '').split('.');
+  if (!body || !sig) return null;
+  const want = Buffer.from(sign(body));
+  const got = Buffer.from(sig);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  try {
+    const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as { u?: string; a?: string; e?: number };
+    if (v.a !== app || typeof v.u !== 'string' || typeof v.e !== 'number' || v.e <= now()) return null;
+    return ownsComputer(v.u) ? v.u : null;
+  } catch { return null; }
+}
+
+/** The request's Cookie header without ours, so the tool never sees Bot HQ's pass. */
+const withoutOurCookie = (header: string | undefined) => (header ?? '').split(/;\s*/).filter((p) => p && !p.startsWith(`${COOKIE}=`)).join('; ');
+
+// ---------- page requests ----------
+
+const OPEN_FROM_HQ = (name: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name}</title><body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0"><p>Open ${name} from Bot HQ's Code tab. It signs you in here.</p></body>`;
+const DROP_REQ = new Set(['host', 'cookie', 'connection', 'content-length', 'accept-encoding', 'x-forwarded-host', 'x-forwarded-for', 'x-forwarded-proto']);
+const DROP_RES = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'x-frame-options']);
+
+/** Lets Bot HQ frame the tool: no X-Frame-Options, no frame-ancestors. Everything else in its policy stays. */
+export function frameable(csp: string): string {
+  return csp.split(';').map((d) => d.trim()).filter((d) => d && !/^frame-ancestors\b/i.test(d)).join('; ');
+}
+
+export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response> {
+  const url = new URL(c.req.url);
+  if (url.pathname === '/__bothq/enter') {
+    const userId = spendTicket(url.searchParams.get('t'), app.id);
+    if (!userId || !ownsComputer(userId)) return c.html(OPEN_FROM_HQ(app.name), 401);
+    const next = url.searchParams.get('next') ?? '/';
+    const safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
+    return new Response(null, { status: 302, headers: {
+      location: safe,
+      'set-cookie': `${COOKIE}=${cookieValue(userId, app.id)}; Path=/; Max-Age=${COOKIE_TTL_S}; HttpOnly; Secure; SameSite=None; Partitioned`,
+      'cache-control': 'no-store',
+    } });
+  }
+  if (!userFromCodeCookie(c.req.header('cookie'), app.id)) {
+    return url.pathname.startsWith('/api') ? c.json({ error: 'unauthenticated' }, 401) : c.html(OPEN_FROM_HQ(app.name), 401);
+  }
+  const headers = new Headers();
+  c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
+  const cookies = withoutOurCookie(c.req.header('cookie'));
+  if (cookies) headers.set('cookie', cookies);
+  if (headers.has('origin')) headers.set('origin', app.target.origin);
+  const method = c.req.method;
+  let r: Response;
+  try {
+    r = await fetch(new URL(url.pathname + url.search, app.target), {
+      method, headers, redirect: 'manual',
+      body: method === 'GET' || method === 'HEAD' ? undefined : await c.req.arrayBuffer(),
+    });
+  } catch {
+    return c.html(`<!doctype html><meta charset="utf-8"><p style="font:15px system-ui,sans-serif;padding:2rem">${app.name} is not answering on this computer.</p>`, 502);
+  }
+  const out = new Headers();
+  r.headers.forEach((v, k) => {
+    const key = k.toLowerCase();
+    if (DROP_RES.has(key) || key === 'set-cookie') return;
+    if (key === 'content-security-policy') { const p = frameable(v); if (p) out.set(k, p); return; }
+    out.set(k, v);
+  });
+  for (const sc of r.headers.getSetCookie?.() ?? []) out.append('set-cookie', sc);
+  const loc = out.get('location');
+  if (loc?.startsWith(app.target.origin)) out.set('location', loc.slice(app.target.origin.length) || '/');
+  return new Response(r.body, { status: r.status, headers: out });
+}
+
+// ---------- WebSockets (T3's and OpenCode's live updates, herdr's terminal) ----------
+
+/** Pipes a tool's WebSocket upgrade straight through after the cookie check. Other upgrades are left alone. */
+export function attachCodeSockets(server: Server) {
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const app = appForHost(req.headers['x-forwarded-host'] as string | undefined, req.headers.host);
+    if (!app) return; // not ours
+    if (!userFromCodeCookie(req.headers.cookie, app.id)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const up = net.connect(Number(app.target.port || 80), app.target.hostname.replace(/^\[|\]$/g, ''));
+    const lines = [`${req.method} ${req.url} HTTP/1.1`];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const k = req.rawHeaders[i];
+      const key = k.toLowerCase();
+      if (key === 'host' || key === 'x-forwarded-host' || key === 'x-forwarded-for' || key === 'x-forwarded-proto') continue;
+      let v = req.rawHeaders[i + 1];
+      if (key === 'cookie') { v = withoutOurCookie(v); if (!v) continue; }
+      if (key === 'origin') v = app.target.origin;
+      lines.push(`${k}: ${v}`);
+    }
+    lines.push(`Host: ${app.target.host}`);
+    up.on('connect', () => {
+      up.write(lines.join('\r\n') + '\r\n\r\n');
+      if (head?.length) up.write(head);
+      up.pipe(socket);
+      socket.pipe(up);
+    });
+    const end = () => { up.destroy(); socket.destroy(); };
+    up.on('error', end);
+    socket.on('error', end);
+    up.on('close', () => socket.destroy());
+    socket.on('close', () => up.destroy());
+  });
+}
+
+// ---------- the Code tab's API ----------
+
+export const codeApi = new Hono<AuthVars>();
+codeApi.use('*', requireUser);
+
+const isOwner = (u: { id: string; actorId?: string }) => (u.actorId ?? u.id) === u.id && ownsComputer(u.id);
+
+/** Is the tool answering on its loopback port? A short check, so the tab can say "not running" instead of a blank frame. */
+async function running(app: CodeApp): Promise<boolean> {
+  try { const r = await fetch(app.target, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(1500) }); await r.body?.cancel(); return true; } catch { return false; }
+}
+
+codeApi.get('/apps', async (c) => {
+  const user = c.get('user');
+  const apps = codeApps();
+  const owner = isOwner(user);
+  const list = owner ? await Promise.all(apps.map(async (a) => ({ id: a.id, name: a.name, url: appUrl(a), running: await running(a) }))) : [];
+  return c.json({ domain: codeDomain() || null, owner, apps: list });
+});
+
+codeApi.post('/apps/:id/enter', (c) => {
+  const user = c.get('user');
+  if (!isOwner(user)) return c.json({ error: 'Only the owner of the bots’ computer can open the Code tools: they run commands on it.' }, 403);
+  const app = codeApps().find((a) => a.id === c.req.param('id'));
+  if (!app) return c.json({ error: 'That Code tool is not set up on this server.' }, 404);
+  const next = c.req.query('next');
+  const q = new URLSearchParams({ t: mintTicket(user.id, app.id) });
+  if (next && next.startsWith('/') && !next.startsWith('//')) q.set('next', next);
+  return c.json({ url: `${appUrl(app)}__bothq/enter?${q}` });
+});

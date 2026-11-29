@@ -10,6 +10,7 @@ import { env } from './env.js';
 import { startActivityFile } from './activity.js';
 import { api } from './routes.js';
 import { attachVncRelay } from './vnc.js';
+import { appForHost, attachCodeSockets, codeApi, handleCodeApp } from './code-apps.js';
 import { a2uiApi, attachA2uiRelay } from './a2ui-relay.js';
 import { initRoutines } from './routines.js';
 import { initTriggers } from './triggers.js';
@@ -52,6 +53,11 @@ expireStaleApprovals();
 restorePendingQuestions();
 
 const app = new Hono();
+// The Code tab's tools (T3, OpenCode, herdr) on their own subdomains: those hosts never reach Bot HQ's routes (see code-apps.ts).
+app.use('*', async (c, next) => {
+  const tool = appForHost(c.req.header('x-forwarded-host'), c.req.header('host'));
+  return tool ? handleCodeApp(c, tool) : next();
+});
 app.get('/api/health', (c) => c.json({ ok: true, engine: 'hermes' }));
 // Integrations never live on the main (publicly forwarded) port; the Grok bridge has its own loopback listener.
 app.all('/api/integrations/*', (c) => c.json({ error: 'not found' }, 404));
@@ -76,6 +82,7 @@ app.route('/api/spaces', spacesApi);
 app.route('/api/launch', launchApi);
 app.route('/api/workspace', workspaceApi);
 app.route('/a2ui', a2uiApi);
+app.route('/api/code', codeApi);
 app.route('/api', api);
 app.route('/api', configApi);
 
@@ -87,6 +94,7 @@ if (fs.existsSync(webDist)) {
 }
 
 const server = serve({ fetch: app.fetch, port: env.port, hostname: process.env.HOST || undefined }, (info) => console.log(`[grokbot] server on http://localhost:${info.port}`));
+attachCodeSockets(server as unknown as Server);
 attachVncRelay(server as unknown as Server);
 attachA2uiRelay(server as unknown as Server);
 // GROKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.

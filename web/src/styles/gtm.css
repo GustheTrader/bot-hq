@@ -97,3 +97,16 @@
   .gtm__tabs { grid-column: 1 / -1; justify-self: center; }
   .gtm__actions { grid-column: 1 / -1; grid-row: 3; justify-content: center; }
 }
+
+/* Code view: T3 Code, OpenCode, herdr as tabs over one edge-to-edge frame. */
+.code-view__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--color-border-secondary); background: var(--color-bg-pane); }
+.code-view__tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+.code-view__tab { padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--color-text-secondary); white-space: nowrap; }
+.code-view__tab:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.code-view__tab.is-active { background: var(--color-bg-active); color: var(--color-text-primary); }
+.code-view__actions { display: flex; gap: 4px; flex-shrink: 0; }
+.code-view__action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; color: var(--color-text-secondary); }
+.code-view__action:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.code-view__action:disabled { opacity: .4; cursor: default; }
+.code-view__notice { margin: 32px auto; max-width: 520px; padding: 0 16px; font-size: 14px; line-height: 1.5; color: var(--color-text-secondary); text-align: center; }
+.code-view .buildflow-view__frame[hidden] { display: none; }

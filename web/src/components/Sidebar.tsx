@@ -1,4 +1,4 @@
-import { Activity, Briefcase, CodeXml, HardHat, House, LayoutDashboard, Users } from 'lucide-react';
+import { Activity, Braces, Briefcase, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Users } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
@@ -60,6 +60,7 @@ export function Sidebar() {
   const live = useStore((s) => s.live);
   const storeSelectedBotId = useStore((s) => s.selectedBotId);
   const view = useConfigUI((s) => s.view);
+  const codeApp = useConfigUI((s) => s.codeApp);
   const selectedBotId = view === 'chat' ? storeSelectedBotId : null;
   const user = useStore((s) => s.user);
   const collapsed = useStore((s) => s.sidebarCollapsed);
@@ -111,6 +112,12 @@ export function Sidebar() {
           <span className="sidebar-island__icon"><CodeXml size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Code</span>
         </button>
+        {([['t3', 'T3 Code', PanelsTopLeft], ['opencode', 'OpenCode', Braces], ['herdr', 'herdr', SquareTerminal]] as const).map(([id, label, Glyph]) => (
+          <button key={id} type="button" className={`sidebar-island is-sub${view === 'code' && codeApp === id ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().openCode(id)} title={label} aria-pressed={view === 'code' && codeApp === id}>
+            <span className="sidebar-island__icon"><Glyph size={16} aria-hidden /></span>
+            <span className="sidebar-island__label">{label}</span>
+          </button>
+        ))}
         <TasksIsland />
         <button type="button" className={`sidebar-island${view === 'teams' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('teams')} title="Teams" aria-pressed={view === 'teams'}>
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>

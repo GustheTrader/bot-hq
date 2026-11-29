@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server } from 'node:http';
+import { appForHost } from './code-apps.js';
 import { WebSocket, WebSocketServer } from 'ws';
 import { db } from './db.js';
 import { userFromCookieHeader, userIdFromScreenTicket } from './lib/auth.js';
@@ -123,6 +124,7 @@ export function attachVncRelay(server: Server) {
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has('binary') ? 'binary' : false) });
 
   server.on('upgrade', (req: IncomingMessage, socket, head) => {
+    if (appForHost(req.headers['x-forwarded-host'] as string | undefined, req.headers.host)) return; // a Code tool's socket (code-apps.ts)
     const url = new URL(req.url ?? '/', 'http://x');
     const m = url.pathname.match(/^\/api\/bots\/([^/]+)\/screen$/);
     if (!m) return; // not ours
