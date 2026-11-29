@@ -67,10 +67,15 @@ test('the Code API lists tools for the owner only and mints passes only for them
   assert.equal((await app.request('/api/code/apps/herdr/enter', { method: 'POST', headers: { cookie: session['u-owner'] } })).status, 404);
 });
 
-async function enter(id: 't3' | 'opencode') {
+/** A fresh pass link for a tool, not yet used. */
+async function mint(id: 't3' | 'opencode') {
   const { url } = await (await app.request(`/api/code/apps/${id}/enter?next=/projects`, { method: 'POST', headers: { cookie: session['u-owner'] } })).json() as any;
-  const u = new URL(url);
-  return { url: u, res: await onHost(u.host, u.pathname + u.search) };
+  return new URL(url);
+}
+/** A pass link, used once from a browser with `cookie` (none by default). */
+async function enter(id: 't3' | 'opencode', cookie?: string) {
+  const u = await mint(id);
+  return { url: u, res: await onHost(u.host, u.pathname + u.search, cookie ? { headers: { cookie } } : {}) };
 }
 
 test('a tool host is closed without a pass, and Bot HQ’s own cookie does not open it', async () => {
@@ -86,18 +91,15 @@ C.setT3PairerForTests(async () => '/pair#token=one-time');
 test('opening T3 in a browser not yet paired goes through T3’s pairing link; a paired one goes straight in', async () => {
   const fresh = await enter('t3');
   assert.equal(fresh.res.headers.get('location'), '/pair#token=one-time');
-  const { url } = await enter('t3');
-  const paired = await onHost(url.host, url.pathname + url.search, { headers: { cookie: 't3_session_3090_ab=1' } });
-  assert.equal(paired.headers.get('location'), '/projects');
+  const paired = await enter('t3', 't3_session_3090_ab=1');
+  assert.equal(paired.res.headers.get('location'), '/projects');
   const other = await enter('opencode');
   assert.equal(other.res.headers.get('location'), '/projects', 'only T3 pairs');
   assert.equal(C.partitionCookie('s=1; Path=/; SameSite=Lax; HttpOnly'), 's=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned');
 });
 
 test('a pass signs in once, for one tool, and the tool sees only its own cookies', async () => {
-  const { url: u0 } = await enter('t3');
-  const res = await onHost(u0.host, u0.pathname + u0.search, { headers: { cookie: 't3_session_3090_ab=1' } });
-  const url = u0;
+  const { url, res } = await enter('t3', 't3_session_3090_ab=1');
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('location'), '/projects');
   const setCookie = res.headers.get('set-cookie')!;
