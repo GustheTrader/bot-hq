@@ -81,19 +81,19 @@ const PUBLIC = /^\/(assets\/|portal\/|api\/v1\/portal\/|media\/|favicon|use\.txt
 const DROP_REQ = new Set(['host', 'cookie', 'authorization', 'x-api-key', 'x-actor', 'connection', 'content-length', 'accept-encoding']);
 const DROP_RES = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie']);
 
-/** Sends the request on to Build-flow as `path` and returns its answer (cookies stay behind; redirects are passed on as they are). */
-async function forward(c: Context, path: string, headers: Headers, prefix: string): Promise<Response> {
+/** Sends the request on to an app on this computer as `path` and returns its answer (cookies stay behind; redirects are passed on as they are). */
+export async function forwardTo(c: Context, base: string, path: string, headers: Headers, prefix: string, name: string): Promise<Response> {
   const url = new URL(c.req.url);
   const method = c.req.method;
   let r: Response;
   try {
-    r = await fetch(`${buildflowUrl()}${path}${url.search}`, {
+    r = await fetch(`${base}${path}${url.search}`, {
       method, headers, redirect: 'manual',
       body: method === 'GET' || method === 'HEAD' ? undefined : await c.req.arrayBuffer(),
       signal: AbortSignal.timeout(60_000),
     });
   } catch {
-    return c.json({ error: 'Build-flow is not answering on this computer.' }, 502);
+    return c.json({ error: `${name} is not answering on this computer.` }, 502);
   }
   const out = new Headers();
   r.headers.forEach((v, k) => { if (!DROP_RES.has(k.toLowerCase())) out.set(k, v); });
@@ -116,7 +116,7 @@ export async function proxyBuildflow(c: Context): Promise<Response> {
     headers.set('x-api-key', serviceKey());
     headers.set('x-actor', `${user.name} <${user.email}>`.slice(0, 120));
   }
-  return forward(c, path, headers, '/buildflow');
+  return forwardTo(c, buildflowUrl(), path, headers, '/buildflow', 'Build-flow');
 }
 
 // ---------- /field/* : the crew's phone app ----------
@@ -136,5 +136,5 @@ export async function proxyField(c: Context): Promise<Response> {
   if (!/^\/field(\/|$)/.test(path) || /(^|\/)\.\.?(\/|$)/.test(path) || path.includes('\\') || /%2f|%5c|%2e/i.test(path)) return c.json({ error: 'Not found' }, 404);
   const headers = new Headers();
   c.req.raw.headers.forEach((v, k) => { if (!FIELD_DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
-  return forward(c, path, headers, '');
+  return forwardTo(c, buildflowUrl(), path, headers, '', 'Build-flow');
 }

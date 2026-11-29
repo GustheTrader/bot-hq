@@ -38,6 +38,7 @@ import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
+import { proxyHomeservice } from './homeservice.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
 
@@ -61,6 +62,9 @@ app.all('/buildflow/*', (c) => proxyBuildflow(c));
 // The crew's phone app: public, signs in to Build-flow itself (see buildflow.ts).
 app.all('/field', (c) => proxyField(c));
 app.all('/field/*', (c) => proxyField(c));
+// Home Service Team (Sierra Home Pros operations), a Build-flow sub page behind Bot HQ's sign-in (see homeservice.ts).
+app.all('/homeservice', (c) => c.redirect(`/homeservice/${new URL(c.req.url).search}`));
+app.all('/homeservice/*', (c) => proxyHomeservice(c));
 app.route('/mcp', mcpApi);
 app.route('/api/checkins', checkinsApi);
 app.route('/api/rooms', roomsApi);

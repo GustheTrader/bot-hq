@@ -1,4 +1,4 @@
-import { Activity, Briefcase, CodeXml, HardHat, LayoutDashboard, Users } from 'lucide-react';
+import { Activity, Briefcase, CodeXml, HardHat, House, LayoutDashboard, Users } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
@@ -119,6 +119,10 @@ export function Sidebar() {
         <button type="button" className={`sidebar-island${view === 'buildflow' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('buildflow')} title="Build-flow" aria-pressed={view === 'buildflow'}>
           <span className="sidebar-island__icon"><HardHat size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Build-flow</span>
+        </button>
+        <button type="button" className={`sidebar-island is-sub${view === 'homeservice' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('homeservice')} title="Home Service Team" aria-pressed={view === 'homeservice'}>
+          <span className="sidebar-island__icon"><House size={16} aria-hidden /></span>
+          <span className="sidebar-island__label">Home Service Team</span>
         </button>
         <button type="button" className={`sidebar-island${view === 'macro' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('macro')} title="Macro/CRM/Call" aria-pressed={view === 'macro'}>
           <span className="sidebar-island__icon"><LayoutDashboard size={18} aria-hidden /></span>

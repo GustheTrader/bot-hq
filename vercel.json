@@ -12,6 +12,9 @@
     { "source": "/field", "destination": "https://bot-hq-herb.zocomputer.io/field/" },
     { "source": "/field/", "destination": "https://bot-hq-herb.zocomputer.io/field/" },
     { "source": "/field/:path*", "destination": "https://bot-hq-herb.zocomputer.io/field/:path*" },
-    { "source": "/((?!api/|buildflow|field).*)", "destination": "/index.html" }
+    { "source": "/homeservice", "destination": "https://bot-hq-herb.zocomputer.io/homeservice/" },
+    { "source": "/homeservice/", "destination": "https://bot-hq-herb.zocomputer.io/homeservice/" },
+    { "source": "/homeservice/:path*", "destination": "https://bot-hq-herb.zocomputer.io/homeservice/:path*" },
+    { "source": "/((?!api/|buildflow|field|homeservice).*)", "destination": "/index.html" }
   ]
 }
