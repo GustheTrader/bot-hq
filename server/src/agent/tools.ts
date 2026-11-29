@@ -797,7 +797,7 @@ export const mayAskFirst = (toolName: string) => toolName in OWN_TOOL_ASKS;
 function ownToolPolicy(userId: string, name: string, args: any): { decision: Decision; key: string; title: string } {
   const title = OWN_TOOL_ASKS[name] ?? name;
   // Called with nothing to set, leads_crm_setup only says how the CRM is set up.
-  const reading = name === 'leads_crm_setup' && !Object.values(args ?? {}).some((v) => v !== undefined && v !== null && v !== '');
+  const reading = name === 'leads_crm_setup' && !args?.notion_page && !args?.notion_database && !args?.sheet;
   const mode = (db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, name) as any)?.mode
     ?? (name in OWN_TOOL_ASKS && !reading ? 'needs_approval' : 'always_allow');
   return { decision: mode === 'blocked' ? 'block' : mode === 'needs_approval' && !reading ? 'ask' : 'allow', key: name, title };

@@ -214,6 +214,15 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   return { home, key, display };
 }
 
+/**
+ * Whether a bot's saved config reaches Macro the way this server writes it. A gateway still running from before that
+ * changed has to restart, or it keeps its old route, around the approvals.
+ */
+export function macroRouteCurrent(botId: string, home = homeFor(botId)): boolean {
+  const want = macroEnabled() ? macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId)).url : undefined;
+  try { return readYaml(path.join(home, 'config.yaml'))?.mcp_servers?.[MACRO_SERVER]?.url === want; } catch { return false; }
+}
+
 // ---------- a managed bot's gateway ----------
 
 async function healthy(url: string, timeoutMs = 2500): Promise<any | null> {
@@ -291,7 +300,7 @@ async function startGateway(botId: string): Promise<void> {
   const url = managedUrl(botId);
 
   // A gateway from an earlier run of this server is still good: use it as it is.
-  if ((await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if (macroRouteCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
     if (gatewayPid(homeFor(botId))) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);
@@ -366,7 +375,7 @@ export async function engineFor(botId: string): Promise<Engine> {
   }
   if (kind === 'primary') return { kind, url: env.hermesUrl, key: primaryKey(), home: env.hermesHome };
   const url = managedUrl(botId);
-  if (!(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
+  if (!macroRouteCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
   return { kind, url, key: managedKey(botId), home: homeFor(botId) };
 }
 

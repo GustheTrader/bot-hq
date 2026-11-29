@@ -80,6 +80,26 @@ const SHARED_NAMES: Record<string, (ctx: { receiver: ts.Expression; args: readon
 const isCollection = (c: { receiver: ts.Expression; collections: Set<string> }) => ts.isIdentifier(c.receiver) && c.collections.has(c.receiver.text);
 const isConsole = (e: ts.Expression) => ts.isIdentifier(e) && e.text === 'console';
 
+/** Methods that run a function handed to them, and which arguments they run. */
+const CALLBACK_ARGS = new Map<string, number[]>([
+  ...[...list('map filter reduce reduceRight forEach find findIndex findLast findLastIndex some every flatMap sort toSorted catch finally')].map((n): [string, number[]] => [n, [0]]),
+  ['then', [0, 1]], ['replace', [1]], ['replaceAll', [1]], ['from', [1]], ['stringify', [1]], ['parse', [1]],
+]);
+/** Property names JavaScript calls by itself, when it awaits, prints or converts an object. */
+const HOOKS = list('then toString valueOf toJSON');
+
+/** Only a function the program wrote, a plain converter or plain data: never a method picked off the SDK, which would run unchecked. */
+function isOwnCallback(e: ts.Expression, functions: Set<string>): boolean {
+  if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) return isOwnCallback(e.expression, functions);
+  if (ts.isIdentifier(e)) return functions.has(e.text) || GLOBAL_CALLS.has(e.text) || e.text === 'undefined';
+  return ts.isArrowFunction(e) || ts.isFunctionExpression(e) || ts.isObjectLiteralExpression(e) || ts.isArrayLiteralExpression(e)
+    || ts.isLiteralExpression(e) || ts.isTemplateExpression(e)
+    || e.kind === ts.SyntaxKind.NullKeyword || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword;
+}
+
+/** The shape rule for a shared name. Only listed names: not `valueOf` and other names every object inherits. */
+const sharedRule = (name: string) => (Object.hasOwn(SHARED_NAMES, name) ? SHARED_NAMES[name] : undefined);
+
 /** Never without asking: ways out to the network, to the sign-in token, or around this check. */
 const BANNED_NAMES = list(`
   eval Function fetch globalThis self window Deno Reflect Proxy WebSocket XMLHttpRequest Worker process require
@@ -130,6 +150,13 @@ function declarations(file: ts.SourceFile) {
     } else if (ts.isParameter(n)) note(n.name, isArrayPosition(n) ? 'number' : 'other');
     else if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(n.left)
       && !(n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken && ts.isNumericLiteral(n.right))) note(n.left, 'other');
+    // `[f] = [x]` and `for (f of list)` give a name a new value too.
+    const target = ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && (ts.isArrayLiteralExpression(n.left) || ts.isObjectLiteralExpression(n.left)) ? n.left
+      : (ts.isForOfStatement(n) || ts.isForInStatement(n)) && !ts.isVariableDeclarationList(n.initializer) ? n.initializer : null;
+    if (target) {
+      const mark = (t: ts.Node) => { if (ts.isIdentifier(t)) note(t, 'other'); ts.forEachChild(t, mark); };
+      mark(target);
+    }
     ts.forEachChild(n, visit);
   };
   visit(file);
@@ -137,10 +164,13 @@ function declarations(file: ts.SourceFile) {
   return { functions: only('function'), collections: only('collection'), numbers: only('number'), shadowed: [...kinds.keys()].find((n) => TRUSTED.has(n)) };
 }
 
+/** The longest program that is checked, and so the longest one shown on an approval card. */
+export const MAX_PROGRAM = 40_000;
+
 /** Null when the program only reads; otherwise, in words for the approval card, the first thing that needs a yes. */
 export function macroProgramNeedsApproval(source: unknown): string | null {
   if (typeof source !== 'string' || !source.trim()) return 'there is no program to check';
-  if (source.length > 40_000) return 'the program is too long to check';
+  if (source.length > MAX_PROGRAM) return 'the program is too long to check';
   const file = ts.createSourceFile('program.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   if ((file as any).parseDiagnostics?.length) return 'the program could not be read';
   const { functions, collections, numbers, shadowed } = declarations(file);
@@ -148,7 +178,7 @@ export function macroProgramNeedsApproval(source: unknown): string | null {
   let reason: string | null = null;
   const refuse = (why: string) => { reason ??= why; };
 
-  const knownName = (name: string) => SDK_READS.has(name) || JS_METHODS.has(name) || name in SHARED_NAMES;
+  const knownName = (name: string) => SDK_READS.has(name) || JS_METHODS.has(name) || sharedRule(name) !== undefined;
 
   const visit = (n: ts.Node) => {
     if (reason) return;
@@ -179,19 +209,28 @@ export function macroProgramNeedsApproval(source: unknown): string | null {
       const p = n.parent;
       const called = ts.isCallExpression(p) && p.expression === n;
       if (called) {
-        const shared = SHARED_NAMES[name];
+        const shared = sharedRule(name);
         if (shared) { if (!shared({ receiver: n.expression, args: p.arguments, collections })) return refuse(`it calls ${name}()`); }
         else if (!knownName(name)) return refuse(`it calls ${name}()`);
+        for (const i of CALLBACK_ARGS.get(name) ?? []) {
+          const arg = p.arguments[i];
+          if (arg && !isOwnCallback(arg, functions)) return refuse(`it hands ${name}() something to run that this check cannot follow`);
+        }
+        if (p.arguments.some(ts.isSpreadElement) && CALLBACK_ARGS.has(name)) return refuse(`it hands ${name}() something to run that this check cannot follow`);
       } else if (!knownName(name) && SDK_CHANGES.test(name)) return refuse(`it refers to ${name}`);
-      else if (name in SHARED_NAMES && !isConsole(n.expression)) return refuse(`it refers to ${name}`);
+      else if (sharedRule(name) && !isConsole(n.expression)) return refuse(`it refers to ${name}`);
+      if (HOOKS.has(name) && ts.isBinaryExpression(p) && p.left === n && !isOwnCallback(p.right, functions)) return refuse(`it sets "${name}"`);
     }
+    if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteralLike(n.name)) && HOOKS.has(n.name.text) && !isOwnCallback(n.initializer, functions)) return refuse(`it sets "${n.name.text}"`);
+    if (ts.isShorthandPropertyAssignment(n) && HOOKS.has(n.name.text) && !functions.has(n.name.text)) return refuse(`it sets "${n.name.text}"`);
+    if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Promise' && n.arguments?.[0] && !isOwnCallback(n.arguments[0], functions)) return refuse('it hands Promise something to run that this check cannot follow');
 
     // `const { archive } = thread` hands a method out under a bare name.
     if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)) {
       const key = n.propertyName ?? n.name;
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) {
         if (!knownName(key.text) && SDK_CHANGES.test(key.text)) return refuse(`it refers to ${key.text}`);
-        if (key.text in SHARED_NAMES) return refuse(`it refers to ${key.text}`);
+        if (sharedRule(key.text)) return refuse(`it refers to ${key.text}`);
       }
     }
 

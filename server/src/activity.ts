@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { busyBotCount } from './agent/loop.js';
+import { screensBusy } from './desk.js';
 import { backupsRunning } from './github-backup.js';
 
 /**
@@ -9,7 +10,7 @@ import { backupsRunning } from './github-backup.js';
  * only while nothing is working. A file rather than a route, so nothing new is reachable from outside.
  */
 
-const dir = () => process.env.DEPLOY_STATE_DIR || fileURLToPath(new URL('../../data/deploy', import.meta.url));
+const dir = () => fileURLToPath(new URL('../../data/deploy', import.meta.url));
 
 /** The commit this build was made from; the deploy script writes it beside the build. */
 function revision(): string | null {
@@ -19,7 +20,7 @@ function revision(): string | null {
 export function writeActivity(rev = revision()) {
   fs.mkdirSync(dir(), { recursive: true });
   const file = path.join(dir(), 'activity.json');
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), pid: process.pid, rev, busy: busyBotCount() + backupsRunning() }));
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ at: Date.now(), pid: process.pid, rev, busy: busyBotCount() + backupsRunning() + screensBusy() }));
   fs.renameSync(`${file}.tmp`, file);
 }
 

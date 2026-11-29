@@ -19,6 +19,7 @@ const macro = http.createServer((req, res) => {
   req.on('data', (d) => (raw += d));
   req.on('end', () => {
     const m = JSON.parse(raw);
+    if (req.headers.authorization !== 'Bearer a') { res.writeHead(401); return res.end(); }
     if (m.id === undefined) { res.writeHead(202); return res.end(); }
     if (m.method === 'tools/call') reached.push(m.params);
     const result = m.method === 'tools/list' ? { tools: [{ name: 'ExecuteCode' }] } : m.method === 'tools/call' ? { content: [{ type: 'text', text: 'from macro' }] } : {};
@@ -179,4 +180,24 @@ test('a Macro tool Bot HQ does not know asks too', async () => {
   resolveApproval(user, await waitForApproval(), 'deny');
   await pending;
   assert.equal(reached.length, 0);
+});
+
+test('a method handed to a built-in, or hidden behind an inherited name, asks first', () => {
+  for (const body of [
+    'const c = macro.crm; return [1].map(c.zap);',
+    'const c = macro.crm; const f = c.zap; return [1].forEach(f);',
+    'return Promise.resolve(1).then(macro.crm.zap);',
+    'return new Promise(macro.crm.zap);',
+    'return await { then: macro.crm.zap };',
+    'const o: any = {}; o.then = macro.crm.zap; return await o;',
+    'function f(x: any) { return x }\n[f] = [macro.crm.zap]; return [1].map(f);',
+    'return "a".replace("a", macro.crm.zap);',
+    'return macro.crm.hasOwnProperty("a");',
+    'return macro.__defineGetter__("a", () => 1);',
+  ]) assert.notEqual(macroProgramNeedsApproval(main(body)), null, body);
+  for (const body of [
+    'const name = (x: any) => x.name; return [{ name: "a" }].map(name).filter(Boolean);',
+    'return [1, 2].map((x) => x).sort().reduce((a, b) => a + b, 0);',
+    'return JSON.stringify({ a: 1 }, null, 2).replace(/a/g, "b");',
+  ]) assert.equal(macroProgramNeedsApproval(main(body)), null, body);
 });

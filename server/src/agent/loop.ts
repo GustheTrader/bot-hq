@@ -1,4 +1,5 @@
 import { db, now } from '../db.js';
+import { MAX_PROGRAM } from '../macro-guard.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { appendRow, emitBot, getBotRow, getLive, getRow, setLive, updateRow } from '../store.js';
@@ -248,7 +249,7 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
 }
 
 /** Longest program shown on an approval card. */
-const PROGRAM_SHOWN = 4000;
+const PROGRAM_SHOWN = MAX_PROGRAM;
 
 function describeArgs(args: any): string {
   if (!args || typeof args !== 'object') return '';

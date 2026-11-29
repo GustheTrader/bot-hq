@@ -1,7 +1,8 @@
 # Deploying
 
 The web app on Vercel rebuilds itself from `main`. The server on the Zo computer is kept on `main` by
-`scripts/auto-deploy.mjs`, run there as the process service `bothq-deploy`.
+`scripts/auto-deploy.mjs`, run there as the process service `bothq-deploy`. It needs a git checkout of this
+repository that can fetch; an installed copy without one is not covered.
 
 Every 3 minutes it fetches `main`. When `main` has moved it:
 

@@ -41,9 +41,12 @@ export function makeSteps({
     now: () => Date.now(),
     log: (msg) => console.log(`${new Date().toISOString()} ${msg}`),
     install: async () => {
-      await run('npm', ['install', '--no-audit', '--no-fund']);
-      // npm on this computer rewrites the lock file; the checkout has to stay clean for the next pull.
-      await run('git', ['checkout', '--', 'package-lock.json']);
+      try {
+        await run('npm', ['install', '--no-audit', '--no-fund']);
+      } finally {
+        // npm on this computer rewrites the lock file; the checkout has to stay clean for the next pull.
+        await run('git', ['checkout', '--', 'package-lock.json']);
+      }
     },
     build: (part) => run('npm', ['run', 'build', '-w', part, '--', '--outDir', 'dist.next']),
     restart: () => run('supervisorctl', ['-c', conf, 'restart', service], 120_000),
@@ -58,7 +61,6 @@ const remove = (p) => fs.rmSync(p, { recursive: true, force: true });
 /** Put the new builds where the running ones are, keeping the old ones as dist.prev. */
 function swapIn(s) {
   for (const part of PARTS) {
-    remove(dirOf(s, part, 'dist.prev'));
     if (fs.existsSync(dirOf(s, part, 'dist'))) fs.renameSync(dirOf(s, part, 'dist'), dirOf(s, part, 'dist.prev'));
     fs.renameSync(dirOf(s, part, 'dist.next'), dirOf(s, part, 'dist'));
   }
@@ -73,7 +75,7 @@ function swapBack(s) {
 }
 
 /**
- * Wait until two readings in a row, a little apart, show nothing working. A server that is not answering has nothing
+ * Wait until three readings in a row, a little apart, show nothing working. A server that is not answering has nothing
  * to interrupt. One that answers but says nothing about its work is never restarted.
  */
 async function waitForIdle(s, activityFile, target) {
@@ -152,9 +154,11 @@ export async function tick(s) {
   s.log('built; waiting until no bot is working');
   if (!(await waitForIdle(s, activityFile, target))) return save('superseded', `main moved on while waiting to deploy ${target.slice(0, 7)}`);
 
-  swapIn(s);
+  // Cleared first, so that after a swap that stops halfway, every dist.prev is one it just moved.
+  for (const part of PARTS) remove(dirOf(s, part, 'dist.prev'));
   let problem = '';
   try {
+    swapIn(s);
     await s.restart();
     if (!(await cameUp(s, activityFile, target))) problem = 'it did not come up healthy';
   } catch (e) { problem = e.message; }

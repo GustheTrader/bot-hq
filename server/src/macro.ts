@@ -8,7 +8,8 @@ import { env } from './env.js';
  *
  * Macro's MCP server signs in with OAuth (browser + PKCE, loopback redirect; no device flow). One sign-in is kept in a
  * small Hermes home of its own (MACRO_AUTH_HOME) and only Bot HQ uses it: bots reach Macro through Bot HQ's
- * /mcp/<bot>/macro endpoint, where changes wait for the user's approval (see macro-guard.ts).
+ * /mcp/<bot>/macro endpoint, where changes wait for the user's approval (see macro-guard.ts). That stops a bot changing things on its
+ * own say-so; a shell on this computer could still read the sign-in file, so it is not a wall against deliberate misuse.
  *
  * Signing in from Bot HQ: Hermes prints Macro's authorization link; the person opens it in their own browser,
  * approves, and the browser lands on http://127.0.0.1:<port>/callback?code=… on their machine, which cannot be

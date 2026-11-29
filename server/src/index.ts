@@ -101,4 +101,4 @@ recoverGrokJobs();
 startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();
-startActivityFile();
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') startActivityFile();

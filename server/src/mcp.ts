@@ -7,7 +7,7 @@ import { mcpToken, primaryBotId } from './engine.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, turnDepth } from './agent/loop.js';
 import { policyFor, runComposioTool, toolMap, TOOLS, type ToolCtx } from './agent/tools.js';
 import { macroRpc } from './macro-client.js';
-import { macroProgramNeedsApproval } from './macro-guard.js';
+import { MAX_PROGRAM, macroProgramNeedsApproval } from './macro-guard.js';
 import { macroEnabled, macroToolReads } from './macro.js';
 import { listLibrarySkills, readLibrarySkill, SkillError } from './skill-library.js';
 import { codeModeOn, noteInnerCall, RUN_CODE, runCode, runCodeTool, runForToken, splitTools, typesFor, type McpTool } from './codemode.js';
@@ -215,15 +215,17 @@ async function callMacro(botId: string | null, name: string, args: any): Promise
       }
       const why = program ? macroProgramNeedsApproval(args.source) : 'Bot HQ does not know this Macro tool';
       if (why && mode !== 'always_allow') {
+        // An approval covers what the card shows, so a program too long to show in full is not offered.
+        if (program && String(args.source ?? '').length > MAX_PROGRAM) return text('That program is too long to be reviewed. Split it into shorter programs.', true);
         const shown = program ? { program: String(args.source ?? ''), why } : args;
-        const answer = await requestApproval({ userId, botId }, { key, title: 'Macro: run a program that changes or sends' }, shown, rowSeq);
+        const answer = await requestApproval({ userId, botId }, { key, title: program ? 'Macro: run a program that changes or sends' : `Macro: use ${name}` }, shown, rowSeq);
         if (answer !== 'allow') return text(answer === 'deny' ? DECLINED : SKIPPED);
       }
     }
     // Exactly the arguments that were checked.
     const result = await macroRpc('tools/call', { name, arguments: args });
-    noteToolOutcome(botId, rowSeq, { status: result?.isError ? 'error' : 'done' });
-    return result;
+    noteToolOutcome(botId, rowSeq, { status: !result || result.isError ? 'error' : 'done' });
+    return result ?? text('Macro gave no answer.', true);
   } catch (e: any) {
     const msg = String(e?.message ?? e);
     noteToolOutcome(botId, rowSeq, { status: 'error', summary: msg.slice(0, 200) });
