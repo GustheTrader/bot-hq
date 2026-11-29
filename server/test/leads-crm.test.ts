@@ -153,7 +153,7 @@ test('new leads go to Notion as New, with tier from score, and to the right Shee
   const tabs = calls.filter((x) => x.slug === 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND').map((x) => x.args.range);
   assert.deepEqual(tabs.sort(), ["'Handyman'!A1", "'Outdoor Jobs'!A1"]);
   const outdoorRow = calls.find((x) => x.args.range === "'Outdoor Jobs'!A1")!.args.values[0];
-  assert.equal(outdoorRow.length, 16, 'matches the 16 tab columns');
+  assert.equal(outdoorRow.length, 13, 'a new row fills A..M; N..P stay with the sheet');
   assert.equal(outdoorRow[5], 'Hot');
   assert.equal(sheet['Outdoor Jobs'].length, 2, 'header plus one lead');
 });
@@ -326,6 +326,29 @@ test('a formula a person put in a CRM column is left alone', async () => {
   await crm.upsertLeads(user, [lead({ name: 'Formula cell', category: 'Handyman', score: 55, url: 'https://reno.craigslist.org/x/formula-cell.html' })]);
   assert.equal(sheetRowFor('Handyman', key)![9], '=HYPERLINK("https://example.com","open")', 'the formula survived');
   assert.equal(sheetRowFor('Handyman', key)![5], 'Warm', 'the rest of the row was refreshed');
+  const reads = calls.filter((x) => x.slug === 'GOOGLESHEETS_VALUES_GET');
+  assert.ok(reads.length && reads.every((x) => x.args.value_render_option === 'FORMULA'), 'tabs are read as formulas, so the guard can see them');
+});
+
+test('a new row stops at column M, leaving N..P to the sheet', async () => {
+  calls.length = 0;
+  await crm.upsertLeads(user, [lead({ name: 'Narrow append', category: 'Handyman', url: 'https://reno.craigslist.org/x/narrow.html' })]);
+  const append = calls.find((x) => x.slug === 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND');
+  assert.ok(append, 'appended');
+  assert.equal(append!.args.values[0].length, 13);
+  assert.deepEqual(append!.args.values[0].slice(4, 5).concat(append!.args.values[0].slice(10, 13)), ['Lead', 'Review', '', 'New']);
+});
+
+test('refreshing a queued lead starts a fresh retry budget', async () => {
+  const sheetMod = await import('../src/leads-sheet.js');
+  const key = 'budget-reset-key';
+  sheetMod.queueMirror(user, key, lead() as any, 'first failure');
+  db.prepare('UPDATE leads_mirror SET attempts=7 WHERE user_id=? AND lead_key=?').run(user, key);
+  sheetMod.queueMirror(user, key, lead({ score: 30 }) as any, 'newer payload failed');
+  const row = db.prepare('SELECT attempts, payload FROM leads_mirror WHERE user_id=? AND lead_key=?').get(user, key) as any;
+  assert.equal(row.attempts, 1);
+  assert.equal(JSON.parse(row.payload).score, 30);
+  sheetMod.clearMirror(user, key);
 });
 
 test('a short tab is refused before any write', async () => {

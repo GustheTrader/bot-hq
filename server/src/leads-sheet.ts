@@ -91,7 +91,8 @@ export async function readTab(run: Run, userId: string, sheetId: string, tab: st
   for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
     const from = chunk * CHUNK + 1;
     const range = `'${tab}'!A${from}:P${from + CHUNK - 1}`;
-    const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS' });
+    // FORMULA: a formula cell reads as its formula ("=..."), so writeRow can see it and leave it alone.
+    const r = await run(userId, 'GOOGLESHEETS_VALUES_GET', { spreadsheet_id: sheetId, range, majorDimension: 'ROWS', value_render_option: 'FORMULA' });
     const values: unknown[][] = Array.isArray(r?.values) ? r.values : [];
     if (chunk === 0 && values[0]) headerWidth = Array.isArray(values[0]) ? values[0].length : 0;
     raw.push(...values);
@@ -147,13 +148,20 @@ async function writeRow(run: Run, userId: string, sheetId: string, view: TabView
   return wrote;
 }
 
+/**
+ * A new row carries columns A..M only: the CRM columns plus the initial Record type, Next action and CRM status.
+ * Prior tracker date, Original tracker row and Date Added (N..P) are not sent at all, so a default or a formula
+ * the team keeps there fills them as it would for a row typed by hand.
+ */
+const APPEND_WIDTH = 13;
+
 async function appendRow(run: Run, userId: string, sheetId: string, tab: string, row: string[]): Promise<void> {
   await run(userId, 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND', {
     spreadsheetId: sheetId,
     range: `'${tab}'!A1`,
     valueInputOption: 'RAW',
     insertDataOption: 'INSERT_ROWS',
-    values: [row],
+    values: [row.slice(0, APPEND_WIDTH)],
   });
 }
 
@@ -269,12 +277,15 @@ export function failMirror(userId: string, key: string, token: number, error: st
     .run(attempts, error.slice(0, 300), t + Math.min(3_600_000, BACKOFF_MS * 2 ** attempts), userId, key, token);
 }
 
-/** Refreshes the payload of a queued lead without touching another attempt's lease. */
+/**
+ * Refreshes the payload of a queued lead without touching another attempt's lease. New data starts a new
+ * retry budget, so it is never dropped early because of failures that belonged to the older payload.
+ */
 export function queueMirror(userId: string, key: string, lead: LeadIn, error?: string) {
   const t = now();
   db.prepare(`INSERT INTO leads_mirror(user_id,lead_key,payload,attempts,last_error,next_at,lease_until,created_at,updated_at)
     VALUES (?,?,?,1,?,?,0,?,?)
-    ON CONFLICT(user_id,lead_key) DO UPDATE SET payload=excluded.payload, last_error=excluded.last_error,
+    ON CONFLICT(user_id,lead_key) DO UPDATE SET payload=excluded.payload, attempts=excluded.attempts, last_error=excluded.last_error,
       next_at=CASE WHEN leads_mirror.next_at > excluded.next_at THEN excluded.next_at ELSE leads_mirror.next_at END,
       updated_at=excluded.updated_at`)
     .run(userId, key, JSON.stringify(lead), error ? error.slice(0, 300) : null, t, t, t);
