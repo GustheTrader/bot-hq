@@ -81,8 +81,23 @@ test('a tool host is closed without a pass, and Bot HQ’s own cookie does not o
   assert.equal(seen.length, before, 'nothing reached the tool');
 });
 
+C.setT3PairerForTests(async () => '/pair#token=one-time');
+
+test('opening T3 in a browser not yet paired goes through T3’s pairing link; a paired one goes straight in', async () => {
+  const fresh = await enter('t3');
+  assert.equal(fresh.res.headers.get('location'), '/pair#token=one-time');
+  const { url } = await enter('t3');
+  const paired = await onHost(url.host, url.pathname + url.search, { headers: { cookie: 't3_session_3090_ab=1' } });
+  assert.equal(paired.headers.get('location'), '/projects');
+  const other = await enter('opencode');
+  assert.equal(other.res.headers.get('location'), '/projects', 'only T3 pairs');
+  assert.equal(C.partitionCookie('s=1; Path=/; SameSite=Lax; HttpOnly'), 's=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned');
+});
+
 test('a pass signs in once, for one tool, and the tool sees only its own cookies', async () => {
-  const { url, res } = await enter('t3');
+  const { url: u0 } = await enter('t3');
+  const res = await onHost(u0.host, u0.pathname + u0.search, { headers: { cookie: 't3_session_3090_ab=1' } });
+  const url = u0;
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('location'), '/projects');
   const setCookie = res.headers.get('set-cookie')!;
@@ -95,7 +110,7 @@ test('a pass signs in once, for one tool, and the tool sees only its own cookies
   assert.equal(await page.text(), '<p>tool</p>');
   assert.equal(page.headers.get('x-frame-options'), null, 'Bot HQ may frame it');
   assert.equal(page.headers.get('content-security-policy'), "default-src 'self'");
-  assert.equal(page.headers.get('set-cookie'), 'tool_session=abc; Path=/', 'the tool keeps its own cookies');
+  assert.equal(page.headers.get('set-cookie'), 'tool_session=abc; Path=/; Secure; SameSite=None; Partitioned', 'the tool keeps its own cookies, usable inside the frame');
   const got = seen.at(-1)!;
   assert.equal(got.url, '/projects?x=1');
   assert.equal(got.cookie, 'tool_session=abc', 'Bot HQ’s pass never reaches the tool');

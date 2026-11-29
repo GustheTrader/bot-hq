@@ -5,8 +5,10 @@ import type { Duplex } from 'node:stream';
 import { Hono, type Context } from 'hono';
 import { env } from './env.js';
 import { db, now } from './db.js';
+import { execFile } from 'node:child_process';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { token } from './lib/ids.js';
+import { findT3Bin } from './code-workspace.js';
 
 /**
  * The Code tab's tools: T3 Code, OpenCode and herdr (in a web terminal), each running on this computer on a
@@ -124,13 +126,38 @@ export function frameable(csp: string): string {
   return csp.split(';').map((d) => d.trim()).filter((d) => d && !/^frame-ancestors\b/i.test(d)).join('; ');
 }
 
+/**
+ * Inside Bot HQ's frame the tool is on another site, where browsers keep only cookies marked for that use, so
+ * the tool's own cookies (T3's session, for one) are passed on as Secure, SameSite=None and Partitioned.
+ */
+export function partitionCookie(setCookie: string): string {
+  const parts = setCookie.split(';').map((s) => s.trim()).filter((p) => p && !/^(samesite|partitioned|secure)\b/i.test(p));
+  return [...parts, 'Secure', 'SameSite=None', 'Partitioned'].join('; ');
+}
+
+/**
+ * T3 pairs each browser once with a one-time token. When this browser has no T3 session yet, Bot HQ (which runs
+ * on the same computer) issues a two-minute token with T3's own CLI and sends the frame to T3's pairing link, so
+ * the person never types one. The token rides in the link's #fragment and is never logged.
+ */
+let pairT3 = (): Promise<string | null> => new Promise((resolve) => {
+  const bin = findT3Bin();
+  if (!bin) return resolve(null);
+  execFile(bin, ['auth', 'pairing', 'create', '--ttl', '2m', '--label', 'Bot HQ', '--json'], { timeout: 20_000 }, (err, stdout) => {
+    if (err) return resolve(null);
+    try { const cred = JSON.parse(String(stdout)).credential; resolve(typeof cred === 'string' && cred ? `/pair#token=${encodeURIComponent(cred)}` : null); } catch { resolve(null); }
+  });
+});
+export function setT3PairerForTests(fn: () => Promise<string | null>) { pairT3 = fn; }
+
 export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response> {
   const url = new URL(c.req.url);
   if (url.pathname === '/__bothq/enter') {
     const userId = spendTicket(url.searchParams.get('t'), app.id);
     if (!userId || !ownsComputer(userId)) return c.html(OPEN_FROM_HQ(app.name), 401);
     const next = url.searchParams.get('next') ?? '/';
-    const safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
+    let safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
+    if (app.id === 't3' && !/(?:^|;\s*)t3_session_/.test(c.req.header('cookie') ?? '')) safe = (await pairT3()) ?? safe;
     return new Response(null, { status: 302, headers: {
       location: safe,
       'set-cookie': `${COOKIE}=${cookieValue(userId, app.id)}; Path=/; Max-Age=${COOKIE_TTL_S}; HttpOnly; Secure; SameSite=None; Partitioned`,
@@ -162,7 +189,7 @@ export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response>
     if (key === 'content-security-policy') { const p = frameable(v); if (p) out.set(k, p); return; }
     out.set(k, v);
   });
-  for (const sc of r.headers.getSetCookie?.() ?? []) out.append('set-cookie', sc);
+  for (const sc of r.headers.getSetCookie?.() ?? []) out.append('set-cookie', partitionCookie(sc));
   const loc = out.get('location');
   if (loc?.startsWith(app.target.origin)) out.set('location', loc.slice(app.target.origin.length) || '/');
   return new Response(r.body, { status: r.status, headers: out });
