@@ -19,6 +19,9 @@ export interface VoiceSession {
   session: Record<string, unknown>;
 }
 
+/** The record a call was started about; the server keeps only these fields (server/src/voice.ts, callSubject). */
+export interface CallSubject { kind: 'contact' | 'company'; name?: string | null; email?: string | null; company?: string | null; domain?: string | null; id?: string | null }
+
 export interface VoiceOptions { voices: VoiceOption[]; languages: { code: string; name: string }[]; speeds: number[] }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -38,7 +41,7 @@ export const voiceApi = {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json() as Promise<VoiceOptions>;
   }).catch((e) => { optionsPromise = null; throw e; })),
-  session: (botId: string) => post<VoiceSession>('/session', { botId }),
+  session: (botId: string, about?: CallSubject) => post<VoiceSession>('/session', { botId, about }),
   tool: (botId: string, callId: string, name: string, args: unknown) => post<{ output: string; taskSeq?: number }>('/tool', { botId, callId, name, args }),
   end: (botId: string, callId: string, transcript: { role: 'user' | 'assistant'; text: string }[], error?: string) => post<{ ok: true }>('/end', { botId, callId, transcript, error }),
   /** Best-effort end on tab close. */

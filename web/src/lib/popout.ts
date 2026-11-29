@@ -12,7 +12,7 @@ type View = ReturnType<typeof useConfigUI.getState>['view'];
 const VIEWS: readonly View[] = ['chat', 'tasks', 'teams', 'code', 'revopt', 'macro', 'buildflow', 'trading', 'hq'];
 const TABS: readonly WorkTab[] = ['launch', 'attention', 'all', 'org', 'performance', 'pillars', 'projects', 'worktrees', 'github', 'artifacts', 'chat'];
 
-const VIEW_NAMES: Partial<Record<View, string>> = { hq: 'HQ activity', code: 'Code', tasks: 'Work', teams: 'Teams', buildflow: 'Build-flow', macro: 'GTM', revopt: 'RevOpt Admin', trading: 'Order Ticket' };
+const VIEW_NAMES: Partial<Record<View, string>> = { hq: 'HQ activity', code: 'Code', tasks: 'Work', teams: 'Teams', buildflow: 'Build-flow', macro: 'Macro/CRM/Call', revopt: 'RevOpt Admin', trading: 'Order Ticket' };
 const TAB_NAMES: Partial<Record<WorkTab, string>> = { attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance', pillars: 'Four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts' };
 
 interface Target { view: View; tab?: WorkTab; bot?: string }
