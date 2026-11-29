@@ -40,6 +40,7 @@ import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
+import { startLeadsMirrorRetryLive } from './leads-crm.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -91,6 +92,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   void initTriggers(enqueue);
   startObsidianSync(); // only when OBSIDIAN_VAULT and OBSIDIAN_SYNC_MINUTES are set
   startMemoryRetry(); // retries team-memory saves Hindsight could not take
+  startLeadsMirrorRetryLive(); // retries leads the Sheet could not take (Notion is already the record)
   startBackupSchedules(); // each person's GitHub backup schedule
 initProactive(enqueue);
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');

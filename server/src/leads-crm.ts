@@ -1,5 +1,13 @@
 import { db, now } from './db.js';
 import { executeComposio } from './composio.js';
+import { clearMirror, mirrorLead, pendingMirrors, queueMirror, retryMirrors, startLeadsMirrorRetry, type Run, type TabCache } from './leads-sheet.js';
+
+export { pendingMirrors, retryMirrors, startLeadsMirrorRetry };
+
+/** Starts the timed mirror retry with the live Composio runner (the server calls this once at boot). */
+export function startLeadsMirrorRetryLive() {
+  startLeadsMirrorRetry((u, s, a) => run(u, s, a));
+}
 
 /**
  * Leads CRM: a Notion database the bots fill with the leads they find (Sam, the Sierra Home Pro
@@ -171,7 +179,17 @@ export function validateLead(l: any): LeadIn | string {
   if (!service) return 'service is required';
   const url = clip(l.url, 600);
   if (url && !/^https?:\/\//i.test(url)) return 'url must start with http(s)://';
-  return { name, category, service, score: Math.round(score), area: clip(l.area, 200), source: clip(l.source, 80), url, phone: clip(l.phone, 40), email: clip(l.email, 200), posted: clip(l.posted, 40), reason: clip(l.reason), reply_draft: clip(l.reply_draft), budget: clip(l.budget, 100) };
+  // An absent field stays absent, so an update leaves the value a person or an earlier run put there:
+  // sending the empty string would erase research the caller simply did not repeat.
+  const out: LeadIn = { name, category, service, score: Math.round(score) };
+  const maybe = (field: keyof LeadIn, value: unknown, n: number) => {
+    const v = clip(value, n);
+    if (v) (out as any)[field] = v;
+  };
+  maybe('area', l.area, 200); maybe('source', l.source, 80); maybe('url', l.url, 600); maybe('phone', l.phone, 40);
+  maybe('email', l.email, 200); maybe('posted', l.posted, 40); maybe('reason', l.reason, 1900);
+  maybe('reply_draft', l.reply_draft, 1900); maybe('budget', l.budget, 100);
+  return out;
 }
 
 function props(l: LeadIn, key: string, isNew: boolean) {
@@ -197,76 +215,161 @@ function props(l: LeadIn, key: string, isNew: boolean) {
   return p;
 }
 
-async function findByKey(userId: string, dbId: string, key: string): Promise<{ id: string; score: number | null } | null> {
+const notionText = (p: any): string => ((p?.title ?? p?.rich_text ?? []) as any[]).map((t) => t?.plain_text ?? '').join('');
+
+/** One Notion page back into the fields the CRM compares and mirrors. */
+function leadFromRow(row: any): LeadIn | null {
+  const p = row?.properties ?? {};
+  const name = notionText(p.Lead);
+  if (!name) return null;
+  const lead: LeadIn = {
+    name,
+    category: (p.Category?.select?.name === 'Outdoor' ? 'Outdoor' : 'Handyman') as LeadIn['category'],
+    service: notionText(p.Service),
+    score: Number(p.Score?.number ?? 0),
+  };
+  const put = (field: keyof LeadIn, value: string) => { if (value) (lead as any)[field] = value; };
+  put('area', notionText(p.Area));
+  put('source', p.Source?.select?.name ?? '');
+  put('url', p.URL?.url ?? '');
+  put('phone', p.Phone?.phone_number ?? '');
+  put('email', p.Email?.email ?? '');
+  put('posted', p.Posted?.date?.start ?? '');
+  put('reason', notionText(p.Reason));
+  put('reply_draft', notionText(p['Reply draft']));
+  put('budget', notionText(p.Budget));
+  return lead;
+}
+
+async function findByKey(userId: string, dbId: string, key: string): Promise<{ id: string; lead: LeadIn } | null> {
   const r = unwrap(await run(userId, 'NOTION_QUERY_DATABASE_WITH_FILTER', { database_id: dbId, page_size: 1, filter: { property: 'Key', rich_text: { equals: key } } }));
   const row = (Array.isArray(r?.results) ? r.results : [])[0];
   if (!row?.id) return null;
-  const score = row?.properties?.Score?.number;
-  return { id: String(row.id), score: typeof score === 'number' ? score : null };
+  const lead = leadFromRow(row);
+  return lead ? { id: String(row.id), lead } : { id: String(row.id), lead: { name: notionText(row?.properties?.Lead) || key, category: 'Handyman', service: '', score: 0 } };
 }
 
-/** The Sheet tab row, in the order of the Handyman / Outdoor Jobs columns. */
-function sheetRow(l: LeadIn, key: string): string[] {
-  const today = new Date().toISOString().slice(0, 10);
-  return [key, l.name, l.area ?? '', l.service, 'Lead', tierFor(l.score), l.phone ?? '', l.source ?? '', l.url ?? '', l.reason ?? '', l.reply_draft ? 'Reply draft ready' : 'Review', l.budget ?? '', 'New', l.posted ?? '', '', today];
+const same = (a?: string, b?: string) => (a ?? '').trim() === (b ?? '').trim();
+
+/** Which of the fields this call actually supplied differ from what Notion holds. Omitted fields never count. */
+function changedFields(have: LeadIn, want: LeadIn): string[] {
+  const fields: (keyof LeadIn)[] = ['name', 'category', 'service', 'score', 'area', 'source', 'url', 'phone', 'email', 'posted', 'reason', 'reply_draft', 'budget'];
+  const out: string[] = [];
+  for (const f of fields) {
+    const w = want[f];
+    if (w === undefined || w === '') continue;
+    if (f === 'score') { if (Number(w) !== Number(have.score)) out.push(f); continue; }
+    if (f === 'posted') { if (isoDate(String(w)) !== isoDate(have.posted)) out.push(f); continue; }
+    if (!same(String(w), String(have[f] ?? ''))) out.push(f);
+  }
+  return out;
 }
 
-export interface UpsertResult { added: number; updated: number; unchanged: number; failed: { name: string; error: string }[]; mirrored: number; mirrorError: string | null; hot: string[] }
+/** What Notion now holds: the incoming values over the previous ones, so the Sheet gets the whole lead. */
+function merged(have: LeadIn | undefined, want: LeadIn): LeadIn {
+  if (!have) return want;
+  const out: LeadIn = { ...have, ...want };
+  for (const f of Object.keys(have) as (keyof LeadIn)[]) if (want[f] === undefined) (out as any)[f] = have[f];
+  return out;
+}
 
-/** Add or update leads (max 25 per call). New leads are also appended to the Sheet tab for their category. */
+export interface LeadRecord {
+  name: string; key: string;
+  notion: 'added' | 'updated' | 'unchanged' | 'failed';
+  sheet: 'mirrored' | 'unchanged' | 'pending' | 'failed' | 'not_set_up';
+  changed?: string[]; error?: string; detail?: string;
+}
+
+export interface UpsertResult {
+  added: number; updated: number; unchanged: number; failed: { name: string; error: string }[];
+  mirrored: number; pending: number; mirrorError: string | null; hot: string[];
+  /** One row per lead in the batch, so a caller can say exactly what happened instead of trusting totals. */
+  records: LeadRecord[];
+}
+
+/**
+ * Add or update leads (max 25 per call), then mirror each one into its Sheet tab by Key.
+ * An update writes every research field this call supplied, even when the score did not move; Status
+ * and Found stay with whoever works the lead in Notion, and a field the caller left out keeps the
+ * value already stored. A Sheet write that fails is queued and retried, never reported as done.
+ */
 export async function upsertLeads(userId: string, raw: unknown[]): Promise<UpsertResult> {
   const cfg = crmConfig(userId);
   if (!cfg) throw new Error('The leads CRM isn’t set up yet. Ask the user to connect Notion, then run leads_crm_setup with a Notion page.');
-  const out: UpsertResult = { added: 0, updated: 0, unchanged: 0, failed: [], mirrored: 0, mirrorError: null, hot: [] };
-  const fresh: { lead: LeadIn; key: string }[] = [];
+  const out: UpsertResult = { added: 0, updated: 0, unchanged: 0, failed: [], mirrored: 0, pending: 0, mirrorError: null, hot: [], records: [] };
   const seen = new Set<string>();
+  const cache: TabCache = new Map();
+  const live: Run = (u, s, a) => run(u, s, a);
   // Over the limit: reported back so the bot sends the rest in another call, never silently dropped.
   for (const r of raw.slice(25)) out.failed.push({ name: String((r as any)?.name ?? '?').slice(0, 80), error: 'over the 25-per-call limit: send it again in another call' });
   for (const r of raw.slice(0, 25)) {
     const lead = validateLead(r);
     if (typeof lead === 'string') { out.failed.push({ name: String((r as any)?.name ?? '?').slice(0, 80), error: lead }); continue; }
     const key = leadKey(lead);
-    if (seen.has(key)) { out.unchanged++; continue; }
+    if (seen.has(key)) {
+      out.unchanged++;
+      out.records.push({ name: lead.name, key, notion: 'unchanged', sheet: 'unchanged', detail: 'repeated in this batch' });
+      continue;
+    }
     seen.add(key);
+    const record: LeadRecord = { name: lead.name, key, notion: 'unchanged', sheet: 'not_set_up' };
     try {
       const have = await findByKey(userId, cfg.notionDatabaseId, key);
+      let current: LeadIn;
       if (have) {
-        if (have.score === lead.score) { out.unchanged++; continue; }
-        // Status and Found belong to whoever works the lead in Notion: never touched on an update.
-        await run(userId, 'NOTION_UPDATE_ROW_DATABASE', { row_id: have.id, properties: props(lead, key, false) });
-        out.updated++;
+        const changed = changedFields(have.lead, lead);
+        current = merged(have.lead, lead);
+        if (changed.length) {
+          // Status and Found belong to whoever works the lead in Notion: never touched on an update.
+          await run(userId, 'NOTION_UPDATE_ROW_DATABASE', { row_id: have.id, properties: props(current, key, false) });
+          out.updated++;
+          record.notion = 'updated';
+          record.changed = changed;
+        } else {
+          out.unchanged++;
+          record.notion = 'unchanged';
+        }
       } else {
         await run(userId, 'NOTION_INSERT_ROW_DATABASE', { database_id: cfg.notionDatabaseId, properties: props(lead, key, true) });
         out.added++;
-        fresh.push({ lead, key });
+        record.notion = 'added';
+        current = lead;
       }
-      if (tierFor(lead.score) === 'Hot') out.hot.push(lead.name);
+      if (tierFor(current.score) === 'Hot') out.hot.push(current.name);
+      out.records.push(record);
+
+      if (!cfg.sheetId) { record.sheet = 'not_set_up'; continue; }
+      const m = await mirrorLead(live, userId, cfg.sheetId, current, key, cache);
+      record.sheet = m.outcome === 'pending' ? 'pending' : m.outcome === 'failed' ? 'failed' : m.outcome;
+      record.detail = m.detail;
+      if (m.outcome === 'mirrored') { out.mirrored++; clearMirror(userId, key); }
+      else if (m.outcome === 'unchanged') clearMirror(userId, key);
+      else {
+        // Never claimed as mirrored: the lead stays queued until a retry lands or gives up.
+        out.pending++;
+        out.mirrorError ??= m.error ?? m.detail;
+        record.error = m.error;
+        queueMirror(userId, key, current, m.error ?? m.detail);
+      }
     } catch (e: any) {
-      out.failed.push({ name: lead.name, error: String(e?.message ?? e).slice(0, 200) });
-    }
-  }
-  if (cfg.sheetId && fresh.length) {
-    for (const [tab, cat] of [['Handyman', 'Handyman'], ['Outdoor Jobs', 'Outdoor']] as const) {
-      const rows = fresh.filter((f) => f.lead.category === cat).map((f) => sheetRow(f.lead, f.key));
-      if (!rows.length) continue;
-      try {
-        // RAW, not USER_ENTERED: lead text comes from strangers' posts, and a cell starting with "=" must
-        // stay text in the Sheet, never run as a formula (e.g. =IMPORTXML or =HYPERLINK).
-        await run(userId, 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND', { spreadsheetId: cfg.sheetId, range: `'${tab}'!A1`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', values: rows });
-        out.mirrored += rows.length;
-      } catch (e: any) {
-        // Notion is the record; a Sheet hiccup (they time out) never undoes it.
-        out.mirrorError = String(e?.message ?? e).slice(0, 200);
-      }
+      const error = String(e?.message ?? e).slice(0, 200);
+      out.failed.push({ name: lead.name, error });
+      record.notion = 'failed';
+      record.error = error;
+      out.records.push(record);
     }
   }
   return out;
 }
 
-export interface LeadOut { name: string; tier: string; score: number | null; category: string; service: string; status: string; area: string; url: string | null }
+export interface LeadOut {
+  name: string; tier: string; score: number | null; category: string; service: string; status: string; area: string; url: string | null;
+  /** Only with `detail: true`: the research fields the list view leaves out. */
+  reason?: string; reply_draft?: string; budget?: string; phone?: string; email?: string; posted?: string; found?: string;
+}
 
-/** The top leads, best score first, optionally only one tier or status. */
-export async function listLeads(userId: string, opts: { tier?: string; status?: string; limit?: number }): Promise<LeadOut[]> {
+/** The top leads, best score first, optionally only one tier or status. `detail` adds the research fields. */
+export async function listLeads(userId: string, opts: { tier?: string; status?: string; limit?: number; detail?: boolean }): Promise<LeadOut[]> {
   const cfg = crmConfig(userId);
   if (!cfg) throw new Error('The leads CRM isn’t set up yet.');
   const and: any[] = [];
@@ -280,6 +383,18 @@ export async function listLeads(userId: string, opts: { tier?: string; status?: 
   const text = (p: any) => (p?.title ?? p?.rich_text ?? []).map((t: any) => t?.plain_text ?? '').join('');
   return (Array.isArray(r?.results) ? r.results : []).map((row: any) => {
     const p = row?.properties ?? {};
-    return { name: text(p.Lead), tier: p.Tier?.select?.name ?? '', score: p.Score?.number ?? null, category: p.Category?.select?.name ?? '', service: text(p.Service), status: p.Status?.select?.name ?? '', area: text(p.Area), url: p.URL?.url ?? null };
+    const base: LeadOut = { name: text(p.Lead), tier: p.Tier?.select?.name ?? '', score: p.Score?.number ?? null, category: p.Category?.select?.name ?? '', service: text(p.Service), status: p.Status?.select?.name ?? '', area: text(p.Area), url: p.URL?.url ?? null };
+    if (!opts.detail) return base;
+    // Backward compatible: the default answer stays lean; a refresh needs the fields it would otherwise overwrite blind.
+    return {
+      ...base,
+      reason: text(p.Reason),
+      reply_draft: text(p['Reply draft']),
+      budget: text(p.Budget),
+      phone: p.Phone?.phone_number ?? '',
+      email: p.Email?.email ?? '',
+      posted: p.Posted?.date?.start ?? '',
+      found: p.Found?.date?.start ?? '',
+    };
   });
 }

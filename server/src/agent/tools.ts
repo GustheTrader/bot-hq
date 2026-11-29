@@ -503,11 +503,11 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'leads_list',
-    description: 'The leads in the CRM, best score first. Filter by tier (Hot, Warm, Cold) and/or status (New, Contacted, Quoted, Won, Lost).',
-    parameters: obj({ tier: { type: 'string', enum: ['Hot', 'Warm', 'Cold'] }, status: { type: 'string', enum: ['New', 'Contacted', 'Quoted', 'Won', 'Lost'] }, limit: { type: 'number' } }),
+    description: 'The leads in the CRM, best score first. Filter by tier (Hot, Warm, Cold) and/or status (New, Contacted, Quoted, Won, Lost). Set detail=true to also get reason, reply draft, budget, phone, email and the posted and found dates, which the default list leaves out.',
+    parameters: obj({ tier: { type: 'string', enum: ['Hot', 'Warm', 'Cold'] }, status: { type: 'string', enum: ['New', 'Contacted', 'Quoted', 'Won', 'Lost'] }, limit: { type: 'number' }, detail: { type: 'boolean', description: 'Include reason, reply draft, budget, phone, email, posted and found.' } }),
     activity: 'working', label: 'Checking leads',
     impl: async (a, ctx) => {
-      try { const leads = await listLeads(ctx.userId, { tier: a.tier, status: a.status, limit: a.limit }); return { output: JSON.stringify({ leads }), summary: `${leads.length} leads` }; }
+      try { const leads = await listLeads(ctx.userId, { tier: a.tier, status: a.status, limit: a.limit, detail: a.detail === true }); return { output: JSON.stringify({ leads }), summary: `${leads.length} leads` }; }
       catch (e: any) { return { output: `Error: ${e?.message ?? e}`, summary: 'Failed' }; }
     },
   },
