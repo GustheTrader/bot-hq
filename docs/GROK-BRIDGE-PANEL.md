@@ -8,7 +8,7 @@ A read-only view of what the Grok Bot bridge actually recorded, for the person w
 
 ## Access
 
-The panel is for the account named by `GROK_INTEGRATION_USER_ID`.
+The panel is for the account named by `GROK_INTEGRATION_USER_ID`, and only that account: a workspace member's session carries the owner's id in `id`, so the check uses `actorId` (the person who signed in) rather than `id`.
 
 - No session → `401`.
 - A signed-in account that is not the bridge owner → `403`, and the response contains no job titles, briefs or source refs.

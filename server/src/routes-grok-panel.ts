@@ -48,7 +48,10 @@ const LIMITATIONS = {
 grokPanelApi.get('/transcript', (c) => {
   if (!process.env.GROK_INTEGRATION_USER_ID) return c.json({ error: 'The Grok Bot bridge is not configured on this server.' }, 404);
   const user = c.get('user');
-  if (!bridgeOwner(user.id)) return c.json({ error: 'Only the owner of the Grok Bot bridge can see this.' }, 403);
+  // A workspace member's session carries the owner's id in `id`; `actorId` is the person who signed in,
+  // so the bridge stays with that one account instead of opening to everyone on the workspace.
+  const actor = user.actorId ?? user.id;
+  if (!bridgeOwner(actor)) return c.json({ error: 'Only the owner of the Grok Bot bridge can see this.' }, 403);
   const limit = page(c.req.query('limit'), 50);
 
   const jobs = db
@@ -57,12 +60,12 @@ grokPanelApi.get('/transcript', (c) => {
               final_reply, end_reason, substr(coalesce(pending_text,''),1,?) AS brief
          FROM grok_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(BRIEF_MAX, user.id, limit) as any[];
+    .all(BRIEF_MAX, actor, limit) as any[];
 
   const callbacks = db.prepare(
     `SELECT id, job_id, event, status, attempts, created_at, delivered_at, dead_at, substr(message,1,?) AS message
        FROM grok_outbox WHERE job_id IN (SELECT id FROM grok_jobs WHERE user_id=?) ORDER BY id`,
-  ).all(CALLBACK_MAX, user.id) as any[];
+  ).all(CALLBACK_MAX, actor) as any[];
 
   const audit = db
     .prepare(
@@ -77,7 +80,7 @@ grokPanelApi.get('/transcript', (c) => {
         WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND body LIKE '%"grok-bot"%'
         ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(user.id, limit) as any[];
+    .all(actor, limit) as any[];
 
   const messages = rows.flatMap((r) => {
     let b: any;

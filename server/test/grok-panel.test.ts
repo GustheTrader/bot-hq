@@ -66,6 +66,15 @@ test('someone who is not the bridge owner is refused, and sees none of it', asyn
   assert.ok(!text.includes('grokbot:smoke-1'), 'no source refs leak to a non-owner');
 });
 
+test('a workspace member of the owner’s workspace is refused', async () => {
+  // Their session carries the owner's id in `id`, which is exactly why the panel checks `actorId`.
+  db.prepare('INSERT OR REPLACE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_member', 'm@e.test', 'Member', t0);
+  db.prepare('INSERT OR REPLACE INTO workspace_members(user_id,workspace_id,added_at) VALUES (?,?,?)').run('usr_member', 'usr_owner', t0);
+  const res = await call(signIn('usr_member'));
+  assert.equal(res.status, 403);
+  assert.ok(!(await res.text()).includes('Bridge smoke test'));
+});
+
 test('the owner sees their jobs, callbacks, messages and audit', async () => {
   const res = await call(signIn('usr_owner'));
   assert.equal(res.status, 200);
