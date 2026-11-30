@@ -31,7 +31,12 @@ export interface TeamsResponse { teams: { id: string; name: string; label: strin
 
 export interface RevOptTeam { id: string; name: string; label: string; members: number; counts: Record<RevOptStatus, number>; total: number }
 export interface RevOptConfig { teams: RevOptTeam[]; kinds: RevOptKind[]; statuses: RevOptStatus[]; priorities: RevOptPriority[]; macroUrl: string | null }
+export interface CodeAppInfo { id: 't3' | 'opencode' | 'herdr'; name: string; url: string; running: boolean }
+export interface CodeAppsResponse { domain: string | null; owner: boolean; apps: CodeAppInfo[] }
+
 export const api = {
+  codeApps: () => req<CodeAppsResponse>('GET', '/code/apps'),
+  codeEnter: (id: CodeAppInfo['id']) => req<{ url: string }>('POST', `/code/apps/${id}/enter`),
   me: () => req<{ user: User | null; devLogin: boolean }>('GET', '/auth/me'),
   devLogin: (email: string, name?: string) => req<{ ok: true }>('POST', '/auth/dev', { email, name }),
   logout: () => req<{ ok: true }>('POST', '/auth/logout'),

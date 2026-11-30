@@ -27,6 +27,12 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
 export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'account';
 
+export type CodeAppId = 't3' | 'opencode' | 'herdr';
+const LS_CODE_APP = 'grokbot.codeApp';
+const readCodeApp = (): CodeAppId => {
+  try { const v = localStorage.getItem(LS_CODE_APP); return v === 'opencode' || v === 'herdr' ? v : 't3'; } catch { return 't3'; }
+};
+
 interface ConfigUI {
   botSettings: { botId: string; tab: BotSettingsTab } | null;
   appSettings: AppSection | null;
@@ -38,6 +44,9 @@ interface ConfigUI {
   /** The Build-flow page to show (a path inside it, e.g. /projects/<id>); the Build-flow view opens there. */
   buildflowPath: string;
   openBuildflow(path?: string): void;
+  /** The Code tool shown in the Code view (T3 Code, OpenCode or herdr); remembered on this device. */
+  codeApp: CodeAppId;
+  openCode(app: CodeAppId): void;
   theme: Theme;
   palette: Palette;
   /** Bumped by server events (tasks, memories) so open views refetch. Keys: 'tasks', 'memories:<botId>'. */
@@ -95,6 +104,8 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   closeAppSettings: () => set({ appSettings: null }),
   setView: (view) => set({ view }),
   buildflowPath: '/',
+  codeApp: readCodeApp(),
+  openCode: (codeApp) => { try { localStorage.setItem(LS_CODE_APP, codeApp); } catch { /* ignore */ } set({ view: 'code', codeApp }); },
   openBuildflow: (path = '/') => set({ view: 'buildflow', buildflowPath: path.startsWith('/') ? path : `/${path}` }),
   setWorkTab: (workTab) => set({ workTab }),
   openChat: () => (get().view === 'tasks' ? set({ workTab: 'chat' }) : set({ view: 'chat' })),

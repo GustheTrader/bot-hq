@@ -1,40 +1,89 @@
-function workspaceUrl(value: string | undefined): URL | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
-      ? url
-      : null;
-  } catch {
-    return null;
-  }
-}
+import { useEffect, useState } from 'react';
+import { ExternalLink, RotateCw } from 'lucide-react';
+import { useConfigUI, type CodeAppId } from '../configStore';
+import { api, type CodeAppsResponse } from '../lib/api';
 
-const t3Workspace = workspaceUrl(import.meta.env.VITE_T3_WORKSPACE_URL);
+/**
+ * Code: T3 Code, OpenCode and herdr, each running on the bots' computer and shown here edge to edge. Each tool
+ * lives on its own subdomain; opening one asks the server for a one-time pass that signs this browser in there
+ * (see server/src/code-apps.ts). A tool opened once stays loaded while you switch tabs, so its session keeps going.
+ */
+export const CODE_TABS: readonly { id: CodeAppId; name: string; about: string }[] = [
+  { id: 't3', name: 'T3 Code', about: 'Coding agent workspace' },
+  { id: 'opencode', name: 'OpenCode', about: 'OpenCode in the browser' },
+  { id: 'herdr', name: 'herdr', about: 'Every coding agent in one terminal' },
+];
 
 export function CodeView() {
+  const active = useConfigUI((s) => s.codeApp);
+  const openCode = useConfigUI((s) => s.openCode);
+  const [info, setInfo] = useState<CodeAppsResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [frames, setFrames] = useState<Partial<Record<CodeAppId, string>>>({});
+
+  useEffect(() => { api.codeApps().then(setInfo).catch((e) => setError(e.message)); }, []);
+  useEffect(() => setError(null), [active]); // an error belongs to the tab it happened on
+  const app = info?.apps.find((a) => a.id === active);
+
+  // Sign in to the tool the first time its tab is shown (and again after Reload).
+  useEffect(() => {
+    if (!app?.running || frames[active]) return;
+    let gone = false;
+    setError(null);
+    api.codeEnter(active).then((r) => { if (!gone) setFrames((f) => ({ ...f, [active]: r.url })); }).catch((e) => { if (!gone) setError(e.message); });
+    return () => { gone = true; };
+  }, [app, active, frames]);
+
+  const reload = () => {
+    setError(null);
+    setFrames((f) => { const next = { ...f }; delete next[active]; return next; });
+    api.codeApps().then(setInfo).catch((e) => setError(e.message));
+  };
+  const newTab = async () => {
+    // Opened now, while the click still counts, then pointed at the tool once its pass arrives.
+    const w = window.open('', '_blank');
+    if (!w) { setError('Your browser blocked the new tab. Allow pop-ups for Bot HQ and try again.'); return; }
+    w.opener = null; // the tool's page gets no handle back to Bot HQ
+    try { const { url } = await api.codeEnter(active); w.location.href = url; } catch (e: any) { w.close(); setError(e.message); }
+  };
+  const tab = CODE_TABS.find((t) => t.id === active) ?? CODE_TABS[0];
+
+  let notice: string | null = null;
+  if (!info && !error) notice = 'Loading…';
+  else if (!info) notice = null;
+  else if (!info.domain) notice = 'The Code tools are not set up on this server yet: they need a domain (CODE_DOMAIN) with t3., opencode. and herdr. pointed at it.';
+  else if (!info.owner) notice = 'Only the owner of the bots’ computer can open the Code tools, because they run commands on it.';
+  else if (!app) notice = `${tab.name} is not set up on this server.`;
+  else if (!app.running) notice = `${tab.name} is not running on the computer right now. Try Reload in a moment.`;
+  // The tools keep their sign-in in browser storage, which browsers only allow inside a page on the same site.
+  const home = info?.domain ? `https://hq.${info.domain}/` : null;
+  const sameSite = !!info?.domain && (location.hostname === info.domain || location.hostname.endsWith(`.${info.domain}`));
+
   return (
-    <main className="chat tasks-view">
-      <header className="tasks-view__header">
-        <h1 className="tasks-view__title">Code</h1>
-      </header>
-      <div className="tasks-view__scroll">
-        <div className="tasks-view__inner">
-          <div className="tasks-empty">
-            <h2 className="tasks-empty__title">T3 Code</h2>
-            <p className="tasks-empty__sub">
-              {t3Workspace
-                ? 'Open your coding agent workspace to start or resume a session.'
-                : 'The T3 Code workspace is awaiting setup.'}
-            </p>
-            {t3Workspace && (
-              <a href={t3Workspace.href} target="_blank" rel="noopener noreferrer">
-                Open T3 Code (new tab)
-              </a>
-            )}
-          </div>
+    <main className="chat buildflow-view code-view">
+      <header className="code-view__bar">
+        <div className="code-view__tabs" role="group" aria-label="Code tools">
+          {CODE_TABS.map((t) => (
+            <button key={t.id} type="button" aria-pressed={t.id === active} title={t.about}
+              className={`code-view__tab${t.id === active ? ' is-active' : ''}`} onClick={() => openCode(t.id)}>{t.name}</button>
+          ))}
         </div>
-      </div>
+        <div className="code-view__actions">
+          <button type="button" className="code-view__action" onClick={reload} title={`Reload ${tab.name}`} aria-label={`Reload ${tab.name}`}><RotateCw size={15} aria-hidden /></button>
+          <button type="button" className="code-view__action" onClick={newTab} disabled={!app?.running} title={`Open ${tab.name} in a new tab`} aria-label={`Open ${tab.name} in a new tab`}><ExternalLink size={15} aria-hidden /></button>
+        </div>
+      </header>
+      {info?.owner && home && !sameSite && (
+        <div className="code-view__hint" role="note">
+          These tools work inside this page when Bot HQ is opened at <a href={home}>{home.replace(/\/$/, '')}</a>. From this address, use Open in a new tab.
+        </div>
+      )}
+      {error && <div className="code-view__notice code-view__notice--error" role="alert">{error}</div>}
+      {notice && !frames[active] && <div className="code-view__notice" role="status">{notice}</div>}
+      {CODE_TABS.map((t) => frames[t.id] && (
+        <iframe key={`${t.id}:${frames[t.id]}`} className="buildflow-view__frame" src={frames[t.id]} title={t.name}
+          hidden={t.id !== active} allow="clipboard-read; clipboard-write; fullscreen" />
+      ))}
     </main>
   );
 }
