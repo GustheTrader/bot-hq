@@ -67,7 +67,11 @@ const BotRow = memo(function BotRow({ bot, selected, running, awaiting, tagged, 
 function SidebarGroup({ id, label, icon, active, children }: { id: string; label: string; icon: ReactNode; active: boolean; children: ReactNode }) {
   const key = `grokbot.sidebarGroup.${id}`;
   const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) === 'open'; } catch { return false; } });
-  const toggle = () => setOpen((o) => { const next = !o; try { localStorage.setItem(key, next ? 'open' : 'closed'); } catch { /* ignore */ } return next; });
+  const toggle = () => {
+    const next = !open;
+    try { localStorage.setItem(key, next ? 'open' : 'closed'); } catch { /* ignore */ }
+    setOpen(next);
+  };
   useEffect(() => { if (active) setOpen(true); }, [active]);
   return (
     <div className="sidebar-group">
