@@ -178,6 +178,11 @@
 /* A sub page (Home Service Team under Build-flow): indented, a little smaller. */
 .sidebar-island.is-sub { padding-left: 20px; font-size: 13px; }
 .sidebar.is-collapsed .sidebar-island.is-sub { padding-left: 0; }
+/* Collapsible groups (Code, Biz Apps): the chevron sits at the right; the pages tuck under the header. */
+.sidebar-group__chevron { margin-left: auto; display: flex; align-items: center; color: var(--color-icon-secondary); }
+.sidebar-group__items { margin-top: -6px; margin-bottom: 4px; }
+.sidebar-group__items .sidebar-island { margin-bottom: 4px; height: 36px; }
+.sidebar.is-collapsed .sidebar-group__chevron { display: none; }
 .sidebar-island__icon { display: flex; align-items: center; justify-content: center; width: 36px; color: var(--color-icon-secondary); }
 .sidebar-island__count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-warn); color: #FFFFFF; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
 .sidebar.is-collapsed .sidebar-island { justify-content: center; padding: 0; }
