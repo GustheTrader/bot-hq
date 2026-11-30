@@ -68,5 +68,8 @@ test('the newest page and the older page agree about the cursor', () => {
 test('a non-numeric cursor is ignored instead of throwing', () => {
   const rows = S.listRows(bot, { limit: 5, beforeSeq: Number('abc') });
   assert.equal(rows.length, 5, 'falls back to the newest page');
-  assert.equal(S.listRows(bot, { limit: 5, beforeSeq: -1 }).length, 5);
+  assert.equal(rows[rows.length - 1].seq, 700, 'and still ends on the newest row');
+  const negative = S.listRows(bot, { limit: 5, beforeSeq: -1 });
+  assert.equal(negative.length, 5);
+  assert.equal(negative[negative.length - 1].seq, 700);
 });
