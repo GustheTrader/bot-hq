@@ -32,8 +32,10 @@ for (let i = 0; i < 700; i++) S.appendRow(bot, 'message', { role: 'user', text: 
 
 const count = (opts: Parameters<typeof S.listRows>[1]) => S.listRows(bot, opts).length;
 
-test('the default page is 200 rows', () => {
+test('the default page is 200 rows, newest last', () => {
   assert.equal(count({}), 200);
+  const rows = S.listRows(bot, {});
+  assert.equal(rows[rows.length - 1].seq, 700, 'the newest row is the last one on the page');
 });
 
 test('a negative or zero limit cannot turn into "no limit"', () => {
@@ -44,12 +46,15 @@ test('a negative or zero limit cannot turn into "no limit"', () => {
 
 test('a non-numeric limit cannot reach SQLite as NaN', () => {
   assert.equal(count({ limit: Number('abc') }), 200);
+  const fallback = S.listRows(bot, { limit: Number('abc') });
+  assert.equal(fallback[fallback.length - 1].seq, 700, 'the fallback still returns the newest page');
   assert.equal(count({ limit: 10_000 }), 500);
   assert.equal(count({ limit: Number.POSITIVE_INFINITY }), 500);
 });
 
-test('a fractional limit is truncated, not bound as a float', () => {
+test('a fractional limit is truncated, and a sub-one limit becomes one row', () => {
   assert.equal(count({ limit: 12.9 }), 12);
+  assert.equal(count({ limit: 0.5 }), 1);
 });
 
 test('the newest page and the older page agree about the cursor', () => {

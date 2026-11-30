@@ -120,7 +120,7 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   // non-positive page size now gets the default; anything else is clamped to 1..500.
   const pageSize = (v: number | undefined) => {
     if (typeof v !== 'number' || Number.isNaN(v) || v <= 0) return 200;
-    return Math.min(Math.trunc(v) || 200, 500);
+    return Math.min(Math.max(Math.trunc(v), 1), 500);
   };
   const limit = pageSize(opts.limit);
   const cursor = typeof opts.beforeSeq === 'number' && Number.isFinite(opts.beforeSeq) && opts.beforeSeq > 0 ? Math.trunc(opts.beforeSeq) : undefined;
