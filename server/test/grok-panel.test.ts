@@ -140,6 +140,12 @@ test('the page size is clamped, and a silly limit does not error', async () => {
   }
 });
 
+test('a fractional limit below one falls back instead of returning a zero-row page', async () => {
+  const body = (await (await call(signIn('usr_owner'), '?limit=0.5')).json()) as any;
+  assert.equal(body.jobs.length, 2, 'the default page is used');
+  assert.equal(body.more.jobs, false);
+});
+
 test('a short page says older rows exist instead of pretending it is everything', async () => {
   const body = (await (await call(signIn('usr_owner'), '?limit=1')).json()) as any;
   assert.equal(body.jobs.length, 1);

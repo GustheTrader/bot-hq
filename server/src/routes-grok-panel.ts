@@ -22,8 +22,10 @@ const CALLBACK_MAX = 600;
 const MAX_PAGE = 200;
 
 const page = (v: string | undefined, fallback: number) => {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.trunc(n), MAX_PAGE) : fallback;
+  // Truncate first: a positive-but-fractional limit (0.5) would otherwise become a zero-row page that
+  // still probes for older rows and reports them as hidden.
+  const n = Math.trunc(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_PAGE) : fallback;
 };
 
 /** Enough of an address to show where a request came from, never a full client IP. */
