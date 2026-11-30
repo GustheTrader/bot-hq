@@ -33,8 +33,8 @@ export function relativeShort(ts: number, now = Date.now()): string {
   const s = (now - ts) / 1000;
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
-  // Elapsed hours only make sense within one day: a timestamp 47 hours old is two calendar days back,
-  // not "Yesterday", and a 69-hour-old one is three days back, not two.
+  // Elapsed hours only make sense within one day. Past that, two midnights back is "2d" and three is
+  // "3d", however many hours the clock happens to show.
   const days = dayDiff(new Date(ts), new Date(now));
   if (days <= 0) return `${Math.floor(s / 3600)}h`;
   if (days === 1) return 'Yesterday';

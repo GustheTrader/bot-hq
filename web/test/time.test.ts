@@ -38,7 +38,7 @@ test('24 to 48 hours is not Yesterday when it is two calendar days back', () => 
 });
 
 test('older labels count calendar days, not 24-hour blocks', () => {
-  // 69 hours from Saturday noon to Monday 09:00 is three calendar days.
+  // 69 hours from Friday noon to Monday 09:00 is three calendar days.
   assert.equal(relativeShort(at('2026-11-27T12:00:00'), at('2026-11-30T09:00:00')), '3d');
   // 25 hours, one midnight: Sunday 08:00 read on Monday 09:00.
   assert.equal(relativeShort(at('2026-11-29T08:00:00'), at('2026-11-30T09:00:00')), 'Yesterday');
