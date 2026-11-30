@@ -15,6 +15,7 @@ import { ConfirmButton } from './ui';
 import { WikiSection } from './WikiSection';
 import { ModelsSection } from './ModelsSection';
 import { BackupsSection } from './BackupsSection';
+import { GrokPanelSection } from './GrokPanelSection';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -25,6 +26,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
   { id: 'backups', label: 'Backups' },
+  { id: 'bridge', label: 'Grok Bot bridge' },
   { id: 'account', label: 'Account' },
 ];
 
@@ -61,6 +63,7 @@ export function AppSettings() {
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}
           {section === 'backups' && <><PageHead title="Backups" sub="Your bots’ memory, Hindsight banks, threads and skills, saved to a private GitHub repo in your own account." /><BackupsSection /></>}
+          {section === 'bridge' && <><PageHead title="Grok Bot bridge" sub="Read-only: what each bridge job asked, what the bot answered, and what was delivered." /><GrokPanelSection /></>}
           {section === 'account' && <AccountSection />}
         </div>
       </div>

@@ -25,7 +25,7 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
  * the org chart, performance reviews, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
-export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'account';
+export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'bridge' | 'account';
 
 interface ConfigUI {
   botSettings: { botId: string; tab: BotSettingsTab } | null;

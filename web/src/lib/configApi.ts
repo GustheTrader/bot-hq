@@ -26,6 +26,23 @@ export interface BotSettingsBundle {
 
 export interface LibraryListing { status: 'ok' | 'asleep' | 'error'; path: string; files: LibraryFile[]; error?: string }
 
+/** What the Grok Bot bridge actually recorded, as the read-only panel shows it. */
+export interface GrokCallback { id: number; job_id: string; event: string; status: string; attempts: number; created_at: number; delivered_at: number | null; dead_at: number | null; message: string }
+export interface GrokJob {
+  id: string; bot_id: string; title: string; status: string; source_ref: string;
+  created_at: number; started_at: number | null; finished_at: number | null;
+  steps: number; last_step: string | null; final_reply: string | null; end_reason: string | null;
+  brief: string; callbacks: GrokCallback[];
+}
+export interface GrokPanel {
+  generatedAt: number;
+  jobs: GrokJob[];
+  messages: { at: number; botId: string; seq: number; text: string }[];
+  audit: { at: number; ip: string | null; method: string; route: string; status: number; reason: string | null; bot_id: string | null; source_ref: string }[];
+  counts: { jobs: number; messages: number; audit: number };
+  limitations: { stepTrace: string; messageLink: string; callbacks: string };
+}
+
 /** The fields a person sets on a project (everything else is derived by the server). */
 export interface ProjectDraft { name: string; description: string; folder: string; instructions: string; harness: string; harnessModel: string | null; spaceId?: string | null }
 
@@ -211,5 +228,7 @@ export const configApi = {
   deletePolicy: (tool: string) => req<{ ok: true }>('DELETE', `/policies/${encodeURIComponent(tool)}`),
 
   connectedApps: () => req<{ connectedApps?: Toolkit[]; connected: string[] }>('GET', '/apps?limit=1'),
+  /** Read-only Grok Bot bridge transcript. The server answers 403 unless you own the bridge. */
+  grokPanel: () => req<GrokPanel>('GET', '/grok-panel/transcript'),
   logout: () => req<{ ok: true }>('POST', '/auth/logout'),
 };
