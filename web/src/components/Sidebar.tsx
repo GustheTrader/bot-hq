@@ -1,5 +1,5 @@
-import { Activity, Braces, Briefcase, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Users } from 'lucide-react';
-import { memo, useCallback, useState } from 'react';
+import { Activity, Braces, Briefcase, ChevronDown, ChevronRight, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { CODE_TABS } from './CodeView';
 import { TasksIsland } from './config/TasksView';
@@ -59,6 +59,28 @@ const BotRow = memo(function BotRow({ bot, selected, running, awaiting, tagged, 
   );
 });
 
+
+/**
+ * A collapsible sidebar group (Code, Biz Apps): the header opens or closes its pages and remembers that on this
+ * device. It opens by itself when one of its pages is showing; closed, its header is marked active instead.
+ */
+function SidebarGroup({ id, label, icon, active, children }: { id: string; label: string; icon: ReactNode; active: boolean; children: ReactNode }) {
+  const key = `grokbot.sidebarGroup.${id}`;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) === 'open'; } catch { return false; } });
+  const toggle = () => setOpen((o) => { const next = !o; try { localStorage.setItem(key, next ? 'open' : 'closed'); } catch { /* ignore */ } return next; });
+  useEffect(() => { if (active) setOpen(true); }, [active]);
+  return (
+    <div className="sidebar-group">
+      <button type="button" className={`sidebar-island sidebar-group__head${active && !open ? ' is-active' : ''}`} onClick={toggle} aria-expanded={open} title={label}>
+        <span className="sidebar-island__icon">{icon}</span>
+        <span className="sidebar-island__label">{label}</span>
+        <span className="sidebar-group__chevron" aria-hidden>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
+      </button>
+      {open && <div className="sidebar-group__items" role="group" aria-label={label}>{children}</div>}
+    </div>
+  );
+}
+
 export function Sidebar() {
   const bots = useStore((s) => s.bots);
   const live = useStore((s) => s.live);
@@ -112,32 +134,32 @@ export function Sidebar() {
           <span className="sidebar-island__label">HQ activity</span>
           {working + needs > 0 && <span className="sidebar-island__count">{working + needs}</span>}
         </button>
-        <button type="button" className={`sidebar-island${view === 'code' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('code')} title="Code" aria-pressed={view === 'code'}>
-          <span className="sidebar-island__icon"><CodeXml size={18} aria-hidden /></span>
-          <span className="sidebar-island__label">Code</span>
-        </button>
-        {CODE_TABS.map(({ id, name }) => {
-          const Glyph = CODE_ICONS[id];
-          return (
-            <button key={id} type="button" className={`sidebar-island is-sub${view === 'code' && codeApp === id ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().openCode(id)} title={name} aria-pressed={view === 'code' && codeApp === id}>
-              <span className="sidebar-island__icon"><Glyph size={16} aria-hidden /></span>
-              <span className="sidebar-island__label">{name}</span>
-            </button>
-          );
-        })}
+        <SidebarGroup id="code" label="Code" icon={<CodeXml size={18} aria-hidden />} active={view === 'code'}>
+          {CODE_TABS.map(({ id, name }) => {
+            const Glyph = CODE_ICONS[id];
+            return (
+              <button key={id} type="button" className={`sidebar-island is-sub${view === 'code' && codeApp === id ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().openCode(id)} title={name} aria-pressed={view === 'code' && codeApp === id}>
+                <span className="sidebar-island__icon"><Glyph size={16} aria-hidden /></span>
+                <span className="sidebar-island__label">{name}</span>
+              </button>
+            );
+          })}
+        </SidebarGroup>
         <TasksIsland />
         <button type="button" className={`sidebar-island${view === 'teams' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('teams')} title="Teams" aria-pressed={view === 'teams'}>
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Teams</span>
         </button>
-        <button type="button" className={`sidebar-island${view === 'buildflow' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('buildflow')} title="Build-flow" aria-pressed={view === 'buildflow'}>
-          <span className="sidebar-island__icon"><HardHat size={18} aria-hidden /></span>
-          <span className="sidebar-island__label">Build-flow</span>
-        </button>
-        <button type="button" className={`sidebar-island is-sub${view === 'homeservice' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('homeservice')} title="Home Service Team" aria-pressed={view === 'homeservice'}>
-          <span className="sidebar-island__icon"><House size={16} aria-hidden /></span>
-          <span className="sidebar-island__label">Home Service Team</span>
-        </button>
+        <SidebarGroup id="biz" label="Biz Apps" icon={<Store size={18} aria-hidden />} active={view === 'buildflow' || view === 'homeservice'}>
+          <button type="button" className={`sidebar-island is-sub${view === 'buildflow' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('buildflow')} title="Build-flow" aria-pressed={view === 'buildflow'}>
+            <span className="sidebar-island__icon"><HardHat size={16} aria-hidden /></span>
+            <span className="sidebar-island__label">Build-flow</span>
+          </button>
+          <button type="button" className={`sidebar-island is-sub${view === 'homeservice' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('homeservice')} title="Home Service Team" aria-pressed={view === 'homeservice'}>
+            <span className="sidebar-island__icon"><House size={16} aria-hidden /></span>
+            <span className="sidebar-island__label">Home Service Team</span>
+          </button>
+        </SidebarGroup>
         <button type="button" className={`sidebar-island${view === 'macro' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('macro')} title="Macro/CRM/Call" aria-pressed={view === 'macro'}>
           <span className="sidebar-island__icon"><LayoutDashboard size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Macro/CRM/Call</span>
