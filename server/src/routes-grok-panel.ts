@@ -62,7 +62,10 @@ grokPanelApi.get('/transcript', (c) => {
               CASE WHEN length(coalesce(pending_text,''))>? THEN 1 ELSE 0 END AS briefCut
          FROM grok_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(BRIEF_MAX, BRIEF_MAX, actor, limit) as any[];
+    .all(BRIEF_MAX, BRIEF_MAX, actor, limit + 1) as any[];
+  // One row more than the page says whether older history exists, without counting the whole table.
+  const moreJobs = jobs.length > limit;
+  jobs.length = Math.min(jobs.length, limit);
 
   // Only the callbacks of the jobs on this page: the outbox keeps every delivery forever, and the panel
   // must not get slower as that table grows.
@@ -78,7 +81,9 @@ grokPanelApi.get('/transcript', (c) => {
       `SELECT at, ip, method, route, status, reason, bot_id, substr(coalesce(source_ref,''),1,120) AS source_ref
          FROM grok_audit WHERE route LIKE '/api/integrations/grok%' ORDER BY at DESC LIMIT ?`,
     )
-    .all(limit * 2) as any[];
+    .all(limit * 2 + 1) as any[];
+  const moreAudit = audit.length > limit * 2;
+  audit.length = Math.min(audit.length, limit * 2);
 
   // The two fields the panel needs come out of the row body in SQL: taking a substring of the JSON first
   // would cut long messages and make them disappear instead of showing up truncated.
@@ -89,17 +94,13 @@ grokPanelApi.get('/transcript', (c) => {
               length(coalesce(json_extract(body,'$.text'),'')) AS textLen
          FROM rows
         WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?)
+          AND json_valid(body)
           AND json_extract(body,'$.from.id')='grok-bot'
         ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(MESSAGE_MAX, actor, limit) as any[];
-
-  const count = (sql: string, ...args: any[]) => (db.prepare(sql).get(...args) as any).n as number;
-  const totals = {
-    jobs: count('SELECT COUNT(*) n FROM grok_jobs WHERE user_id=?', actor),
-    messages: count("SELECT COUNT(*) n FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND json_extract(body,'$.from.id')='grok-bot'", actor),
-    audit: count("SELECT COUNT(*) n FROM grok_audit WHERE route LIKE '/api/integrations/grok%'"),
-  };
+    .all(MESSAGE_MAX, actor, limit + 1) as any[];
+  const moreMessages = messages.length > limit;
+  messages.length = Math.min(messages.length, limit);
 
   const byJob = new Map<string, any[]>();
   for (const cb of callbacks) byJob.set(cb.job_id, [...(byJob.get(cb.job_id) ?? []), cb]);
@@ -111,7 +112,8 @@ grokPanelApi.get('/transcript', (c) => {
       messages: messages.map((m) => ({ at: m.created_at, botId: m.bot_id, generation: m.generation, seq: m.seq, text: m.text, textCut: m.textLen > MESSAGE_MAX })),
       audit: audit.map((a) => ({ ...a, ip: maskIp(a.ip) })),
       counts: { jobs: jobs.length, messages: messages.length, audit: audit.length },
-      totals,
+      // Whether older rows exist beyond this page — a cheap LIMIT+1 probe, not a table count.
+      more: { jobs: moreJobs, messages: moreMessages, audit: moreAudit },
       limit,
       limitations: LIMITATIONS,
     },

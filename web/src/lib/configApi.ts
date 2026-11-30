@@ -40,7 +40,8 @@ export interface GrokPanel {
   messages: { at: number; botId: string; generation: number; seq: number; text: string; textCut: boolean }[];
   audit: { at: number; ip: string | null; method: string; route: string; status: number; reason: string | null; bot_id: string | null; source_ref: string }[];
   counts: { jobs: number; messages: number; audit: number };
-  totals: { jobs: number; messages: number; audit: number };
+  /** True when older rows exist beyond this page (a LIMIT+1 probe, not a table count). */
+  more: { jobs: boolean; messages: boolean; audit: boolean };
   limit: number;
   limitations: { stepTrace: string; messageLink: string; callbacks: string };
 }

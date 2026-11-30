@@ -59,7 +59,7 @@ export function GrokPanelSection() {
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Jobs{data.counts.jobs !== data.totals.jobs ? ` (latest ${data.counts.jobs} of ${data.totals.jobs})` : ` (${data.totals.jobs})`}</div>
+        <div className="cfg-section__label">Jobs ({data.counts.jobs}{data.more.jobs ? ', older rows not shown' : ''})</div>
         {data.jobs.length === 0 ? (
           <div className="cfg-card"><div className="cfg-empty cfg-empty--flat">No bridge jobs have been run on this server yet.</div></div>
         ) : (
@@ -90,7 +90,7 @@ export function GrokPanelSection() {
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Messages in the bot’s thread{data.counts.messages !== data.totals.messages ? ` (latest ${data.counts.messages} of ${data.totals.messages})` : ` (${data.totals.messages})`}</div>
+        <div className="cfg-section__label">Messages in the bot’s thread ({data.counts.messages}{data.more.messages ? ', older rows not shown' : ''})</div>
         <div className="cfg-card">
           {data.messages.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">No messages have come in from Grok Bot.</div>
@@ -113,7 +113,7 @@ export function GrokPanelSection() {
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Requests{data.counts.audit !== data.totals.audit ? ` (latest ${data.counts.audit} of ${data.totals.audit})` : ` (${data.totals.audit})`}</div>
+        <div className="cfg-section__label">Requests ({data.counts.audit}{data.more.audit ? ', older rows not shown' : ''})</div>
         <div className="cfg-card">
           {data.audit.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">No bridge requests recorded.</div>

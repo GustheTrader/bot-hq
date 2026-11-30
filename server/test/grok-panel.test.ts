@@ -87,7 +87,7 @@ test('the owner sees their jobs, callbacks, messages and audit', async () => {
   assert.equal(j1.callbacks.length, 1);
   assert.equal(j1.callbacks[0].status, 'delivered');
   assert.equal(body.messages.length, 2, 'only the Grok Bot messages from this owner’s bot');
-  assert.deepEqual(body.totals, { jobs: 2, messages: 2, audit: 2 }, 'totals are the real counts');
+  assert.deepEqual(body.more, { jobs: false, messages: false, audit: false }, 'nothing is hidden on a full page');
   assert.equal(body.counts.jobs, 2);
   assert.equal(typeof body.messages[0].generation, 'number', 'generation travels with the message so keys stay unique');
   assert.equal(body.audit.length, 2);
@@ -138,6 +138,20 @@ test('the page size is clamped, and a silly limit does not error', async () => {
     const body = (await res.json()) as any;
     assert.ok(body.jobs.length <= 200, q);
   }
+});
+
+test('a short page says older rows exist instead of pretending it is everything', async () => {
+  const body = (await (await call(signIn('usr_owner'), '?limit=1')).json()) as any;
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.more.jobs, true, 'a second job exists beyond the page');
+});
+
+test('a malformed row body is skipped, not fatal', async () => {
+  db.prepare("INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES ('bot_thoth',1,999,999,'message','not json at all',?)").run(t0);
+  const res = await call(signIn('usr_owner'));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as any;
+  assert.ok(!body.messages.some((m: any) => m.text === ''), 'the broken row is not shown as an empty message');
 });
 
 test('with the bridge unconfigured the panel is a 404, not an empty page', async () => {
