@@ -33,17 +33,19 @@ const job = (id: string, user: string, botId: string, title: string, text: strin
     .run(id, user, botId, title, `src-${id}`, status, t0, t0 + 1000, t0 + 7000, text, 'done: ' + title);
 
 job('job_1', 'usr_owner', 'bot_thoth', 'Bridge smoke test', 'Reply "bridge ok" and stop.\n\nSource: grokbot:smoke-1');
+db.prepare("UPDATE grok_jobs SET payload_hash=? WHERE id='job_1'").run('HASH-SENTINEL-9f2a');
 job('job_2', 'usr_owner', 'bot_thoth', 'Long brief', 'x'.repeat(9000));
 job('job_secret', 'usr_other', 'bot_other', 'Not yours', 'other user brief');
 
 db.prepare("INSERT INTO grok_outbox(job_id,event,message,status,attempts,next_at,created_at,delivered_at) VALUES ('job_1','completed','completed: bridge ok','delivered',1,?,?,?)").run(t0, t0, t0 + 7000);
 db.prepare("INSERT INTO grok_outbox(job_id,event,message,status,attempts,next_at,created_at,last_error) VALUES ('job_2','needs_input','question: which one?','dead',10,?,?,'delivery failed')").run(t0, t0);
-db.prepare("INSERT INTO grok_audit(at,ip,method,route,bot_id,source_ref,status,reason) VALUES (?,?,?,?,?,?,?,?)").run(t0, '203.0.113.9', 'POST', '/api/integrations/grok/jobs', 'bot_thoth', 'grokbot:smoke-1', 202, 'accepted');
+db.prepare("INSERT INTO grok_audit(at,ip,key_id,method,route,bot_id,source_ref,status,reason) VALUES (?,?,?,?,?,?,?,?,?)").run(t0, '203.0.113.9', 'KEYID-SENTINEL-77', 'POST', '/api/integrations/grok/jobs', 'bot_thoth', 'grokbot:smoke-1', 202, 'accepted');
 db.prepare("INSERT INTO grok_audit(at,ip,method,route,status,reason) VALUES (?,?,?,?,?,?)").run(t0 + 5, '198.51.100.4', 'GET', '/api/integrations/grok/jobs/job_1', 200, null);
 // A message the bridge appended to Thoth's thread, and one from a person that must not be listed.
 const msg = (botId: string, text: string, from: object) => db.prepare("INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,1,(SELECT coalesce(max(seq),0)+1 FROM rows WHERE bot_id=?),1,'message',?,?)").run(botId, botId, JSON.stringify({ type: 'message', role: 'user', text, from }), t0);
 msg('bot_thoth', 'Bridge smoke test\n\nReply "bridge ok" and stop.', { kind: 'bot', id: 'grok-bot', name: 'Grok Bot' });
 msg('bot_thoth', 'just a normal chat line', { kind: 'human', id: 'usr_owner' });
+msg('bot_thoth', 'L'.repeat(3000), { kind: 'bot', id: 'grok-bot', name: 'Grok Bot' });
 msg('bot_other', 'other user grok message', { kind: 'bot', id: 'grok-bot', name: 'Grok Bot' });
 
 const signIn = (userId: string) => {
@@ -84,15 +86,35 @@ test('the owner sees their jobs, callbacks, messages and audit', async () => {
   const j1 = body.jobs.find((j: any) => j.id === 'job_1');
   assert.equal(j1.callbacks.length, 1);
   assert.equal(j1.callbacks[0].status, 'delivered');
-  assert.equal(body.messages.length, 1, 'only the groom-bot message from this owner’s bot');
-  assert.match(body.messages[0].text, /^Bridge smoke test/);
+  assert.equal(body.messages.length, 2, 'only the Grok Bot messages from this owner’s bot');
+  assert.deepEqual(body.totals, { jobs: 2, messages: 2, audit: 2 }, 'totals are the real counts');
+  assert.equal(body.counts.jobs, 2);
+  assert.equal(typeof body.messages[0].generation, 'number', 'generation travels with the message so keys stay unique');
   assert.equal(body.audit.length, 2);
 });
 
-test('a long brief is cut, not stored whole in the response', async () => {
+test('a long brief is cut and flagged, a short one is not flagged', async () => {
   const body = (await (await call(signIn('usr_owner'))).json()) as any;
   const long = body.jobs.find((j: any) => j.id === 'job_2');
   assert.equal(long.brief.length, 4000);
+  assert.equal(long.briefCut, true);
+  const short = body.jobs.find((j: any) => j.id === 'job_1');
+  assert.equal(short.briefCut, false, 'a brief under the cap is not reported as cut');
+});
+
+test('a long message is truncated and flagged, not dropped', async () => {
+  const body = (await (await call(signIn('usr_owner'))).json()) as any;
+  const long = body.messages.find((m: any) => m.text.startsWith('LLLL'));
+  assert.ok(long, 'the 3,000-character message is in the payload');
+  assert.equal(long.text.length, 2000);
+  assert.equal(long.textCut, true);
+});
+
+test('no key id or payload hash is in the payload', async () => {
+  const body = (await (await call(signIn('usr_owner'))).json()) as any;
+  const json = JSON.stringify(body);
+  assert.ok(!json.includes('HASH-SENTINEL-9f2a'), 'the job payload hash is not exposed');
+  assert.ok(!json.includes('KEYID-SENTINEL-77'), 'the audit key id is not exposed');
 });
 
 test('client addresses are masked', async () => {

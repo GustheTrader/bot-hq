@@ -59,7 +59,7 @@ export function GrokPanelSection() {
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Jobs ({data.counts.jobs})</div>
+        <div className="cfg-section__label">Jobs{data.counts.jobs !== data.totals.jobs ? ` (latest ${data.counts.jobs} of ${data.totals.jobs})` : ` (${data.totals.jobs})`}</div>
         {data.jobs.length === 0 ? (
           <div className="cfg-card"><div className="cfg-empty cfg-empty--flat">No bridge jobs have been run on this server yet.</div></div>
         ) : (
@@ -74,7 +74,7 @@ export function GrokPanelSection() {
                 <div className="cfg-row"><span className="cfg-chip cfg-chip--muted">Asked</span><span>{when(j.created_at)} · {j.bot_id} · {j.source_ref}</span></div>
                 <details>
                   <summary>Brief</summary>
-                  <pre className="cfg-code">{j.brief}{j.brief.length >= 4000 ? '\n…cut at 4000 characters' : ''}</pre>
+                  <pre className="cfg-code">{j.brief}{j.briefCut ? '\n…cut at 4000 characters' : ''}</pre>
                 </details>
                 <div className="cfg-row"><span className="cfg-chip cfg-chip--muted">Reply</span><span>{j.final_reply || (j.status === 'needs_input' ? 'Waiting on a question' : '—')}</span></div>
                 {j.end_reason && <div className="cfg-row"><span className="cfg-chip cfg-chip--muted">Ended</span><span>{j.end_reason}</span></div>}
@@ -90,23 +90,30 @@ export function GrokPanelSection() {
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Messages in the bot’s thread ({data.counts.messages})</div>
+        <div className="cfg-section__label">Messages in the bot’s thread{data.counts.messages !== data.totals.messages ? ` (latest ${data.counts.messages} of ${data.totals.messages})` : ` (${data.totals.messages})`}</div>
         <div className="cfg-card">
           {data.messages.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">No messages have come in from Grok Bot.</div>
           ) : (
-            data.messages.map((m) => (
-              <div className="cfg-row" key={`${m.botId}-${m.seq}`}>
-                <span className="cfg-chip cfg-chip--muted">{relativeShort(m.at)}</span>
-                <span>{m.text.replace(/\s+/g, ' ').slice(0, 300)}</span>
-              </div>
-            ))
+            data.messages.map((m) => {
+              const flat = m.text.replace(/\s+/g, ' ');
+              return (
+                <div className="cfg-row" key={`${m.botId}-${m.generation}-${m.seq}`}>
+                  <span className="cfg-chip cfg-chip--muted">{relativeShort(m.at)}</span>
+                  {flat.length > 300 ? (
+                    <details><summary>{flat.slice(0, 300)}…</summary><pre className="cfg-code">{m.text}{m.textCut ? '\n…cut at 2000 characters' : ''}</pre></details>
+                  ) : (
+                    <span>{flat}</span>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       </section>
 
       <section className="cfg-section">
-        <div className="cfg-section__label">Requests ({data.counts.audit})</div>
+        <div className="cfg-section__label">Requests{data.counts.audit !== data.totals.audit ? ` (latest ${data.counts.audit} of ${data.totals.audit})` : ` (${data.totals.audit})`}</div>
         <div className="cfg-card">
           {data.audit.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">No bridge requests recorded.</div>

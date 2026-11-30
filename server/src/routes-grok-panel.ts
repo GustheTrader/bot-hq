@@ -6,7 +6,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 /**
  * Read-only panel for the Grok Bot bridge: what each job asked, what the bot replied, what callbacks were
  * delivered and what the bridge refused. It reads the same tables the bridge writes and nothing else — no
- * key, no environment dump, no callback or webhook call — and only the owner of the bridge can open it.
+ * key, no environment dump, no callback or webhook call — and only the person who owns the bridge can open it.
  *
  * What this deliberately does NOT claim: there is no per-step trace (a job carries a step count and a
  * last-step label, not a log), and chat rows are not tagged with a job id, so messages are listed in
@@ -19,10 +19,11 @@ grokPanelApi.use('/*', requireUser);
 const BRIEF_MAX = 4000;
 const MESSAGE_MAX = 2000;
 const CALLBACK_MAX = 600;
+const MAX_PAGE = 200;
 
 const page = (v: string | undefined, fallback: number) => {
   const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.trunc(n), 200) : fallback;
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.trunc(n), MAX_PAGE) : fallback;
 };
 
 /** Enough of an address to show where a request came from, never a full client IP. */
@@ -57,15 +58,20 @@ grokPanelApi.get('/transcript', (c) => {
   const jobs = db
     .prepare(
       `SELECT id, bot_id, title, status, source_ref, created_at, started_at, finished_at, steps, last_step,
-              final_reply, end_reason, substr(coalesce(pending_text,''),1,?) AS brief
+              final_reply, end_reason, substr(coalesce(pending_text,''),1,?) AS brief,
+              CASE WHEN length(coalesce(pending_text,''))>? THEN 1 ELSE 0 END AS briefCut
          FROM grok_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(BRIEF_MAX, actor, limit) as any[];
+    .all(BRIEF_MAX, BRIEF_MAX, actor, limit) as any[];
 
+  // Only the callbacks of the jobs on this page: the outbox keeps every delivery forever, and the panel
+  // must not get slower as that table grows.
   const callbacks = db.prepare(
     `SELECT id, job_id, event, status, attempts, created_at, delivered_at, dead_at, substr(message,1,?) AS message
-       FROM grok_outbox WHERE job_id IN (SELECT id FROM grok_jobs WHERE user_id=?) ORDER BY id`,
-  ).all(CALLBACK_MAX, actor) as any[];
+       FROM grok_outbox
+      WHERE job_id IN (SELECT id FROM grok_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?)
+      ORDER BY id`,
+  ).all(CALLBACK_MAX, actor, limit) as any[];
 
   const audit = db
     .prepare(
@@ -74,25 +80,26 @@ grokPanelApi.get('/transcript', (c) => {
     )
     .all(limit * 2) as any[];
 
-  const rows = db
+  // The two fields the panel needs come out of the row body in SQL: taking a substring of the JSON first
+  // would cut long messages and make them disappear instead of showing up truncated.
+  const messages = db
     .prepare(
-      `SELECT bot_id, seq, created_at, substr(body,1,8000) AS body FROM rows
-        WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND body LIKE '%"grok-bot"%'
+      `SELECT bot_id, generation, seq, created_at,
+              substr(coalesce(json_extract(body,'$.text'),''),1,?) AS text,
+              length(coalesce(json_extract(body,'$.text'),'')) AS textLen
+         FROM rows
+        WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?)
+          AND json_extract(body,'$.from.id')='grok-bot'
         ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(actor, limit) as any[];
+    .all(MESSAGE_MAX, actor, limit) as any[];
 
-  const messages = rows.flatMap((r) => {
-    let b: any;
-    try {
-      b = JSON.parse(r.body);
-    } catch {
-      return [];
-    }
-    if (b?.from?.id !== 'grok-bot') return [];
-    const text = typeof b.text === 'string' ? b.text : '';
-    return [{ at: r.created_at, botId: r.bot_id, seq: r.seq, text: text.slice(0, MESSAGE_MAX) }];
-  });
+  const count = (sql: string, ...args: any[]) => (db.prepare(sql).get(...args) as any).n as number;
+  const totals = {
+    jobs: count('SELECT COUNT(*) n FROM grok_jobs WHERE user_id=?', actor),
+    messages: count("SELECT COUNT(*) n FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND json_extract(body,'$.from.id')='grok-bot'", actor),
+    audit: count("SELECT COUNT(*) n FROM grok_audit WHERE route LIKE '/api/integrations/grok%'"),
+  };
 
   const byJob = new Map<string, any[]>();
   for (const cb of callbacks) byJob.set(cb.job_id, [...(byJob.get(cb.job_id) ?? []), cb]);
@@ -100,10 +107,12 @@ grokPanelApi.get('/transcript', (c) => {
   return c.json(
     {
       generatedAt: now(),
-      jobs: jobs.map((j) => ({ ...j, callbacks: byJob.get(j.id) ?? [] })),
-      messages,
+      jobs: jobs.map((j) => ({ ...j, briefCut: j.briefCut === 1, callbacks: byJob.get(j.id) ?? [] })),
+      messages: messages.map((m) => ({ at: m.created_at, botId: m.bot_id, generation: m.generation, seq: m.seq, text: m.text, textCut: m.textLen > MESSAGE_MAX })),
       audit: audit.map((a) => ({ ...a, ip: maskIp(a.ip) })),
       counts: { jobs: jobs.length, messages: messages.length, audit: audit.length },
+      totals,
+      limit,
       limitations: LIMITATIONS,
     },
     200,
