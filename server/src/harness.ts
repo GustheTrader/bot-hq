@@ -6,6 +6,8 @@ import { env } from './env.js';
 import { displayFor } from './box.js';
 import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
+import { ownsComputer } from './computer-owner.js';
+import { useAccountGithub } from './account-github.js';
 
 /**
  * Harnesses: the agent program that runs a bot's turns. Hermes is the built-in one (agent/loop.ts
@@ -39,6 +41,22 @@ export const visibleHarnesses = () => HARNESSES.filter((h) => !harnessHidden(h.i
 export function harnessSwitchRefusal(current: string, next: HarnessId): string | null {
   if (next === current || !harnessHidden(next)) return null;
   return `${HARNESSES.find((h) => h.id === next)!.name} is turned off on this server.`;
+}
+
+/**
+ * Why a bot of `userId` may not run on `next`, or null when it may. The agent programs other than Hermes use the
+ * computer's own subscriptions (Claude, ChatGPT…), which are its owner's, so another account's bots stay on Hermes
+ * with the free open-weight model.
+ */
+export function harnessRefusalFor(userId: string, next: HarnessId): string | null {
+  if (next === 'hermes' || ownsComputer(userId)) return null;
+  return `${HARNESSES.find((h) => h.id === next)!.name} runs on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.`;
+}
+
+/** The account a bot belongs to, when that account does not own the computer. */
+function outsideOwner(botId: string): string | null {
+  const owner = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as { user_id?: string } | undefined)?.user_id;
+  return owner && !ownsComputer(owner) ? owner : null;
 }
 
 const installed = new Map<string, boolean>();
@@ -208,6 +226,9 @@ function sharedLinks(dirs: Record<string, string>): [to: string, from: string][]
   ];
 }
 
+/** What a bot of another account may still share: no credentials live in these. */
+const SHAREABLE = /\/(skills|plugins)$/;
+
 /**
  * The env a bot's harness processes get for home and config. Bots must not share these: a harness
  * turn can read anything in its own config dir, including another bot's transcripts. Credentials are
@@ -227,13 +248,21 @@ export function botEnvDirs(botId: string): Record<string, string> {
     CLAUDE_CONFIG_DIR: `${root}/claude`,
     PI_CODING_AGENT_DIR: `${root}/pi`,
   };
+  // A bot of an account that does not own the computer shares only skills and plugins: no sign-ins, keys or model
+  // settings of the owner's, and GitHub is the account's own.
+  const outside = outsideOwner(botId);
   try {
     for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
     for (const [to, from] of sharedLinks(dirs)) {
+      if (outside && !SHAREABLE.test(to)) {
+        try { if (fs.lstatSync(to).isSymbolicLink()) fs.unlinkSync(to); } catch { /* not there */ }
+        continue;
+      }
       if (fs.existsSync(to) || !fs.existsSync(from)) continue;
       fs.symlinkSync(from, to);
     }
+    if (outside) useAccountGithub(dirs.HOME, outside);
   } catch { /* a missing link costs a sign-in, not the turn */ }
   return dirs;
 }
@@ -245,6 +274,8 @@ const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 
 function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
+  // The model keys are the owner's.
+  if (botId && outsideOwner(botId)) { delete out.DEEPSEEK_API_KEY; delete out.OPENROUTER_API_KEY; }
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));

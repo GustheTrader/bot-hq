@@ -20,7 +20,7 @@ import { listSubscriptions } from './subscriptions.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
-import { HARNESSES, harnessInstalled, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
+import { HARNESSES, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
 import { interrupt } from './agent/loop.js';
 import { checkBot } from './engine-check.js';
 import type { LibraryFile, Skill } from './types.js';
@@ -141,7 +141,7 @@ configApi.patch('/bots/:id/harness', async (c) => {
   const harness = p.harness ?? b.harness ?? 'hermes';
   if (!isHarnessId(harness)) return c.json({ error: 'unknown harness' }, 400);
   const def = HARNESSES.find((h) => h.id === harness)!;
-  const refusal = harnessSwitchRefusal(b.harness ?? 'hermes', harness);
+  const refusal = harnessSwitchRefusal(b.harness ?? 'hermes', harness) ?? harnessRefusalFor(b.user_id, harness);
   if (refusal) return c.json({ error: refusal }, 409);
   if (!box.local || !harnessInstalled(def)) return c.json({ error: `${def.name} is not installed on the computer.` }, 409);
   const switching = harness !== (b.harness ?? 'hermes');

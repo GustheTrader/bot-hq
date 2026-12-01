@@ -27,6 +27,10 @@ import { voiceApi } from './voice.js';
 import { cancelBridgeJobForQuestion, interruptOpenJobs, resumeBridgeJob } from './grok-jobs.js';
 import { TeamError, addMember, listMembers, removeMember, workspaceOf } from './team-members.js';
 import { ownsComputer } from './computer-owner.js';
+import { accountGithubConnected } from './account-github.js';
+import { account as accountGithub, cancelConnect as cancelAccountGithub, connect as connectAccountGithub } from './github-backup.js';
+import { cancelDeviceLogin, deviceStatus, startDeviceLogin } from './github-device.js';
+import { githubStatus } from './workspace.js';
 import { cancelMacroLogin, finishMacroLogin, macroStatus, startMacroLogin } from './macro.js';
 import { MacroError } from './macro-client.js';
 import { gtmCompany, gtmOverview, gtmThread } from './macro-gtm.js';
@@ -60,19 +64,18 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
     'INSERT INTO bots(id,user_id,name,label,description,instructions,avatar_shape,avatar_color,avatar_image,mode,is_primary,space_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
   ).run(id, userId, b.name.trim().slice(0, 60) || 'New Bot', b.label ?? '', b.description ?? '', b.instructions ?? '', shape, color, image, b.mode === 'teammate' ? 'teammate' : 'personal', b.isPrimary ? 1 : 0, spaceId, now(), now());
   // The first bot is the agent that already runs on the computer; the others get an engine of their own.
-  if (assignEngine(id) === 'managed') provisionEngine(id);
+  const engine = assignEngine(id);
+  // Every bot of an account that does not own the computer runs on the free open-weight model with Code Mode on
+  // (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
+  if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
+  if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;
 }
 
-/**
- * A new account's main bot. An account that does not own the computer starts on the free open-weight model with
- * Code Mode on (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
- */
+/** A new account's main bot (createBot puts an outside account's bots on the free model). */
 function createMainBot(userId: string) {
-  const bot = createBot(userId, { name: env.primaryBotName, label: env.primaryBotLabel, description: 'Your main point of contact. Checks in proactively and coordinates work with your other Bots.', avatarShape: 'blob', avatarColor: 'black', isPrimary: true });
-  if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, bot.id);
-  return bot;
+  return createBot(userId, { name: env.primaryBotName, label: env.primaryBotLabel, description: 'Your main point of contact. Checks in proactively and coordinates work with your other Bots.', avatarShape: 'blob', avatarColor: 'black', isPrimary: true });
 }
 
 export function findOrCreateUser(email: string, name?: string, preferId?: string) {
@@ -274,16 +277,47 @@ const templateConnections = (): ReadonlySet<Requirement> => new Set<Requirement>
 
 api.get('/bot-templates', (c) => c.json({ templates: publicTemplates(templateConnections()) }));
 
+/**
+ * The GitHub account a new Bot works with (the Connect GitHub step in Create New Bot). In the owner's workspace it
+ * is the computer's own gh sign-in; any other account connects its own (the one Settings → Backups uses too).
+ * `connected` is the GitHub login, or null.
+ */
+api.get('/github-account', async (c) => {
+  const id = c.get('user').id;
+  if (ownsComputer(id)) {
+    const s = await githubStatus().catch(() => null);
+    return c.json({ computer: true, connected: s?.signedIn ? s.account : null, device: deviceStatus() });
+  }
+  const who = await accountGithub(id).catch(() => null);
+  return c.json({ computer: false, connected: who?.login ?? null, device: deviceStatus(`user:${id}`) });
+});
+/** Starts the GitHub device sign-in and returns the code to type at github.com/login/device. */
+api.post('/github-account/connect', async (c) => {
+  const id = c.get('user').id;
+  try { return c.json(ownsComputer(id) ? await startDeviceLogin() : await connectAccountGithub(id)); }
+  catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
+});
+api.delete('/github-account/connect', (c) => {
+  const id = c.get('user').id;
+  if (ownsComputer(id)) cancelDeviceLogin(); else cancelAccountGithub(id);
+  return c.json({ ok: true });
+});
+
 /** A new Bot from a template: its persona and instructions, the agent program it runs on, and its first routine. */
 function createFromTemplate(userId: string, body: any) {
   const plan = planFromTemplate(String(body.template), body.inputs ?? {}, { name: body.name, timezone: body.timezone, available: templateConnections() });
+  const outside = !ownsComputer(userId);
+  // In the owner's workspace the bot uses the computer's GitHub; another account connects its own first.
+  if (plan.needsGithub && outside && !accountGithubConnected(userId)) throw new TemplateError('Connect your GitHub account first: this Bot opens pull requests with it.');
   // Two businesses using one template would otherwise both get a "Dispatch Lead", and bots are addressed by name.
   const spaceId = spaceIdFrom(userId, body.spaceId);
   const name = unusedBotName(userId, plan.bot.name, spaceId ? getSpace(userId, spaceId)!.name : null);
   const bot = createBot(userId, { ...plan.bot, name, avatarShape: body.avatarShape, avatarImage: body.avatarImage ?? plan.bot.avatarImage, mode: body.mode, spaceId });
 
   const def = HARNESSES.find((h) => h.id === plan.harness);
-  if (def && def.id !== 'hermes' && box.local && harnessInstalled(def)) {
+  if (def && def.id !== 'hermes' && outside) {
+    appendRow(bot.id, 'notice', { type: 'notice', tone: 'info', text: `This Bot runs on Hermes with your free open-weight model and Code Mode (${def.name} would use the computer owner’s subscription). It works in GitHub with your own account.` });
+  } else if (def && def.id !== 'hermes' && box.local && harnessInstalled(def)) {
     db.prepare('UPDATE bots SET harness=?, harness_model=NULL, updated_at=? WHERE id=?').run(def.id, now(), bot.id);
   } else if (def && def.id !== 'hermes') {
     appendRow(bot.id, 'notice', { type: 'notice', tone: 'warn', text: `${def.name} is not installed on the computer, so this Bot runs on Hermes for now. Switch it in the Engine panel once ${def.name} is installed.` });
