@@ -170,7 +170,8 @@ export function CreateBotModal() {
           {template && (
             <div className="template-form">
               <p className="template-form__blurb">{template.blurb}</p>
-              <p className="template-form__meta">Runs on {template.harness === 'claude-code' ? 'Claude Code' : template.harness} · Works with {template.worksWith.join(', ')}</p>
+              {/* Another account's bots run on Hermes with the free model (the server keeps them there). */}
+              <p className="template-form__meta">Runs on {gh !== null && gh !== 'loading' && !gh.computer ? 'Hermes with the free open-weight model' : template.harness === 'claude-code' ? 'Claude Code' : template.harness} · Works with {template.worksWith.join(', ')}</p>
               {needsGithub && <GitHubStep gh={gh} onChange={loadGithub} />}
               {template.inputs.map((i) => (
                 <label key={i.key} className="template-form__field">
