@@ -3,11 +3,11 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { Cron } from 'croner';
 import { db, now } from './db.js';
-import { env } from './env.js';
 import { banksForUser, bankById } from './memory-banks.js';
 import { exportBanks, looksSecret, safeName } from './obsidian.js';
 import { cancelDeviceLogin, deviceStatus, startDeviceLoginFor, type DeviceState } from './github-device.js';
 import { accountDir, accountGhDir } from './account-github.js';
+import { backupParts } from './store.js';
 
 /**
  * Backups of each person's bots to a private GitHub repo in the person's own GitHub account (one repo per person,
@@ -21,7 +21,8 @@ import { accountDir, accountGhDir } from './account-github.js';
  */
 
 export type Schedule = 'off' | 'hourly' | 'daily' | 'weekly';
-export interface Include { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean }
+/** `trace`: chats plus each tool step, per month (off for the account backup unless a bot's backup routine asks). */
+export interface Include { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean; trace: boolean }
 export interface BackupConfig { repo: string; schedule: Schedule; hour: number; weekday: number; timezone: string; include: Include }
 export interface BackupStatus {
   connected: string | null;
@@ -38,7 +39,7 @@ export class BackupError extends Error {
 }
 
 export const DEFAULT_REPO = 'bothq-backup';
-const DEFAULT_INCLUDE: Include = { memory: true, hindsight: true, threads: true, skills: true };
+const DEFAULT_INCLUDE: Include = { memory: true, hindsight: true, threads: true, skills: true, trace: false };
 /** Most chat messages written per bot (the newest). */
 const MAX_MESSAGES = 20_000;
 const WITHHELD = '[withheld: looked like a key or token]';
@@ -217,7 +218,12 @@ const SETTINGS = ['mode', 'is_primary', 'effort', 'harness', 'harness_model', 'm
  * threads/<YYYY-MM>.md. Folder names come from bot names (made unique; a name that looks like a key uses the id).
  * Anything that looks like a key or token is withheld: line by line in text, whole in one-line fields.
  */
-export function botFiles(userId: string, include: Include): Map<string, string> {
+/**
+ * The files for each bot (or only `opts.only`). A bot's backup routine adds its parts to the account's choice
+ * (`opts.per`), so an account backup never drops what a routine pushed. Folder names are worked out across all
+ * the bots either way, so one bot's folder is the same in both.
+ */
+export function botFiles(userId: string, include: Include, opts: { only?: string; per?: Map<string, Partial<Include>> } = {}): Map<string, string> {
   const out = new Map<string, string>();
   const bots = db.prepare("SELECT * FROM bots WHERE user_id=? ORDER BY created_at").all(userId) as any[];
   const used = new Set<string>();
@@ -225,7 +231,11 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
     if (b.hidden) continue;
     const name = field(b.name);
     const folder = uniqueName(name === WITHHELD ? `bot ${idPiece(b.id)}` : safeName(name), b.id, used);
+    if (opts.only && b.id !== opts.only) continue;
     const dir = `bots/${folder}`;
+    const extra = opts.per?.get(b.id) ?? {};
+    const inc: Include = { ...include };
+    for (const k of Object.keys(extra) as (keyof Include)[]) if (extra[k]) inc[k] = true;
     const kind = b.kind === 'team' ? 'team' : 'bot';
     const settings = SETTINGS.filter((k) => b[k] !== undefined && b[k] !== null && b[k] !== '').map((k) => `${k}: ${JSON.stringify(typeof b[k] === 'string' ? field(b[k]) : b[k])}`);
     out.set(`${dir}/bot.md`, [
@@ -233,11 +243,11 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
       `# ${name}`, '', b.description ? `${redact(b.description)}\n` : '', '## Instructions', '', redact(b.instructions || '(none)'), '',
     ].join('\n'));
 
-    if (include.memory) {
+    if (inc.memory) {
       const mems = db.prepare('SELECT text, created_at FROM memories WHERE bot_id=? ORDER BY created_at').all(b.id) as any[];
       out.set(`${dir}/memories.md`, [`# What ${name} remembers`, '', ...(mems.length ? mems.map((m) => `- ${redact(String(m.text)).replace(/\n+/g, ' ')} (${iso(m.created_at).slice(0, 10)})`) : ['(nothing yet)']), ''].join('\n'));
     }
-    if (include.skills) {
+    if (inc.skills) {
       const skills = db.prepare('SELECT * FROM skills WHERE bot_id=? ORDER BY name').all(b.id) as any[];
       const names = new Set<string>();
       for (const s of skills) {
@@ -246,7 +256,7 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
         out.set(`${dir}/skills/${file}.md`, ['---', `name: ${JSON.stringify(sName)}`, ...(s.description ? [`description: ${JSON.stringify(field(s.description))}`] : []), '---', '', redact(String(s.body)), ''].join('\n'));
       }
     }
-    if (include.threads) {
+    if (inc.threads) {
       const rows = (db.prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND kind='message' ORDER BY created_at DESC, seq DESC LIMIT ?").all(b.id, MAX_MESSAGES) as any[]).reverse();
       const byMonth = new Map<string, string[]>();
       for (const r of rows) {
@@ -260,16 +270,53 @@ export function botFiles(userId: string, include: Include): Map<string, string> 
       }
       for (const [month, parts] of byMonth) out.set(`${dir}/threads/${month}.md`, [`# ${name}: ${month}`, '', ...parts].join('\n'));
     }
+    if (inc.trace) for (const [month, text] of traceFiles(b.id, name)) out.set(`${dir}/trace/${month}.md`, text);
+  }
+  return out;
+}
+
+const MAX_TRACE = 20_000;
+
+/** A bot's trace, one file per month: what was said, and each tool it used with its short result (never its arguments). */
+function traceFiles(botId: string, name: string): Map<string, string> {
+  const rows = (db.prepare("SELECT kind, body, created_at FROM rows WHERE bot_id=? AND kind IN ('message','tool-call') ORDER BY created_at DESC, seq DESC LIMIT ?").all(botId, MAX_TRACE) as any[]).reverse();
+  const byMonth = new Map<string, string[]>();
+  for (const r of rows) {
+    let m: any;
+    try { m = JSON.parse(r.body); } catch { continue; }
+    let line = '';
+    if (r.kind === 'message') {
+      const text = typeof m?.text === 'string' ? m.text.trim() : '';
+      if (!text) continue;
+      const who = field(m.role === 'user' ? (m.from?.name || m.author || 'You') : (m.author || name));
+      line = `### ${day(r.created_at)} · ${who}\n\n${redact(text)}\n`;
+    } else {
+      const summary = typeof m?.summary === 'string' && m.summary.trim() ? `: ${redact(m.summary.trim().replace(/\s+/g, ' ').slice(0, 300))}` : '';
+      line = `- ${day(r.created_at)} · tool ${field(m?.label || m?.name || 'tool')} (${field(m?.name ?? '')}) · ${field(m?.status ?? '')}${summary}\n`;
+    }
+    const month = iso(r.created_at).slice(0, 7);
+    (byMonth.get(month) ?? byMonth.set(month, []).get(month)!).push(line);
+  }
+  return new Map([...byMonth].map(([month, parts]) => [month, [`# ${name}: trace ${month}`, '', 'What was said, and each tool step with its result.', '', ...parts].join('\n')]));
+}
+
+/** What each bot's enabled backup routine adds to the account backup. */
+function routineParts(userId: string): Map<string, Partial<Include>> {
+  const out = new Map<string, Partial<Include>>();
+  for (const r of db.prepare("SELECT r.bot_id, r.prompt FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.action='github-backup' AND r.enabled=1").all(userId) as any[]) {
+    const p = backupParts(r.prompt);
+    const cur = out.get(r.bot_id) ?? {};
+    out.set(r.bot_id, { memory: cur.memory || p.memory, skills: cur.skills || p.skills, trace: cur.trace || p.trace });
   }
   return out;
 }
 
 function readme(login: string, cfg: BackupConfig): string {
-  const what = [cfg.include.memory && 'memories', cfg.include.skills && 'skills', cfg.include.threads && 'chat threads', cfg.include.hindsight && 'Hindsight memory banks'].filter(Boolean).join(', ');
+  const what = [cfg.include.memory && 'memories', cfg.include.skills && 'skills', cfg.include.threads && 'chat threads', cfg.include.trace && 'traces', cfg.include.hindsight && 'Hindsight memory banks'].filter(Boolean).join(', ');
   return [
     '# Bot HQ backup', '',
     `Backups of ${login}'s bots from Bot HQ: each bot's settings and instructions, ${what}.`, '',
-    '- `bots/<bot>/` one folder per bot (and team): `bot.md`, `memories.md`, `skills/`, `threads/<month>.md`',
+    '- `bots/<bot>/` one folder per bot (and team): `bot.md`, `memories.md`, `skills/`, `threads/<month>.md`, `trace/<month>.md` (chats and tool steps)',
     '- `Memory/` the Hindsight banks as linked notes (open the repo as an Obsidian vault to browse them)', '',
     'Written by Bot HQ on each backup; edits to these files are overwritten. Lines that looked like a key or token are withheld.', '',
   ].join('\n');
@@ -317,9 +364,10 @@ export function removeGenerated(dir: string) {
 }
 
 /** Writes the files under `root`, replacing what is under bots/ (so deleted bots and skills disappear). Owner-only permissions. */
-function writeTree(root: string, files: Map<string, string>) {
+/** Writes the files, first clearing `clear` (all of bots/, or one bot's folder) so removed things go too. */
+function writeTree(root: string, files: Map<string, string>, clear = 'bots') {
   assertNoLinks(root);
-  fs.rmSync(path.join(root, 'bots'), { recursive: true, force: true });
+  fs.rmSync(path.join(root, ...clear.split('/')), { recursive: true, force: true });
   for (const [rel, text] of files) {
     const file = path.join(root, ...rel.split('/'));
     if (!path.resolve(file).startsWith(path.resolve(root) + path.sep)) continue; // never outside the repo
@@ -328,8 +376,12 @@ function writeTree(root: string, files: Map<string, string>) {
   }
 }
 
-/** One backup now: make sure the private repo exists, write the files, commit and push. Never two at once per person. */
-export async function runBackup(userId: string): Promise<NonNullable<BackupStatus['last']>> {
+/**
+ * One backup now: make sure the private repo exists, write the files, commit and push. Never two at once per person.
+ * With `opts.botId` only that bot's folder is written (a bot's backup routine, with `opts.include` added to the
+ * account's choice); the account's own last-backup status is left alone.
+ */
+export async function runBackup(userId: string, opts: { botId?: string; include?: Partial<Include> } = {}): Promise<NonNullable<BackupStatus['last']>> {
   if (running.has(userId)) throw new BackupError('A backup is already running.', 409);
   running.add(userId);
   try {
@@ -378,10 +430,17 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
       throw new BackupError(`Could not read ${full}: ${firstLine(fetched)}`);
     } // else: a new, empty repo.
 
-    const files = botFiles(userId, cfg.include);
+    const per = routineParts(userId);
+    if (opts.botId) per.set(opts.botId, { ...(per.get(opts.botId) ?? {}), ...opts.include });
+    const files = botFiles(userId, cfg.include, { per, only: opts.botId });
+    let note: string | null = null;
+    if (opts.botId) {
+      const folder = [...files.keys()][0]?.split('/').slice(0, 2).join('/');
+      if (!folder) throw new BackupError('That bot is not backed up (it is hidden or gone).', 404);
+      writeTree(dir, files, folder);
+    } else {
     files.set('README.md', readme(who.login, cfg));
     writeTree(dir, files);
-    let note: string | null = null;
     if (cfg.include.hindsight) {
       try {
         const banks = banksForUser(userId).map((b) => bankById(userId, b.id)).filter((b): b is NonNullable<typeof b> => !!b);
@@ -394,27 +453,29 @@ export async function runBackup(userId: string): Promise<NonNullable<BackupStatu
     } else {
       removeGenerated(path.join(dir, 'Memory'));
     }
+    }
 
     const add = await git(userId, ['add', '-A'], dir);
     if (add.code !== 0) throw new BackupError(`git add: ${firstLine(add)}`);
     const diff = await git(userId, ['diff', '--cached', '--quiet'], dir);
     if (diff.code === 0) {
       const last = { at: now(), status: 'unchanged' as const, error: null, commit: null, files: files.size, note };
-      setLast(userId, 'unchanged', last);
+      if (!opts.botId) setLast(userId, 'unchanged', last);
       return last;
     }
     const author = { GIT_AUTHOR_NAME: who.login, GIT_AUTHOR_EMAIL: `${who.id ? `${who.id}+` : ''}${who.login}@users.noreply.github.com` };
-    const commit = await git(userId, ['commit', '-q', '-m', `Bot HQ backup ${iso(now()).slice(0, 16).replace('T', ' ')} UTC`], dir, { ...author, GIT_COMMITTER_NAME: author.GIT_AUTHOR_NAME, GIT_COMMITTER_EMAIL: author.GIT_AUTHOR_EMAIL });
+    const what = opts.botId ? `Bot HQ backup of ${field((db.prepare('SELECT name FROM bots WHERE id=?').get(opts.botId) as any)?.name ?? 'a bot')}` : 'Bot HQ backup';
+    const commit = await git(userId, ['commit', '-q', '-m', `${what} ${iso(now()).slice(0, 16).replace('T', ' ')} UTC`], dir, { ...author, GIT_COMMITTER_NAME: author.GIT_AUTHOR_NAME, GIT_COMMITTER_EMAIL: author.GIT_AUTHOR_EMAIL });
     if (commit.code !== 0) throw new BackupError(`git commit: ${firstLine(commit)}`);
     const push = await git(userId, ['push', '-q', 'origin', `HEAD:${branch}`], dir);
     if (push.code !== 0) throw new BackupError(`Push to ${full} failed: ${firstLine(push)}`);
     const sha = (await git(userId, ['rev-parse', '--short', 'HEAD'], dir)).stdout.trim() || null;
     const last = { at: now(), status: 'ok' as const, error: null, commit: sha, files: files.size, note };
-    setLast(userId, 'ok', last);
+    if (!opts.botId) setLast(userId, 'ok', last);
     return last;
   } catch (e: any) {
     const error = e instanceof BackupError ? e.message : `Backup failed: ${String(e?.message ?? e).slice(0, 200)}`;
-    if (!(e instanceof BackupError && e.status === 409 && /already running/.test(e.message))) setLast(userId, 'error', { error });
+    if (!opts.botId && !(e instanceof BackupError && e.status === 409 && /already running/.test(e.message))) setLast(userId, 'error', { error });
     throw e instanceof BackupError ? e : new BackupError(error);
   } finally {
     running.delete(userId);

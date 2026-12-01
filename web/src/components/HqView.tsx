@@ -8,6 +8,7 @@ import { useConfigUI } from '../configStore';
 import { api } from '../lib/api';
 import { LiveSignal } from './LiveSignal';
 import { ProjectBoard } from './gnoesis/ProjectBoard';
+import { BoardRoutines } from './gnoesis/BoardRoutines';
 
 export type Tier = 'needs' | 'working' | 'idle';
 
@@ -165,6 +166,7 @@ export function HqView() {
         <section className="hq-board" aria-label="Project board">
           <div className="section-label">Project board</div>
           <ProjectBoard />
+          <BoardRoutines />
         </section>
       </div>
     </main>

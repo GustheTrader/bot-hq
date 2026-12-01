@@ -1,6 +1,6 @@
 import { db, now } from './db.js';
 import { hub } from './lib/hub.js';
-import type { Bot, LiveState, Row, RowBody, RowKind, Routine, Task } from './types.js';
+import type { BackupParts, Bot, LiveState, Row, RowBody, RowKind, Routine, Task } from './types.js';
 import { Cron } from 'croner';
 
 // ---------- bots ----------
@@ -235,6 +235,13 @@ function describeEventSlug(schedule: string) {
   return `When ${app.charAt(0) + app.slice(1).toLowerCase()}: ${words.join(' ').toLowerCase()}`;
 }
 
+/** What a backup routine includes (stored as JSON in its prompt); anything unreadable means everything. */
+export function backupParts(prompt: unknown): BackupParts {
+  let v: any = {};
+  try { v = JSON.parse(String(prompt ?? '{}')); } catch { /* everything */ }
+  return { memory: v?.memory !== false, skills: v?.skills !== false, trace: v?.trace !== false };
+}
+
 export function toRoutine(r: any): Routine {
   let nextRunAt: number | null = null;
   try {
@@ -243,6 +250,8 @@ export function toRoutine(r: any): Routine {
   return {
     id: r.id, botId: r.bot_id, name: r.name, prompt: r.prompt, schedule: r.schedule, timezone: r.timezone,
     enabled: !!r.enabled, nextRunAt, lastRunAt: r.last_run_at, description: r.schedule.startsWith('event:') ? describeEventSlug(r.schedule) : describeCron(r.schedule),
+    action: r.action === 'github-backup' ? 'github-backup' : null,
+    backup: r.action === 'github-backup' ? backupParts(r.prompt) : null,
   };
 }
 

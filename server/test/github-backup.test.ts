@@ -47,7 +47,7 @@ const gitArgs = (c: { args: string[] }) => c.args.slice(4); // after the two -c 
 
 test('settings: defaults, checks, and the cron for each schedule', () => {
   const u = mkUser();
-  assert.deepEqual(G.getConfig(u), { repo: 'bothq-backup', schedule: 'off', hour: 2, weekday: 0, timezone: 'UTC', include: { memory: true, hindsight: true, threads: true, skills: true } });
+  assert.deepEqual(G.getConfig(u), { repo: 'bothq-backup', schedule: 'off', hour: 2, weekday: 0, timezone: 'UTC', include: { memory: true, hindsight: true, threads: true, skills: true, trace: false } });
   const c = G.saveConfig(u, { repo: 'my-bots', schedule: 'weekly', hour: 7, weekday: 1, timezone: 'America/Los_Angeles', include: { threads: false, junk: true } as any });
   assert.equal(c.repo, 'my-bots');
   assert.equal(c.include.threads, false);

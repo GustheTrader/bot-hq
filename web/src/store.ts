@@ -191,7 +191,9 @@ export const useStore = create<State>((set, get) => ({
         return;
       case 'routines':
         if (s.routines[ev.botId] || ev.botId === s.selectedBotId) s.loadRoutines(ev.botId).catch(console.error);
+        window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev })); // the board's Routines list
         return;
+      case 'waiting':
       case 'tasks':
       case 'board':
       case 'memories':

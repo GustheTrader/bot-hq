@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { isPortraitPreset } from './portraits.js';
+import { Cron } from 'croner';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
@@ -12,7 +13,7 @@ import { TemplateError, planFromTemplate, publicTemplates, type Requirement } fr
 import { SpaceError, getSpace, makePrimary, moveBot, spaceIdFrom, unusedBotName } from './spaces.js';
 import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
-import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
+import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
 import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
@@ -513,6 +514,98 @@ api.post('/bots/:id/cards/:seq/dismiss', (c) => {
 api.get('/bots/:id/routines', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   return b ? c.json({ routines: listRoutines(b.id) }) : c.json({ error: 'not found' }, 404);
+});
+
+/** Every routine of this account's bots, for the project board. */
+api.get('/routines', (c) => {
+  const rows = db.prepare('SELECT r.* FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? ORDER BY b.created_at, r.created_at').all(c.get('user').id) as any[];
+  return c.json({ routines: rows.map(toRoutine) });
+});
+
+/** Backup schedules a person can pick for a bot's GitHub backup routine. */
+const BACKUP_SCHEDULES: Record<string, (hour: number, weekday: number) => string> = {
+  hourly: () => '0 * * * *',
+  daily: (h) => `0 ${h} * * *`,
+  weekly: (h, d) => `0 ${h} * * ${d}`,
+};
+
+/** A routine that backs this bot up to the account's GitHub backup repo (Settings → Backups): memories, skills, trace. */
+api.post('/bots/:id/routines/backup', async (c) => {
+  const userId = c.get('user').id;
+  const b = ownBot(userId, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  const p = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
+  const make = BACKUP_SCHEDULES[String(p.schedule)];
+  if (!make) return c.json({ error: 'Pick hourly, daily or weekly.' }, 400);
+  const hour = Number.isInteger(p.hour) && p.hour >= 0 && p.hour <= 23 ? p.hour : 2;
+  const weekday = Number.isInteger(p.weekday) && p.weekday >= 0 && p.weekday <= 6 ? p.weekday : 0;
+  const include = { memory: p.include?.memory !== false, skills: p.include?.skills !== false, trace: p.include?.trace !== false };
+  if (!include.memory && !include.skills && !include.trace) return c.json({ error: 'Pick at least one of memories, skills or trace.' }, 400);
+  const timezone = typeof p.timezone === 'string' && p.timezone.trim() ? p.timezone.trim().slice(0, 60) : 'UTC';
+  const schedule = make(hour, weekday);
+  try { new Cron(schedule, { paused: true, timezone }); } catch { return c.json({ error: 'That time zone is not valid.' }, 400); }
+  const id = newId('rt');
+  db.prepare('INSERT INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,created_at,action) VALUES (?,?,?,?,?,?,1,?,?)')
+    .run(id, b.id, 'Back up to GitHub', JSON.stringify(include), schedule, timezone, now(), 'github-backup');
+  const r = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(id));
+  scheduleRoutine(r);
+  appendRow(b.id, 'event', { type: 'event', event: 'routine-created', text: `Routine created: ${r.name} · ${describeCron(schedule)}`, ref: id });
+  hub.emit(userId, { type: 'routines', botId: b.id });
+  return c.json({ routine: r });
+});
+
+/**
+ * Sends a routine to other bots: each gets its own copy on the same schedule; `move` also removes it from this bot.
+ * Routines that wait for an app event are not sent yet (their trigger lives with the app connection).
+ */
+api.post('/routines/:id/send', async (c) => {
+  const userId = c.get('user').id;
+  const r = db.prepare('SELECT r.* FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(c.req.param('id'), userId) as any;
+  if (!r) return c.json({ error: 'not found' }, 404);
+  if (String(r.schedule).startsWith('event:')) return c.json({ error: 'A routine that waits for an app event cannot be sent to another bot yet.' }, 409);
+  const p = ((await c.req.json().catch(() => null)) ?? {}) as { botIds?: unknown; move?: unknown };
+  const targets = [...new Set(Array.isArray(p.botIds) ? p.botIds.map(String) : [])].filter((id) => id !== r.bot_id && ownBot(userId, id));
+  if (!targets.length) return c.json({ error: 'Pick at least one other bot.' }, 400);
+  const from = getBotRow(r.bot_id)?.name ?? 'another bot';
+  for (const to of targets) {
+    const id = newId('rt');
+    db.prepare('INSERT INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,created_at,action) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(id, to, r.name, r.prompt, r.schedule, r.timezone, r.enabled, now(), r.action ?? null);
+    const copy = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(id));
+    if (copy.enabled) scheduleRoutine(copy);
+    appendRow(to, 'event', { type: 'event', event: 'routine-created', text: `Routine from ${from}: ${r.name} · ${copy.description}`, ref: id });
+    hub.emit(userId, { type: 'routines', botId: to });
+  }
+  if (p.move === true) {
+    unscheduleRoutine(r.id);
+    db.prepare('DELETE FROM routines WHERE id=?').run(r.id);
+    hub.emit(userId, { type: 'routines', botId: r.bot_id });
+  }
+  return c.json({ ok: true, sent: targets.length, moved: p.move === true });
+});
+
+// ---------- waiting work: what is queued behind each bot's current turn ----------
+
+api.get('/waiting', (c) => {
+  const ids = (db.prepare('SELECT id FROM bots WHERE user_id=?').all(c.get('user').id) as { id: string }[]).map((b) => b.id);
+  return c.json({ waiting: ids.flatMap((id) => waitingFor(id)) });
+});
+
+const ownWaiting = (userId: string, id: string) => { const bot = waitingBot(id); return bot && ownBot(userId, bot) ? bot : null; };
+
+api.delete('/waiting/:id', (c) => {
+  if (!ownWaiting(c.get('user').id, c.req.param('id'))) return c.json({ error: 'That is no longer waiting: it has started or was already handled.' }, 404);
+  return deleteWaiting(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: 'A Grok Bot job is cancelled from Grok Bot.' }, 409);
+});
+
+/** Sends a waiting item to other bots instead (one or more), to clear a bottleneck. */
+api.post('/waiting/:id/send', async (c) => {
+  const userId = c.get('user').id;
+  if (!ownWaiting(userId, c.req.param('id'))) return c.json({ error: 'That is no longer waiting: it has started or was already handled.' }, 404);
+  const p = ((await c.req.json().catch(() => null)) ?? {}) as { botIds?: unknown };
+  const targets = [...new Set(Array.isArray(p.botIds) ? p.botIds.map(String) : [])].filter((id) => ownBot(userId, id));
+  if (!targets.length) return c.json({ error: 'Pick at least one other bot.' }, 400);
+  return handOffWaiting(c.req.param('id'), targets) ? c.json({ ok: true }) : c.json({ error: 'That cannot be sent to another bot.' }, 409);
 });
 
 api.patch('/routines/:id', async (c) => {

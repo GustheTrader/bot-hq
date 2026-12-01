@@ -10,6 +10,8 @@ import { Modal } from '../modals/Modal';
 import { SpaceSelect } from '../Spaces';
 import { Glyph } from './glyphs';
 import { ConfirmButton, Field, Segmented, Switch, nextRunLabel, shortDate } from './ui';
+import { SendToBots } from '../gnoesis/SendToBots';
+import { backupWhat } from '../gnoesis/BoardRoutines';
 
 const EFFORTS: { value: Bot['effort']; label: string }[] = [
   { value: 'low', label: 'Low' },
@@ -427,6 +429,7 @@ function MemoriesTab({ bot, data, onChange }: { bot: Bot; data: BotSettingsBundl
 
 function RoutinesTab({ bot, routines }: { bot: Bot; routines: Routine[] | undefined }) {
   const [flash, setFlash] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const say = (t: string) => { setFlash(t); setTimeout(() => setFlash(null), 2200); };
   return (
     <div className="cfg-page">
@@ -436,7 +439,9 @@ function RoutinesTab({ bot, routines }: { bot: Bot; routines: Routine[] | undefi
           <div className="cfg-page__sub">Recurring jobs {bot.name} runs on a schedule. To add or change one, ask in chat.</div>
         </div>
         {flash && <span className="cfg-savebar__note" role="status">{flash}</span>}
+        {!adding && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAdding(true)}>Back up to GitHub</button>}
       </div>
+      {adding && <BackupRoutineForm bot={bot} onDone={(t) => { setAdding(false); if (t) say(t); }} />}
       {!routines ? <div className="cfg-empty">Loading…</div> : routines.length === 0 ? (
         <div className="cfg-empty">No routines yet. Try asking {bot.name}: “every Friday at 4pm, recap my week”.</div>
       ) : (
@@ -444,6 +449,56 @@ function RoutinesTab({ bot, routines }: { bot: Bot; routines: Routine[] | undefi
           {routines.map((r) => <RoutineItem key={r.id} r={r} onFlash={say} />)}
         </div>
       )}
+    </div>
+  );
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** A routine that backs this bot up to the account's GitHub backup repo: what to include, and how often. */
+function BackupRoutineForm({ bot, onDone }: { bot: Bot; onDone: (flash: string | null) => void }) {
+  const [parts, setParts] = useState({ memory: true, skills: true, trace: true });
+  const [schedule, setSchedule] = useState<'hourly' | 'daily' | 'weekly'>('daily');
+  const [hour, setHour] = useState(2);
+  const [weekday, setWeekday] = useState(0);
+  const [github, setGithub] = useState<{ connected: string | null; repo: string } | null | 'unknown'>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { configApi.backups().then((s) => setGithub({ connected: s.connected, repo: s.config.repo })).catch(() => setGithub('unknown')); }, []);
+  const none = !parts.memory && !parts.skills && !parts.trace;
+  const create = async () => {
+    setBusy(true); setError(null);
+    try {
+      await configApi.createBackupRoutine(bot.id, { schedule, hour, weekday, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, include: parts });
+      await useStore.getState().loadRoutines(bot.id);
+      onDone('Backup routine added');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not add it'); setBusy(false); }
+  };
+  const tick = (k: keyof typeof parts, label: string) => (
+    <label className="backup-form__check"><input type="checkbox" checked={parts[k]} onChange={(e) => setParts((p) => ({ ...p, [k]: e.target.checked }))} /> {label}</label>
+  );
+  return (
+    <div className="backup-form">
+      <div className="backup-form__title">Back up {bot.name} to GitHub</div>
+      <div className="backup-form__checks">{tick('memory', 'Memories')}{tick('skills', 'Skills')}{tick('trace', 'Trace (chats and tool steps)')}</div>
+      <div className="backup-form__when">
+        <select className="text-input" value={schedule} onChange={(e) => setSchedule(e.target.value as typeof schedule)} aria-label="How often">
+          <option value="hourly">Every hour</option><option value="daily">Every day</option><option value="weekly">Every week</option>
+        </select>
+        {schedule === 'weekly' && <select className="text-input" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} aria-label="Day">{WEEKDAYS.map((d, i) => <option key={d} value={i}>on {d}</option>)}</select>}
+        {schedule !== 'hourly' && <select className="text-input" value={hour} onChange={(e) => setHour(Number(e.target.value))} aria-label="Time">{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>at {String(h).padStart(2, '0')}:00</option>)}</select>}
+      </div>
+      <div className="cfg-row__sub">
+        {github === null ? 'Checking GitHub…'
+          : github === 'unknown' ? 'It goes to the private backup repo of the workspace owner’s GitHub (Settings → Backups).'
+          : github.connected ? <>Goes to your private repo <b>github.com/{github.connected}/{github.repo}</b>, in {bot.name}’s folder.</>
+          : <>Connect GitHub under <b>Settings → Backups</b> first; until then each run reports that it could not back up.</>}
+      </div>
+      {error && <div className="card__error">{error}</div>}
+      <div className="backup-form__actions">
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => onDone(null)}>Cancel</button>
+        <button type="button" className="btn btn--primary btn--sm" disabled={busy || none} onClick={create}>{busy ? 'Adding…' : 'Add routine'}</button>
+      </div>
     </div>
   );
 }
@@ -461,12 +516,13 @@ function RoutineItem({ r, onFlash }: { r: Routine; onFlash: (t: string) => void 
       <div className="cfg-item__text">
         <div className="cfg-item__title">{r.name}</div>
         <div className="cfg-item__sub">{enabled ? [r.description || r.schedule, nextRunLabel(r.nextRunAt, r.timezone)].filter(Boolean).join(' · ') : 'Paused'}</div>
-        <div className="cfg-item__prompt">{r.prompt}</div>
+        <div className="cfg-item__prompt">{r.action === 'github-backup' ? `Bot HQ pushes ${backupWhat(r).replace(/^GitHub: /, '')} to your private GitHub backup repo (no model turn).` : r.prompt}</div>
       </div>
       <div className="cfg-item__actions">
         <button type="button" className="cfg-icon-btn" title="Run now" aria-label={`Run ${r.name} now`} onClick={() => configApi.runRoutine(r.id).then(() => onFlash('Running now')).catch((e) => onFlash(e.message))}>
           <Glyph name="play" size={13} />
         </button>
+        {!r.schedule.startsWith('event:') && <SendToBots fromBotId={r.botId} allowMove onSend={(ids, move) => configApi.sendRoutine(r.id, ids, move).then(() => onFlash(move ? 'Moved' : 'Sent'))} />}
         <ConfirmButton className="cfg-icon-btn" title="Delete" onConfirm={() => configApi.deleteRoutine(r.id).then(() => onFlash('Deleted'))}><Glyph name="trash" size={14} /></ConfirmButton>
         <Switch on={enabled} onChange={toggle} label={`${r.name} ${enabled ? 'on' : 'paused'}`} />
       </div>
