@@ -25,7 +25,8 @@ import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { voiceApi } from './voice.js';
 import { cancelBridgeJobForQuestion, interruptOpenJobs, resumeBridgeJob } from './grok-jobs.js';
-import { TeamError, addMember, listMembers, removeMember } from './team-members.js';
+import { TeamError, addMember, listMembers, removeMember, workspaceOf } from './team-members.js';
+import { ownsComputer } from './computer-owner.js';
 import { cancelMacroLogin, finishMacroLogin, macroStatus, startMacroLogin } from './macro.js';
 import { MacroError } from './macro-client.js';
 import { gtmCompany, gtmOverview, gtmThread } from './macro-gtm.js';
@@ -64,13 +65,29 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   return getBot(id)!;
 }
 
-function findOrCreateUser(email: string, name?: string, preferId?: string) {
+/**
+ * A new account's main bot. An account that does not own the computer starts on the free open-weight model with
+ * Code Mode on (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
+ */
+function createMainBot(userId: string) {
+  const bot = createBot(userId, { name: env.primaryBotName, label: env.primaryBotLabel, description: 'Your main point of contact. Checks in proactively and coordinates work with your other Bots.', avatarShape: 'blob', avatarColor: 'black', isPrimary: true });
+  if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, bot.id);
+  return bot;
+}
+
+export function findOrCreateUser(email: string, name?: string, preferId?: string) {
   const existing = db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').get(email) as any;
-  if (existing) return { id: existing.id as string, isNew: false };
+  if (existing) {
+    // An account whose first sign-in could not make its main bot (the computer was full) gets one now, if there is room.
+    const lone = workspaceOf(db, existing.id) === existing.id && !db.prepare('SELECT 1 FROM bots WHERE user_id=?').get(existing.id);
+    if (lone) { try { createMainBot(existing.id); } catch (e: any) { console.warn('[auth] main bot still not made:', e?.message ?? e); } }
+    return { id: existing.id as string, isNew: false };
+  }
   if (env.allowedEmails.length && !env.allowedEmails.includes(email.toLowerCase())) throw new UserError('This account is not allowed to sign in here.');
   const id = preferId ?? newId('usr');
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, email, name ?? email.split('@')[0], now());
-  createBot(id, { name: env.primaryBotName, label: env.primaryBotLabel, description: 'Your main point of contact. Checks in proactively and coordinates work with your other Bots.', avatarShape: 'blob', avatarColor: 'black', isPrimary: true });
+  // Account and main bot together: if the bot cannot be made, no half-made account is left behind.
+  try { createMainBot(id); } catch (e) { db.prepare('DELETE FROM users WHERE id=?').run(id); throw e; }
   return { id, isNew: true };
 }
 

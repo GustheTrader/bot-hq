@@ -10,6 +10,7 @@ import { db } from './db.js';
 import { env } from './env.js';
 import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
+import { freeModelConfig, ownsComputer } from './computer-owner.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -168,12 +169,16 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   const cwd = env.localBox ? `/root/grokbot/files/${botId}` : path.join(home, 'workspace');
   fs.mkdirSync(cwd, { recursive: true });
 
+  // A bot of an account that does not own the computer starts clean: the free open-weight model only, and none of
+  // the owner's model settings, keys or subscription sign-ins.
+  const outside = !ownsComputer(b.user_id);
   const cfgFile = path.join(home, 'config.yaml');
   const fresh = !fs.existsSync(cfgFile);
   const cfg = fresh ? {} : readYaml(cfgFile);
   if (fresh) {
     const primary = readYaml(path.join(env.hermesHome, 'config.yaml'));
-    for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
+    if (outside) Object.assign(cfg, freeModelConfig(primary));
+    else for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
     cfg.agent = { reasoning_effort: 'medium' };
   }
   cfg.platform_toolsets = { ...(cfg.platform_toolsets ?? {}), api_server: ['hermes-api-server', ...(display ? ['computer_use'] : [])] };
@@ -189,13 +194,13 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   else delete cfg.mcp_servers[MACRO_SERVER];
   unlinkMacroTokens(home);
   // Cheaper Inference, while its key is saved (see provider-keys.ts).
-  writePrivate(cfgFile, patchConfig(YAML.stringify(cfg), botId, mcpToken(botId)));
+  writePrivate(cfgFile, patchConfig(YAML.stringify(cfg), botId, mcpToken(botId), outside ? false : undefined));
 
   if (!fs.existsSync(path.join(home, 'SOUL.md'))) fs.writeFileSync(path.join(home, 'SOUL.md'), soul(b));
 
   // Subscription sign-ins live in auth.json. Start from the primary agent's; later sign-ins are this bot's own.
   const auth = path.join(home, 'auth.json');
-  if (!fs.existsSync(auth)) {
+  if (!outside && !fs.existsSync(auth)) {
     try { writePrivate(auth, fs.readFileSync(path.join(env.hermesHome, 'auth.json'), 'utf8')); } catch { /* the primary agent has none */ }
   }
 
@@ -206,12 +211,14 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   const primaryEnv = readDotenv(path.join(env.hermesHome, '.env'));
   const vars: Record<string, string> = { ...mine };
   const decided = decidedEnv();
-  for (const k of SHARED_ENV) {
-    const v = primaryEnv[k] ?? (decided.has(k) ? undefined : process.env[k]);
-    if (v && !vars[k]) vars[k] = v;
+  if (!outside) {
+    for (const k of SHARED_ENV) {
+      const v = primaryEnv[k] ?? (decided.has(k) ? undefined : process.env[k]);
+      if (v && !vars[k]) vars[k] = v;
+    }
+    // Keys saved under Settings → Subscriptions win over copies made earlier.
+    Object.assign(vars, savedEnv());
   }
-  // Keys saved under Settings → Subscriptions win over copies made earlier.
-  Object.assign(vars, savedEnv());
   Object.assign(vars, { API_SERVER_ENABLED: 'true', API_SERVER_KEY: key, API_SERVER_PORT: String(b.engine_port), API_SERVER_HOST: '127.0.0.1' });
   if (cdp) vars.BROWSER_CDP_URL = cdp; else delete vars.BROWSER_CDP_URL;
   writePrivate(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
@@ -234,6 +241,8 @@ export function macroRouteCurrent(botId: string, home = homeFor(botId)): boolean
  * managed by hand, so only the lines this app is responsible for change.
  */
 export function writeKeys(botId: string | null, changes: Record<string, string | null>, previous: string | null) {
+  // The owner's keys are never written into a bot of another account.
+  if (botId) { const owner = botRow(botId)?.user_id; if (owner && !ownsComputer(owner)) return; }
   const home = botId ? homeFor(botId) : env.hermesHome;
   if (!fs.existsSync(path.join(home, 'config.yaml'))) {
     if (botId) return; // not set up yet: it gets the keys when it first starts
