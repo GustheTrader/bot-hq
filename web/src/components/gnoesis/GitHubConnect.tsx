@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { configApi } from '../../lib/configApi';
+import type { DeviceState } from '../../lib/api';
+
+/** Where the sign-in runs: the computer's gh by default, or an account's own GitHub (Create New Bot). */
+export interface GitHubSignIn {
+  start: () => Promise<{ code: string; url: string }>;
+  status: () => Promise<DeviceState>;
+  cancel: () => Promise<unknown>;
+}
+const COMPUTER: GitHubSignIn = { start: configApi.githubDeviceStart, status: configApi.githubDeviceStatus, cancel: configApi.githubDeviceCancel };
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
@@ -7,7 +16,7 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error && e.messa
  * Sign the computer in to GitHub right here: shows GitHub's one-time code and a link to github.com/login/device,
  * then waits until it is approved. `onDone` runs once git on the computer is signed in.
  */
-export function GitHubConnect({ onDone, label = 'Connect GitHub', small = true }: { onDone: () => void; label?: string; small?: boolean }) {
+export function GitHubConnect({ onDone, label = 'Connect GitHub', small = true, signIn = COMPUTER }: { onDone: () => void; label?: string; small?: boolean; signIn?: GitHubSignIn }) {
   const [code, setCode] = useState<{ code: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +29,7 @@ export function GitHubConnect({ onDone, label = 'Connect GitHub', small = true }
     if (timer.current) clearInterval(timer.current);
     timer.current = setInterval(async () => {
       try {
-        const s = await configApi.githubDeviceStatus();
+        const s = await signIn.status();
         if (s.state === 'done') { clearInterval(timer.current!); setCode(null); onDone(); }
         else if (s.state === 'error') { clearInterval(timer.current!); setCode(null); setError(s.error); }
       } catch { /* keep waiting */ }
@@ -29,7 +38,7 @@ export function GitHubConnect({ onDone, label = 'Connect GitHub', small = true }
 
   const start = async () => {
     setBusy(true); setError(null);
-    try { const r = await configApi.githubDeviceStart(); setCode(r); poll(); }
+    try { const r = await signIn.start(); setCode(r); poll(); }
     catch (e) { setError(errText(e, 'Could not start GitHub sign-in')); }
     finally { setBusy(false); }
   };
@@ -37,7 +46,7 @@ export function GitHubConnect({ onDone, label = 'Connect GitHub', small = true }
   const cancel = () => {
     if (timer.current) clearInterval(timer.current);
     setCode(null);
-    configApi.githubDeviceCancel().catch(() => {});
+    signIn.cancel().catch(() => {});
   };
 
   const copy = () => { navigator.clipboard?.writeText(code?.code ?? '').then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); };

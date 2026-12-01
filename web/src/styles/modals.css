@@ -138,6 +138,11 @@
 .template-form { display: flex; flex-direction: column; gap: 10px; width: 407px; max-width: 100%; }
 .template-form__blurb { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-ink); }
 .template-form__meta { margin: 0; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.github-step { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--color-border-tertiary); background: var(--color-bg-hover); }
+.github-step.is-done { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.github-step__title { font-size: 13px; font-weight: 600; line-height: 18px; color: var(--color-ink); }
+.github-step .gh-device { width: 100%; }
+.github-step .template-form__help a { color: var(--color-text-primary); text-decoration: underline; }
 .template-form__field { display: flex; flex-direction: column; gap: 4px; }
 .template-form__label { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--color-ink); }
 .template-form__help { font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); }

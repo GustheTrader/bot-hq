@@ -11,6 +11,7 @@ import { env } from './env.js';
 import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
+import { useAccountGithub } from './account-github.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -359,6 +360,10 @@ async function startGateway(botId: string): Promise<void> {
   keys.set(botId, key);
   if (gatewayPid(home)) await stopGateway(botId);
 
+  // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
+  // own, set up with that account's GitHub.
+  const ownHome = ownsComputer(b.user_id) ? null : path.join(home, 'home');
+  if (ownHome) useAccountGithub(ownHome, b.user_id);
   const log = fs.openSync(path.join(home, 'logs', 'gateway.out.log'), 'a');
   const child = spawn(env.hermesBin, ['gateway', 'run', '--no-supervise'], {
     cwd: home,
@@ -367,7 +372,7 @@ async function startGateway(botId: string): Promise<void> {
     // Only what the agent needs. None of this server's secrets, and nothing of the primary agent's messaging.
     env: {
       PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-      HOME: process.env.HOME ?? '/root',
+      HOME: ownHome ?? process.env.HOME ?? '/root',
       USER: process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       HERMES_HOME: home,

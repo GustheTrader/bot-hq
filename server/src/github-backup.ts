@@ -7,6 +7,7 @@ import { env } from './env.js';
 import { banksForUser, bankById } from './memory-banks.js';
 import { exportBanks, looksSecret, safeName } from './obsidian.js';
 import { cancelDeviceLogin, deviceStatus, startDeviceLoginFor, type DeviceState } from './github-device.js';
+import { accountDir, accountGhDir } from './account-github.js';
 
 /**
  * Backups of each person's bots to a private GitHub repo in the person's own GitHub account (one repo per person,
@@ -67,9 +68,9 @@ const safeId = (userId: string) => {
   if (!/^[\w-]{1,64}$/.test(userId)) throw new BackupError('Bad account id.');
   return userId;
 };
-const baseDir = () => process.env.GITHUB_BACKUP_DIR || path.join(path.dirname(path.resolve(env.dbPath)), 'github-backups');
-export const ghDir = (userId: string) => path.join(baseDir(), safeId(userId), 'gh');
-export const repoDir = (userId: string) => path.join(baseDir(), safeId(userId), 'repo');
+// The account's own GitHub sign-in is shared with its bots (account-github.ts); the backup repo sits beside it.
+export const ghDir = (userId: string) => accountGhDir(safeId(userId));
+export const repoDir = (userId: string) => path.join(accountDir(safeId(userId)), 'repo');
 const ghEnv = (userId: string): Record<string, string> => ({ GH_CONFIG_DIR: ghDir(userId), GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
 
 // ---------- running gh and git (swappable in tests) ----------
@@ -186,7 +187,7 @@ export async function disconnect(userId: string) {
   if (running.has(userId)) throw new BackupError('Wait for the backup that is running to finish.', 409);
   cancelConnect(userId);
   await gh(userId, ['auth', 'logout', '--hostname', 'github.com']).catch(() => null);
-  fs.rmSync(path.join(baseDir(), safeId(userId)), { recursive: true, force: true });
+  fs.rmSync(accountDir(safeId(userId)), { recursive: true, force: true });
   db.prepare('UPDATE github_backups SET account=NULL, schedule=? WHERE user_id=?').run('off', userId);
   reschedule(userId);
 }

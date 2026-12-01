@@ -57,10 +57,13 @@ const REQUIREMENT_NAMES: Record<Requirement, string> = { buildflow: 'Build-flow'
 export type PublicTemplate = Omit<BotTemplate, 'describe' | 'instructions' | 'routine' | 'validate'> & {
   /** Names of required connections that are not set up here; the template cannot be used until they are. */
   missing: string[];
+  /** It works in a GitHub repository: the account connects GitHub before creating it (Create New Bot shows the step). */
+  needsGithub: boolean;
 };
 
 export interface TemplatePlan {
   templateId: string;
+  needsGithub: boolean;
   harness: HarnessId;
   bot: { name: string; label: string; description: string; instructions: string; avatarColor: AvatarColor; avatarImage: string };
   routine: { name: string; prompt: string; schedule: string; timezone: string };
@@ -78,7 +81,7 @@ const softwareFactory: BotTemplate = {
   title: 'Software Factory',
   category: 'Engineering',
   blurb: 'Finds bugs, polish, performance and refactoring work in the product area you name, and opens one small pull request for each with proof that it works. Learns from what you merge and close.',
-  worksWith: ['GitHub (gh signed in on the computer)'],
+  worksWith: ['GitHub'],
   harness: 'claude-code',
   defaults: { name: 'Software Factory', label: 'Engineering', avatarColor: 'orange' },
   portrait: 'Android Composer',
@@ -147,7 +150,7 @@ End each run with a short list: what you opened or commented on (with links), an
 
 type EngSpec = Omit<BotTemplate, 'kind' | 'harness' | 'inputs' | 'worksWith' | 'validate'> & { extraInputs?: TemplateInput[]; worksWith?: string[] };
 
-const engTemplate = ({ extraInputs = [], worksWith = ['GitHub (gh signed in on the computer)'], ...rest }: EngSpec): BotTemplate => ({
+const engTemplate = ({ extraInputs = [], worksWith = ['GitHub'], ...rest }: EngSpec): BotTemplate => ({
   ...rest, kind: 'technical', harness: 'claude-code', worksWith, inputs: [...ENG_INPUTS, ...extraInputs],
   validate: (v) => { if (!REPO.test(v.repo)) throw new TemplateError('Repository must look like owner/name.'); },
 });
@@ -424,6 +427,9 @@ export const TEMPLATES: BotTemplate[] = [
   dispatchLead, marginWatch, leadFollowUp, maintenancePlans,
 ];
 
+/** The technical templates work in a GitHub repository. */
+export const needsGithub = (t: Pick<BotTemplate, 'kind'>) => t.kind === 'technical';
+
 const missingFor = (t: BotTemplate, available: ReadonlySet<Requirement>) =>
   (t.requires ?? []).filter((r) => !available.has(r)).map((r) => REQUIREMENT_NAMES[r]);
 
@@ -431,7 +437,7 @@ const missingFor = (t: BotTemplate, available: ReadonlySet<Requirement>) =>
 export const publicTemplates = (available: ReadonlySet<Requirement> = new Set()): PublicTemplate[] =>
   TEMPLATES.map((t) => {
     const { describe: _d, instructions: _i, routine: _r, validate: _v, ...rest } = t;
-    return { ...rest, missing: missingFor(t, available) };
+    return { ...rest, missing: missingFor(t, available), needsGithub: needsGithub(t) };
   });
 
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -464,6 +470,7 @@ export function planFromTemplate(
 
   return {
     templateId: t.id,
+    needsGithub: needsGithub(t),
     harness: t.harness,
     bot: {
       name: clean(opts.name, 60) || t.defaults.name,

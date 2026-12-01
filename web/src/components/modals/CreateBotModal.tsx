@@ -8,6 +8,39 @@ import { newSpaceId, shownSpace, useStore } from '../../store';
 import { SpaceSelect } from '../Spaces';
 import { Icon } from '../Icon';
 import { Modal } from './Modal';
+import { GitHubConnect, type GitHubSignIn } from '../gnoesis/GitHubConnect';
+
+const ACCOUNT_GITHUB: GitHubSignIn = {
+  start: api.githubAccountConnect,
+  status: () => api.githubAccount().then((r) => r.device),
+  cancel: api.githubAccountCancel,
+};
+
+type GitHubAccount = { computer: boolean; connected: string | null };
+
+/**
+ * The first step of a template that works in GitHub: the account connects GitHub (or makes an account there) before
+ * the rest of the form is any use. In the owner's workspace this is the computer's own sign-in.
+ */
+function GitHubStep({ gh, onChange }: { gh: GitHubAccount | null | 'loading'; onChange: () => void }) {
+  if (gh === 'loading') return <div className="github-step"><span className="template-form__help">Checking GitHub…</span></div>;
+  if (gh?.connected) {
+    return (
+      <div className="github-step is-done">
+        <span className="github-step__title">GitHub connected</span>
+        <span className="template-form__help">Works as @{gh.connected}{gh.computer ? ' (this computer’s sign-in)' : ''}.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="github-step">
+      <span className="github-step__title">Step 1: connect GitHub</span>
+      <span className="template-form__help">This Bot reads the repository and opens pull requests with {gh?.computer === false ? 'your own GitHub account' : 'the GitHub account signed in on this computer'}.</span>
+      <GitHubConnect onDone={onChange} signIn={gh?.computer === false ? ACCOUNT_GITHUB : undefined} />
+      <span className="template-form__help">No GitHub account? <a href="https://github.com/signup" target="_blank" rel="noreferrer noopener">Make one free on github.com</a>, then connect it here.</span>
+    </div>
+  );
+}
 
 const COLOR_ROWS = [COLOR_ORDER.slice(0, 6), COLOR_ORDER.slice(6)];
 
@@ -24,6 +57,8 @@ export function CreateBotModal() {
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [spaceId, setSpaceId] = useState<string | null>(() => newSpaceId(shownSpace(useStore.getState())));
+  const [gh, setGh] = useState<GitHubAccount | null | 'loading'>(null);
+  const loadGithub = useCallback(() => { api.githubAccount().then((r) => setGh(r)).catch(() => setGh({ computer: false, connected: null })); }, []);
   const spaces = useStore((s) => s.spaces);
   const blankPortrait = `preset:${1 + peerCount % 5}`;
   const close = useCallback(() => setModal(null), [setModal]);
@@ -63,8 +98,13 @@ export function CreateBotModal() {
     setSpaceId(id);
   };
 
+  // Checked once, the first time a template that works in GitHub is picked (and again after connecting).
+  const needsGithub = !!template?.needsGithub;
+  useEffect(() => { if (needsGithub && gh === null) { setGh('loading'); loadGithub(); } }, [needsGithub, gh, loadGithub]);
+  const githubReady = !needsGithub || (gh !== null && gh !== 'loading' && !!gh.connected);
+
   const missing = template ? template.inputs.filter((i) => i.required && !(inputs[i.key] ?? '').trim()) : [];
-  const canCreate = (template ? missing.length === 0 : name.trim().length > 0) && !busy;
+  const canCreate = (template ? missing.length === 0 && githubReady : name.trim().length > 0) && !busy;
 
   const create = async () => {
     if (!canCreate) return;
@@ -130,7 +170,9 @@ export function CreateBotModal() {
           {template && (
             <div className="template-form">
               <p className="template-form__blurb">{template.blurb}</p>
-              <p className="template-form__meta">Runs on {template.harness === 'claude-code' ? 'Claude Code' : template.harness} · Works with {template.worksWith.join(', ')}</p>
+              {/* Another account's bots run on Hermes with the free model (the server keeps them there). */}
+              <p className="template-form__meta">Runs on {gh !== null && gh !== 'loading' && !gh.computer ? 'Hermes with the free open-weight model' : template.harness === 'claude-code' ? 'Claude Code' : template.harness} · Works with {template.worksWith.join(', ')}</p>
+              {needsGithub && <GitHubStep gh={gh} onChange={loadGithub} />}
               {template.inputs.map((i) => (
                 <label key={i.key} className="template-form__field">
                   <span className="template-form__label">{i.label}{i.required ? '' : ' (optional)'}</span>
