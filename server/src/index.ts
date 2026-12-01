@@ -30,6 +30,7 @@ import { enqueue, expireStaleApprovals } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
 import { configApi } from './routes-config.js';
+import { grokPanelApi } from './routes-grok-panel.js';
 import { startIdleWatcher } from './idle.js';
 import { workspaceApi } from './routes-workspace.js';
 import { startScreenSleeper } from './screen-sleep.js';
@@ -82,6 +83,8 @@ app.route('/api/backups', backupsApi);
 app.route('/api/spaces', spacesApi);
 app.route('/api/launch', launchApi);
 app.route('/api/workspace', workspaceApi);
+// Read-only view of the Grok Bot bridge, for its owner (see routes-grok-panel.ts).
+app.route('/api/grok-panel', grokPanelApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api', api);
