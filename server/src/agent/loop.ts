@@ -3,7 +3,7 @@ import { MAX_PROGRAM } from '../macro-guard.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { appendRow, emitBot, getBotRow, getLive, getRow, setLive, updateRow } from '../store.js';
-import type { ActivityKind, MessageBody, ToolCallBody } from '../types.js';
+import type { ActivityKind, MessageBody, ToolCallBody, WaitingItem } from '../types.js';
 import { toolkitInfo } from '../composio.js';
 import { screenForWork, touchScreen } from '../computer.js';
 import { engineFor } from '../engine.js';
@@ -37,6 +37,78 @@ const queues = new Map<string, Promise<void>>();
 const aborts = new Map<string, AbortController>();
 const scheduledGrok = new Set<string>();
 
+/**
+ * The work waiting behind each bot's current turn, in order. A waiting item can be deleted, or sent to other bots
+ * instead (handOffWaiting); either way it is taken off this list, and its place in the queue then does nothing.
+ */
+type Waiting = WaitingItem & { trigger: Trigger };
+const waiting = new Map<string, Waiting[]>();
+
+function describeTrigger(t: Trigger): Pick<WaitingItem, 'kind' | 'label' | 'text' | 'movable'> {
+  switch (t.type) {
+    case 'user': return { kind: 'user', label: 'Your message', text: t.text, movable: true };
+    case 'bot': return { kind: 'bot', label: `From ${t.fromName}`, text: t.text, movable: true };
+    case 'routine': return { kind: 'routine', label: `Routine: ${t.name}`, text: t.prompt, movable: true };
+    case 'system': return { kind: 'system', label: 'System note', text: t.text, movable: true };
+    case 'grok': return { kind: 'grok', label: 'Grok Bot job', text: t.text, movable: false };
+  }
+}
+
+function emitWaiting(botId: string) {
+  const owner = getBotRow(botId)?.user_id;
+  if (owner) hub.emit(owner, { type: 'waiting', botId });
+}
+
+/** Takes an item off the waiting list; false when it was already taken (deleted or sent elsewhere). */
+function takeWaiting(botId: string, id: string): Waiting | null {
+  const list = waiting.get(botId) ?? [];
+  const i = list.findIndex((w) => w.id === id);
+  if (i < 0) return null;
+  const [item] = list.splice(i, 1);
+  if (!list.length) waiting.delete(botId);
+  emitWaiting(botId);
+  return item;
+}
+
+/** What is waiting behind this bot's current turn, oldest first. */
+export const waitingFor = (botId: string): WaitingItem[] => (waiting.get(botId) ?? []).map(({ trigger: _t, ...w }) => w);
+
+const findWaiting = (id: string) => { for (const list of waiting.values()) { const w = list.find((x) => x.id === id); if (w) return w; } return null; };
+
+/** The bot a waiting item belongs to, or null when it is gone (already run, deleted or sent). */
+export const waitingBot = (id: string) => findWaiting(id)?.botId ?? null;
+
+/** Deletes a waiting item before it runs. A Grok Bot job stays: it is cancelled from Grok Bot. */
+export function deleteWaiting(id: string): boolean {
+  const w = findWaiting(id);
+  if (!w || !w.movable) return false;
+  takeWaiting(w.botId, id);
+  appendRow(w.botId, 'event', { type: 'event', event: 'bot-message', text: `Deleted from the queue: ${w.label}` });
+  return true;
+}
+
+/**
+ * Sends a waiting item to other bots instead: each of them gets it as it was (a hand-off from another bot still
+ * replies to the bot that asked), and this bot no longer does it.
+ */
+export function handOffWaiting(id: string, toBotIds: string[]): boolean {
+  const w = findWaiting(id);
+  const targets = [...new Set(toBotIds)].filter((to) => w && to !== w.botId);
+  if (!w || !w.movable || !targets.length) return false;
+  takeWaiting(w.botId, id);
+  const fromName = getBotRow(w.botId)?.name ?? 'another bot';
+  const t = w.trigger;
+  for (const to of targets) {
+    if (t.type === 'bot') enqueueBotMessage(t.fromBotId, to, t.text, t.depth);
+    else if (t.type === 'user') { appendRow(to, 'message', { type: 'message', role: 'user', text: t.text }); enqueue(to, t); }
+    else if (t.type === 'routine') { appendRow(to, 'event', { type: 'event', event: 'routine-run', text: `Running routine (handed over from ${fromName}): ${t.name}`, ref: t.routineId }); enqueue(to, t); }
+    else if (t.type === 'system') enqueue(to, t);
+  }
+  const names = targets.map((to) => getBotRow(to)?.name ?? to).join(', ');
+  appendRow(w.botId, 'event', { type: 'event', event: 'bot-message', text: `Handed to ${names}: ${w.label}` });
+  return true;
+}
+
 export function enqueue(botId: string, trigger: Trigger) {
   if (trigger.type === 'grok') {
     if (scheduledGrok.has(trigger.jobId)) return;
@@ -44,8 +116,12 @@ export function enqueue(botId: string, trigger: Trigger) {
   }
   // A new message from the user supersedes whatever is waiting for their approval.
   if (trigger.type === 'user') expireApprovals(botId);
+  const item: Waiting = { id: newId('wait'), botId, ...describeTrigger(trigger), queuedAt: now(), trigger };
+  waiting.set(botId, [...(waiting.get(botId) ?? []), item]);
+  emitWaiting(botId);
   const prev = queues.get(botId) ?? Promise.resolve();
-  const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
+  // Deleted or sent elsewhere while it waited: its turn in the queue does nothing.
+  const next = prev.then(() => (takeWaiting(botId, item.id) ? runTurn(botId, trigger) : undefined)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => {
     if (trigger.type === 'grok') scheduledGrok.delete(trigger.jobId);

@@ -141,3 +141,43 @@
 .gw-top { display: flex; align-items: center; justify-content: space-between; }
 .gw-popout { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--color-text-secondary); }
 .gw-popout:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+
+/* "Send to…": hand a waiting item or a routine to other bots (SendToBots.tsx). */
+.send-to { position: relative; display: inline-flex; }
+.send-to__btn { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--color-border-tertiary); background: var(--color-bg-elevated); color: var(--color-text-secondary); font-size: 12px; line-height: 16px; cursor: pointer; white-space: nowrap; }
+.send-to__btn:hover { background: var(--color-bg-elevated-hover); color: var(--color-text-primary); }
+.send-to__btn--danger:hover { color: var(--color-danger-text); }
+.send-to__panel { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; width: 240px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 1px solid var(--color-border-secondary); background: var(--color-bg-elevated); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.send-to__list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.send-to__bot, .send-to__move { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; font-size: 13px; color: var(--color-text-primary); cursor: pointer; }
+.send-to__bot:hover { background: var(--color-bg-hover); }
+.send-to__move { font-size: 12px; color: var(--color-text-secondary); border-top: 1px solid var(--color-border-tertiary); border-radius: 0; padding-top: 8px; }
+.send-to__empty, .send-to__error { font-size: 12px; color: var(--color-text-tertiary); }
+.send-to__error { color: var(--color-danger-text); }
+
+/* Waiting work and routines under the project board (BoardRoutines.tsx). */
+.board-routines { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
+.board-routines__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.board-routines__hint, .board-routines__empty { font-size: 12px; color: var(--color-text-tertiary); }
+.board-routines__note { align-self: flex-start; padding: 4px 10px; border-radius: 8px; font-size: 12px; background: var(--color-success-bg); color: var(--color-success-text); }
+.board-routines__list { display: flex; flex-direction: column; border: 1px solid var(--color-border-tertiary); border-radius: 12px; }
+.board-routines__row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--color-border-tertiary); }
+.board-routines__row:first-child { border-top: 0; }
+.board-routines__bot { padding: 0; border: 0; background: none; cursor: pointer; flex: none; }
+.board-routines__text { flex: 1; min-width: 0; }
+.board-routines__title { font-size: 13px; line-height: 18px; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-routines__who { font-weight: 600; margin-right: 4px; }
+.board-routines__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-routines__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 60%; }
+@media (max-width: 640px) {
+  .board-routines__row { flex-wrap: wrap; }
+  .board-routines__actions { max-width: none; width: 100%; justify-content: flex-start; padding-left: 36px; }
+}
+
+/* The GitHub backup routine form (bot settings → Routines). */
+.backup-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; padding: 12px; border-radius: 12px; border: 1px solid var(--color-border-tertiary); background: var(--color-bg-subtle); }
+.backup-form__title { font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.backup-form__checks, .backup-form__when { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.backup-form__when .text-input { width: auto; min-width: 120px; }
+.backup-form__check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--color-text-primary); }
+.backup-form__actions { display: flex; justify-content: flex-end; gap: 8px; }

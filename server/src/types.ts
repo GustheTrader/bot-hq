@@ -290,6 +290,25 @@ export interface LiveState {
 export interface Routine {
   id: string; botId: string; name: string; prompt: string; schedule: string; timezone: string;
   enabled: boolean; nextRunAt: number | null; lastRunAt: number | null; description: string;
+  /** Set when Bot HQ runs it itself instead of the bot: 'github-backup' pushes the bot to the account's GitHub backup repo. */
+  action: 'github-backup' | null;
+  /** What a 'github-backup' routine includes. */
+  backup: BackupParts | null;
+}
+
+/** The parts of a bot a backup routine pushes: its memories, its skills, and its trace (chats plus each tool step). */
+export interface BackupParts { memory: boolean; skills: boolean; trace: boolean }
+
+/** Work waiting in a bot's queue behind the turn it is on: it can be deleted, or sent to other bots instead. */
+export interface WaitingItem {
+  id: string; botId: string;
+  kind: 'user' | 'bot' | 'routine' | 'system' | 'grok';
+  /** One line saying what it is, e.g. "From Software Factory" or "Routine: Weekly recap". */
+  label: string;
+  text: string;
+  /** Whether it can be sent to another bot (a Grok Bot job belongs to its bot). */
+  movable: boolean;
+  queuedAt: number;
 }
 
 export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'done'; note: string; updatedAt: number }
@@ -442,6 +461,7 @@ export type ServerEvent =
   | { type: 'bot'; bot: Bot }
   | { type: 'computer'; state: ComputerState }
   | { type: 'routines'; botId: string }
+  | { type: 'waiting'; botId: string }
   | { type: 'tasks'; botId: string }
   | { type: 'board' }
   | { type: 'memories'; botId: string }

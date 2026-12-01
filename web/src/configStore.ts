@@ -134,6 +134,8 @@ window.addEventListener('grokbot:event', (e) => {
   if (ev.type === 'tasks') { bump('tasks'); bump(`tasks:${ev.botId}`); }
   if (ev.type === 'memories') bump(`memories:${ev.botId}`);
   if (ev.type === 'board') bump('board');
+  if (ev.type === 'routines') bump('routines');
+  if (ev.type === 'waiting') bump('waiting');
   if (ev.type === 'roster') bump('roster');
 });
 

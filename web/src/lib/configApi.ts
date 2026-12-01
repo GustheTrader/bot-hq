@@ -1,4 +1,4 @@
-import type { BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Project, ProjectSkill, Routine, Skill, Subscription, Task, Toolkit } from '@shared/types';
+import type { BackupParts, BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Project, ProjectSkill, Routine, Skill, Subscription, Task, Toolkit, WaitingItem } from '@shared/types';
 import { ApiError } from './api';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -95,7 +95,7 @@ export interface RouterInfo {
 export interface RouterTest { ok: boolean; detail: string }
 
 /** Settings → Backups (server/src/github-backup.ts). */
-export type BackupConfig = { repo: string; schedule: 'off' | 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean } };
+export type BackupConfig = { repo: string; schedule: 'off' | 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean; trace: boolean } };
 export type BackupStatus = {
   connected: string | null;
   device: { state: 'idle' } | { state: 'waiting'; code: string; url: string; startedAt: number } | { state: 'done'; account: string | null } | { state: 'error'; error: string };
@@ -141,6 +141,16 @@ export const configApi = {
   setRoutine: (id: string, enabled: boolean) => req<{ routine: Routine }>('PATCH', `/routines/${id}`, { enabled }),
   runRoutine: (id: string) => req<{ ok: true }>('POST', `/routines/${id}/run`),
   deleteRoutine: (id: string) => req<{ ok: true }>('DELETE', `/routines/${id}`),
+  /** Every routine of this account's bots (the project board). */
+  allRoutines: () => req<{ routines: Routine[] }>('GET', '/routines'),
+  /** A routine that backs the bot up to the account's GitHub backup repo. */
+  createBackupRoutine: (botId: string, b: { schedule: 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: BackupParts }) => req<{ routine: Routine }>('POST', `/bots/${botId}/routines/backup`, b),
+  /** Copies a routine to other bots; `move` also removes it from this one. */
+  sendRoutine: (id: string, botIds: string[], move: boolean) => req<{ ok: true }>('POST', `/routines/${id}/send`, { botIds, move }),
+  /** Work waiting behind each bot's current turn. */
+  waiting: () => req<{ waiting: WaitingItem[] }>('GET', '/waiting'),
+  deleteWaiting: (id: string) => req<{ ok: true }>('DELETE', `/waiting/${id}`),
+  sendWaiting: (id: string, botIds: string[]) => req<{ ok: true }>('POST', `/waiting/${id}/send`, { botIds }),
 
   tasks: () => req<{ tasks: Task[] }>('GET', '/tasks'),
   botTasks: (botId: string) => req<{ tasks: Task[] }>('GET', `/bots/${botId}/tasks`),

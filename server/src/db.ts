@@ -146,6 +146,8 @@ function addColumn(table: string, col: string, ddl: string) {
 }
 addColumn('bots', 'voice', "TEXT NOT NULL DEFAULT 'luna'");
 addColumn('bots', 'avatar_image', 'TEXT');
+// NULL: the bot runs the routine's prompt. 'github-backup': Bot HQ backs the bot up itself (prompt holds what to include).
+addColumn('routines', 'action', 'TEXT');
 addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
 // Hermes engine: per-bot model choice, which engine runs the bot ('primary' = the existing agent,

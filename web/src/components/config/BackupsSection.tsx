@@ -9,6 +9,7 @@ const INCLUDE: { key: keyof BackupConfig['include']; label: string; sub: string 
   { key: 'hindsight', label: 'Hindsight memory banks', sub: 'Each bot’s, team’s and workspace’s bank, as linked notes (opens in Obsidian).' },
   { key: 'threads', label: 'Threads', sub: 'Each bot’s and team’s chat, one file per month.' },
   { key: 'skills', label: 'Skills', sub: 'Each bot’s own skills.' },
+  { key: 'trace', label: 'Trace', sub: 'Each bot’s chats plus every tool step it took, one file per month (tool arguments are left out).' },
 ];
 const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
 const browserTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
