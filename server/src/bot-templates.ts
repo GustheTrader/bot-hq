@@ -339,7 +339,7 @@ const wholeNumber = (v: Record<string, string>, key: string, label: string, min:
 
 const dispatchLead = homeTemplate({
   id: 'home-dispatch-lead',
-  portrait: 'Scarlet Pilot',
+  portrait: 'Site Foreman',
   title: 'Dispatch Lead',
   blurb: "Runs the morning dispatch huddle: ranks today's jobs by risk (cost pace vs. progress, weather, schedule slips), writes a crew checklist for each, and flags what needs a person before vans roll.",
   defaults: { name: 'Dispatch Lead', label: 'Home Service', avatarColor: 'blue' },
@@ -358,7 +358,7 @@ const dispatchLead = homeTemplate({
 
 const marginWatch = homeTemplate({
   id: 'home-margin-watch',
-  portrait: 'Gold Monocle',
+  portrait: 'Job Estimator',
   title: 'Estimate & Margin Watch',
   blurb: "Compares every active job's spend against its written estimate, flags jobs whose cost is running ahead of progress, and drafts written add-on change orders for extra scope so no work starts unpriced.",
   defaults: { name: 'Margin Watch', label: 'Home Service', avatarColor: 'green' },
@@ -380,7 +380,7 @@ const marginWatch = homeTemplate({
 
 const leadFollowUp = homeTemplate({
   id: 'home-lead-follow-up',
-  portrait: 'Indigo Strategist',
+  portrait: 'Crane Operator',
   title: 'Lead Follow-up',
   blurb: 'Works the sales pipeline: finds leads that have gone quiet, moves stages, adds notes, and drafts the next message and the written estimate for a person to send.',
   defaults: { name: 'Lead Follow-up', label: 'Home Service', avatarColor: 'violet' },
@@ -403,7 +403,7 @@ const leadFollowUp = homeTemplate({
 
 const maintenancePlans = homeTemplate({
   id: 'home-maintenance-plans',
-  portrait: 'Volt Mechanic',
+  portrait: 'Master Electrician',
   title: 'Maintenance Plans',
   blurb: 'Keeps recurring maintenance-plan members on schedule: books seasonal visits, batches nearby homes onto one van day to cut drive time, and flags renewals coming due.',
   defaults: { name: 'Maintenance Plans', label: 'Home Service', avatarColor: 'cyan' },
