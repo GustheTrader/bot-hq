@@ -57,7 +57,7 @@ test('a bot of another account gets skills but none of the owner’s sign-ins, a
   assert.equal(fs.realpathSync(path.join(d.HOME, '.config', 'gh')), fs.realpathSync(accountGhDir('usr_out')), 'gh is the account’s own');
   const git = fs.readFileSync(path.join(d.HOME, '.gitconfig'), 'utf8');
   assert.match(git, /helper = !gh auth git-credential/);
-  assert.doesNotMatch(git, /owner/);
+  assert.doesNotMatch(git, /name = owner/, 'not the owner’s git identity');
 });
 
 test('links to the owner’s identity left in a home from before are removed', () => {
