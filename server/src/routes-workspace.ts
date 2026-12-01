@@ -8,6 +8,7 @@ import { ProjectError } from './projects.js';
 import { resolveProjectFolder } from './code-workspace.js';
 import { resolveShowPath, GITHUB_LOGIN_COMMAND, addWorktree, cloneRepo, createFolder, githubStatus, listRepos, openOrCloneRepo, terminalCommand } from './workspace.js';
 import { cancelDeviceLogin, deviceStatus, startDeviceLogin } from './github-device.js';
+import { ownsComputer } from './computer-owner.js';
 
 /**
  * GnoesisWork's workspace: make a folder, clone from GitHub, add a worktree, see whether the computer is signed in to
@@ -35,6 +36,15 @@ function ownBot(userId: string, id: unknown) {
 function needLocal() {
   if (!box.local) throw new ProjectError('This opens a terminal on the computer, which works once the app runs on that computer.', 409);
 }
+
+/**
+ * The computer's GitHub sign-in is its owner's, so the GitHub panel (status, repos, sign-in, clone) answers only in the
+ * owner's workspace: the owner and the team members working in it. Another account sees none of it.
+ */
+const OWNER_ONLY = 'GitHub on this computer is linked to its owner’s account, so it is not available in this workspace.';
+workspaceApi.use('/github/*', async (c, next) => (ownsComputer(c.get('user').id) ? next() : c.json({ error: OWNER_ONLY }, 403)));
+workspaceApi.use('/github', async (c, next) => (ownsComputer(c.get('user').id) ? next() : c.json({ error: OWNER_ONLY }, 403)));
+workspaceApi.use('/clone', async (c, next) => (ownsComputer(c.get('user').id) ? next() : c.json({ error: OWNER_ONLY }, 403)));
 
 workspaceApi.get('/github', (c) => guard(c, async () => c.json(await githubStatus())));
 workspaceApi.get('/github/repos', (c) => guard(c, async () => c.json({ repos: await listRepos() })));
