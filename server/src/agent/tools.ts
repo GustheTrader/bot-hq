@@ -5,7 +5,7 @@ import { box } from '../box.js';
 import { env } from '../env.js';
 import { boxPaths } from '../profile.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
-import { executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
+import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
@@ -778,6 +778,12 @@ export const TOOLS: ToolDef[] = [
 ];
 
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
+
+/** The app's own tools that only work through Composio: not offered without COMPOSIO_API_KEY (DATA_DIR only). */
+export const NEEDS_COMPOSIO: ReadonlySet<string> = new Set(['list_event_triggers', 'create_event_routine', 'request_app_connection']);
+
+/** The app's own tools a bot is offered: all of them, less the Composio ones when Composio is not set up. */
+export const offeredTools = (enabled = composioEnabled()): ToolDef[] => (enabled ? TOOLS : TOOLS.filter((t) => !NEEDS_COMPOSIO.has(t.name)));
 
 // ---------- approvals policy ----------
 
