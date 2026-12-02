@@ -123,3 +123,20 @@ Three defects were fixed on the way in, all caught by the new `test/agent37-box.
 `env.boxRoot` also replaced five hardcoded `/root/grokbot/...` paths (`harness.ts`, `routes-config.ts`, `workspace.ts`, `computer.ts`, `engine.ts`). Without it every bot's Library and Hermes home would have been written to `/root` on an Agent37 box — off the persistent volume, gone on the next stop.
 
 Still open: one **real harness turn** (Claude Code / Codex / dsh) with a scoped credential. The ACP adapter boots and the box answers exec, so what is left is the sign-in decision, not the plumbing.
+
+## 8. Which template (measured 2026-12-02)
+
+The dashboard lists ten built-in templates and every one of them carries `Actions: Never` — nothing updates itself, a box moves only when `POST /v1/instances/{id}/update` names a new image. `agent37-base` is the only template still on the October build; the eight agent templates are all `2026.11.19a`.
+
+What the choice actually changes for Bot HQ is the file path, not the shell. Both boxes were given the same 2 MB file and read back through `box.writeFile`/`box.readFile`:
+
+| Template | File path | Write 2 MB | Read 2 MB | Round trip |
+| --- | --- | --- | --- | --- |
+| `agent37-base` (exec, base64) | `POST /exec` | 10,299 ms | 211 ms | **393,231 of 2,097,152 B — truncated** |
+| `agent37-hermes` (`AGENT37_FILES_API=1`) | `PUT`/`GET /v1/files/content` | 450 ms | 251 ms | 2,097,152 B, identical, mode 600 |
+
+So the exec path is not merely slow, it silently returns a partial file above ~384 KB — a bot reading a log or a data file would get a truncated copy with no error. `AGENT37_FILES_API=1` is therefore not an optimization on an agent template, it is a correctness requirement once anything big lands on the box.
+
+Recommendation: run an **agent** template, not `agent37-base`. `agent37-hermes` is the cheapest one that also carries the files API plus headless Chromium, and it costs the same $9.34/month at 4 vCPU / 8 GB. Then set `AGENT37_FILES_API=1`. `agent37-base` is only the right choice for a box that is strictly a shell with small files.
+
+Two costs of the agent images: they run their own gateway on `3737` (so the bare instance URL stops being a 502 and `/health` is answered by the platform edge, never the app), and they install a second agent runtime that Bot HQ does not use. Neither blocks the box seam, since `box.bash` still goes to `/exec` and Bot HQ's own listener moves to a named public port.
