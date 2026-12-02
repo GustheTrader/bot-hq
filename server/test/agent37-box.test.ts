@@ -164,6 +164,8 @@ test('with AGENT37_FILES_API=1, files go over the files API: only a 404 is a mis
 test('the box status is read from Agent37 even with no ORGO_COMPUTER_ID', async () => {
   const { db, now } = await import('../src/db.js');
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_status', 'status@example.com', 'status', now());
+  // The computer's owner (its primary bot) uses AGENT37_COMPUTER_ID; other accounts get boxes of their own (boxes.ts).
+  db.prepare("INSERT INTO bots(id,user_id,name,engine,created_at,updated_at) VALUES ('bot_status','usr_status','status','primary',?,?)").run(now(), now());
   reply = () => ({ status: 200, body: { id: 'testbox', status: 'running' } });
   const s = await refreshComputer('usr_status');
   assert.equal(s.status, 'running');

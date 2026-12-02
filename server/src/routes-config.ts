@@ -9,8 +9,9 @@ import { Readable } from 'node:stream';
 import { env } from './env.js';
 import { describeProfile } from './profile.js';
 import { emitBot, getBotRow, listRoutines, listTasks } from './store.js';
-import { computerState, readyScreen, resetBotScreen } from './computer.js';
-import { box } from './box.js';
+import { computerState, ensureComputer, readyScreen, resetBotScreen } from './computer.js';
+import { box, boxFor } from './box.js';
+import { clientBoxError, perAccountBoxes } from './boxes.js';
 import { orgo } from './orgo.js';
 import { openTerminal } from './desk.js';
 import { engineHome, engineInfo, engineKind, forgetEngineOptions, restartEngine, stopOwnScreen } from './engine.js';
@@ -321,13 +322,15 @@ configApi.get('/bots/:id/files', async (c) => {
   const rel = safeRel(c.req.query('path'));
   if (rel === null) return c.json({ error: 'bad path' }, 400);
   try {
-    if (!box.local && computerState(user.id).status !== 'running') return c.json({ status: 'asleep', path: rel, files: [] });
+    // An account's own box is made (or woken) when its Library is first opened; the shared computer is only read awake.
+    if (perAccountBoxes()) await ensureComputer(user.id);
+    else if (!box.local && computerState(user.id).status !== 'running') return c.json({ status: 'asleep', path: rel, files: [] });
     const dir = `${LIB_ROOT}/${b.id}${rel ? `/${rel}` : ''}`;
-    const r = await box.bash(`mkdir -p ${shq(`${LIB_ROOT}/${b.id}`)} && ls -la --time-style=+%s ${shq(dir)} 2>&1`, 30);
+    const r = await boxFor(user.id).bash(`mkdir -p ${shq(`${LIB_ROOT}/${b.id}`)} && ls -la --time-style=+%s ${shq(dir)} 2>&1`, 30);
     if (r.exit_code !== 0) return c.json({ status: 'error', path: rel, files: [], error: (r.output ?? '').slice(0, 300) });
     return c.json({ status: 'ok', path: rel, files: parseLs(r.output ?? '') });
   } catch (e: any) {
-    return c.json({ status: 'error', path: rel, files: [], error: String(e?.message ?? e).slice(0, 300) });
+    return c.json({ status: 'error', path: rel, files: [], error: clientBoxError(e, 'that') });
   }
 });
 
@@ -362,11 +365,12 @@ configApi.get('/bots/:id/files/raw', async (c) => {
   if (remote) {
     try {
     // Follow links on the box too, so a link inside the library cannot point outside it.
-    const q = box.quote;
-    const where = await box.bash(`f=$(realpath -e -- ${q(`${root}/${rel}`)}) && r=$(realpath -e -- ${q(root)}) && case "$f" in "$r"/*) [ -f "$f" ] && printf %s "$f";; esac`, 30);
+    const mine = boxFor(c.get('user').id);
+    const q = mine.quote;
+    const where = await mine.bash(`f=$(realpath -e -- ${q(`${root}/${rel}`)}) && r=$(realpath -e -- ${q(root)}) && case "$f" in "$r"/*) [ -f "$f" ] && printf %s "$f";; esac`, 30);
     // printf %s prints the path exactly: no trim, so names with leading or trailing spaces still match.
     const real = where.exit_code === 0 ? where.output : '';
-    const buf = real ? await box.readFile(real) : null;
+    const buf = real ? await mine.readFile(real) : null;
     if (!buf) return c.json({ error: 'not found' }, 404);
     return new Response(new Uint8Array(buf), { headers: {
       'content-type': 'application/octet-stream',
@@ -375,8 +379,8 @@ configApi.get('/bots/:id/files/raw', async (c) => {
       'x-content-type-options': 'nosniff',
     } });
     } catch (e: any) {
-      // Too large for exec, or Agent37 unreachable: say so, rather than a bare 500.
-      return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+      // Too large for exec, or the box unreachable: say so, rather than a bare 500 (in words a client may read).
+      return c.json({ error: clientBoxError(e, 'that download') }, 502);
     }
   }
   let file: string;

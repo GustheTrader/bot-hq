@@ -3,7 +3,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import { getBotRow } from './store.js';
 import { cdpUrlFor, readyScreen } from './computer.js';
 import { openTerminal } from './desk.js';
-import { box } from './box.js';
+import { box, boxFor } from './box.js';
 import { ProjectError } from './projects.js';
 import { resolveProjectFolder } from './code-workspace.js';
 import { resolveShowPath, GITHUB_LOGIN_COMMAND, addWorktree, cloneRepo, createFolder, githubStatus, listRepos, openOrCloneRepo, terminalCommand } from './workspace.js';
@@ -89,7 +89,7 @@ workspaceApi.post('/terminal', (c) => guard(c, async () => {
   const bot = ownBot(c.get('user').id, b.botId);
   const agent = b.agent === 'shell' ? 'shell' : 'opencode';
   const folder = resolveProjectFolder(typeof b.folder === 'string' ? b.folder : '');
-  if (agent === 'opencode' && (await box.bash('command -v opencode >/dev/null 2>&1', 10)).exit_code !== 0) {
+  if (agent === 'opencode' && (await boxFor(c.get('user').id).bash('command -v opencode >/dev/null 2>&1', 10)).exit_code !== 0) {
     throw new ProjectError('OpenCode is not installed on this computer. Install it on the Bot HQ server, then try again.', 409);
   }
   const s = await readyScreen(c.get('user').id, bot.id);

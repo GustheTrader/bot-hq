@@ -145,6 +145,8 @@ function addColumn(table: string, col: string, ddl: string) {
   if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
 }
 addColumn('bots', 'voice', "TEXT NOT NULL DEFAULT 'luna'");
+// The account's own Agent37 box (boxes.ts); NULL = none assigned (the owner falls back to AGENT37_COMPUTER_ID).
+addColumn('computers', 'box_id', 'TEXT');
 addColumn('bots', 'avatar_image', 'TEXT');
 // NULL: the bot runs the routine's prompt. 'github-backup': Bot HQ backs the bot up itself (prompt holds what to include).
 addColumn('routines', 'action', 'TEXT');

@@ -15,6 +15,7 @@ import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
 import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
+import { assignBox, BoxAssignError, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
 import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
@@ -720,6 +721,44 @@ api.post('/computer/ensure', (c) => {
 api.post('/computer/suspend', async (c) => {
   await suspendComputer(c.get('user').id);
   return c.json({ computer: computerState(c.get('user').id) });
+});
+
+// ---------- per-account boxes (operator only) ----------
+// The computer's owner, signed in as themselves, sees and sets which Agent37 box each account (client) works on.
+// These routes are the only place Agent37 is named to anybody; clients never reach them.
+const boxOwner = (u: { id: string; actorId?: string }) => (u.actorId ?? u.id) === u.id && ownsComputer(u.id);
+
+api.get('/computer/boxes', (c) => {
+  if (!boxOwner(c.get('user'))) return c.json({ error: 'not found' }, 404);
+  return c.json({ perAccount: perAccountBoxes(), provision: env.agent37Provision, template: env.agent37Template, accounts: perAccountBoxes() ? listBoxes() : [] });
+});
+
+api.put('/computer/boxes/:userId', async (c) => {
+  if (!boxOwner(c.get('user'))) return c.json({ error: 'not found' }, 404);
+  if (!perAccountBoxes()) return c.json({ error: 'boxes are per account only with COMPUTER_PROVIDER=agent37' }, 409);
+  const body = await c.req.json<{ boxId?: unknown }>().catch(() => ({} as { boxId?: unknown }));
+  const id = body.boxId === null ? null : typeof body.boxId === 'string' ? body.boxId.trim() : undefined;
+  if (id === undefined) return c.json({ error: 'boxId: an instance id, or null to clear' }, 400);
+  try {
+    await assignBox(c.req.param('userId'), id);
+  } catch (e: any) {
+    if (e instanceof BoxAssignError) return c.json({ error: e.message }, e.status as 400);
+    return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+  }
+  return c.json({ ok: true, accounts: listBoxes() });
+});
+
+api.post('/computer/boxes/:userId/provision', async (c) => {
+  if (!boxOwner(c.get('user'))) return c.json({ error: 'not found' }, 404);
+  if (!perAccountBoxes()) return c.json({ error: 'boxes are per account only with COMPUTER_PROVIDER=agent37' }, 409);
+  const userId = c.req.param('userId');
+  if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(userId)) return c.json({ error: 'no such account' }, 404);
+  try {
+    const boxId = await provisionBox(userId);
+    return c.json({ ok: true, boxId, accounts: listBoxes() });
+  } catch (e: any) {
+    return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+  }
 });
 
 /** Where the viewer should open this bot's screen: null = this same host, else a direct address with a ticket. */
