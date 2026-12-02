@@ -17,6 +17,7 @@ import { listMemories } from './engine-memory.js';
 import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
+import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
@@ -453,6 +454,8 @@ configApi.delete('/computer/provider-keys/:id', (c) => {
 configApi.get('/computer/subscriptions', async (c) => {
   // The sign-in files live on the bots' computer; from anywhere else there is nothing to read.
   if (!box.local) return c.json({ subscriptions: [], local: false });
+  // The computer's plans are its owner's: another account sees its own sign-ins instead (GET /api/me/models).
+  if (!workspaceOwnsComputer(c.get('user').id)) return c.json({ subscriptions: [], local: true, own: true });
   return c.json({ subscriptions: await listSubscriptions(), local: true });
 });
 

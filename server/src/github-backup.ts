@@ -188,7 +188,8 @@ export async function disconnect(userId: string) {
   if (running.has(userId)) throw new BackupError('Wait for the backup that is running to finish.', 409);
   cancelConnect(userId);
   await gh(userId, ['auth', 'logout', '--hostname', 'github.com']).catch(() => null);
-  fs.rmSync(accountDir(safeId(userId)), { recursive: true, force: true });
+  // Only GitHub's own folders: the account's model sign-ins live beside them (user-models.ts).
+  for (const dir of [ghDir(userId), repoDir(userId)]) fs.rmSync(dir, { recursive: true, force: true });
   db.prepare('UPDATE github_backups SET account=NULL, schedule=? WHERE user_id=?').run('off', userId);
   reschedule(userId);
 }
