@@ -6,7 +6,10 @@
  *   silently skipping screens, dispatch or real callback delivery.
  * - The bridge listener must be a specific loopback address (or an explicitly allowed specific address,
  *   never a wildcard) on its own port, so the public edge that forwards the main port can never reach it.
+ *
+ * The runtime profile loads first, so these checks see settings that come from $DATA_DIR/config.json too (PORT).
  */
+import './profile.js';
 
 const TEST_ONLY = ['GROK_TEST_NO_SCREEN', 'GROK_TEST_NO_DISPATCH', 'GROK_CALLBACK_LOG', 'GROK_NOTIFY_BIN', 'GROK_TEST_SWEEP_MS'] as const;
 const WILDCARDS = new Set(['', '0.0.0.0', '::', '[::]', '*']);

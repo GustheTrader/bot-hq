@@ -78,6 +78,7 @@ export function findBot(userId: string, fromBotId: string, nameOrId: string): { 
 
 /** Live X research through xAI's search tool. Returns the answer text followed by the posts it cites. */
 async function xSearch(a: any): Promise<string> {
+  if (!env.xaiKey) return 'Research on X is not set up on this server: XAI_API_KEY is missing. Tell the user it needs an xAI key.';
   const clean = (v: unknown) => (Array.isArray(v) ? v.map((h) => String(h).replace(/^@/, '').trim()).filter(Boolean).slice(0, 10) : []);
   const tool: Record<string, unknown> = { type: 'x_search' };
   const only = clean(a.handles);

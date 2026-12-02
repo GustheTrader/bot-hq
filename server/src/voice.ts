@@ -66,8 +66,10 @@ export const SPEEDS = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 function voiceProviders(): VoiceProvider[] {
   const pinned = env.voiceProvider;
   if (pinned === 'openai') return env.openaiKey ? ['openai'] : [];
-  if (pinned === 'xai') return ['xai'];
-  return env.openaiKey ? ['xai', 'openai'] : ['xai'];
+  if (pinned === 'xai') return env.xaiKey ? ['xai'] : [];
+  // XAI_API_KEY may be missing only with DATA_DIR set; then OpenAI is the only voice.
+  const xai: VoiceProvider[] = env.xaiKey ? ['xai'] : [];
+  return env.openaiKey ? [...xai, 'openai'] : xai;
 }
 
 /** Only credential/quota/rate-limit errors are worth retrying elsewhere; a 400 means our request is wrong. */
@@ -561,7 +563,8 @@ voiceApi.post('/tool', async (c) => {
   }
 });
 
-const xai = new OpenAI({ apiKey: env.xaiKey, baseURL: XAI, timeout: 45_000 });
+/** null without XAI_API_KEY (DATA_DIR only): the OpenAI client refuses an empty key. */
+const xai = env.xaiKey ? new OpenAI({ apiKey: env.xaiKey, baseURL: XAI, timeout: 45_000 }) : null;
 
 async function summarizeCall(botName: string, transcript: { role: string; text: string }[], tasks: string[]): Promise<string | null> {
   if (!transcript.length && !tasks.length) return null;
@@ -570,6 +573,7 @@ async function summarizeCall(botName: string, transcript: { role: string; text: 
   const userMsg = `${lines || '(no transcript)'}${tasks.length ? `\n\nWork handed off during the call:\n${tasks.map((t) => `- ${t}`).join('\n')}` : ''}`;
   let raw = '';
   try {
+    if (!xai) throw new Error('XAI_API_KEY is not set');
     const res: any = await xai.responses.create({
       model: env.xaiModel,
       reasoning: { effort: 'low' },

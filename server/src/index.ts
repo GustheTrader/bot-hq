@@ -1,4 +1,4 @@
-// Must stay the first import: refuses to start on test-only switches or an unsafe bridge listener.
+// Must stay the first import: loads the runtime profile (config.json), then refuses to start on test-only switches or an unsafe bridge listener.
 import './grok-guard.js';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
