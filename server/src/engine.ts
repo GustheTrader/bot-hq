@@ -167,7 +167,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     }
   }
 
-  const cwd = env.localBox ? `/root/grokbot/files/${botId}` : path.join(home, 'workspace');
+  const cwd = env.localBox ? `${env.boxRoot}/files/${botId}` : path.join(home, 'workspace');
   fs.mkdirSync(cwd, { recursive: true });
 
   // A bot of an account that does not own the computer starts clean: the free open-weight model only, and none of

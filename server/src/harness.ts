@@ -122,7 +122,7 @@ export async function withTurnSlot<T>(id: HarnessId, signal: AbortSignal, fn: ()
 }
 /** Bots being deleted: no harness may start for them again. */
 const retired = new Set<string>();
-const LIB_ROOT = '/root/grokbot/files';
+const LIB_ROOT = `${env.boxRoot}/files`;
 
 function send(a: Agent, msg: object) { a.child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`); }
 

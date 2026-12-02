@@ -1,13 +1,19 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { agent37 } from './agent37.js';
 import { env } from './env.js';
 import { orgo } from './orgo.js';
 
 /**
- * The box: the one Orgo computer every bot works on. When this server runs on that computer
- * (HQ_LOCAL=1) commands and files go straight to the local shell and disk; otherwise they go
- * through Orgo's API to ORGO_COMPUTER_ID.
+ * The box: the one computer every bot works on. Three providers, one surface.
+ *
+ *   local    this server runs on the box (HQ_LOCAL=1 or COMPUTER_PROVIDER=local): plain shell and disk.
+ *   orgo     an Orgo cloud computer, reached through its API at ORGO_COMPUTER_ID.
+ *   agent37  an Agent37 sandbox, reached through its exec API at AGENT37_COMPUTER_ID.
+ *
+ * Agent37's agent37-base image is headless: it has no X display and no files API, so commands are the
+ * whole box and every file read or write goes over exec.
  */
 
 export interface BashResult { output: string; exit_code: number }
@@ -44,6 +50,12 @@ export const box = {
   /** Run a bash command on the box. `screenId` picks which screen's DISPLAY it sees. */
   async bash(command: string, timeoutSec = 60, screenId?: string | null): Promise<BashResult> {
     if (env.localBox) return localBash(command, timeoutSec, screenId);
+    if (env.computerProvider === 'agent37') {
+      if (!env.agent37ComputerId) throw new Error('AGENT37_COMPUTER_ID is not set');
+      // A headless box: DISPLAY is only exported if a caller names a screen, which agent37 has none of.
+      const r = await agent37.exec(env.agent37ComputerId, command, { timeoutSec });
+      return { output: r.output, exit_code: r.exit_code };
+    }
     if (!env.orgoComputerId) throw new Error('ORGO_COMPUTER_ID is not set');
     const cmd = `export DISPLAY=${displayFor(screenId)}; ${command}`;
     const r = await orgo.bash(env.orgoComputerId, screenId ?? undefined, cmd, timeoutSec);
@@ -58,6 +70,12 @@ export const box = {
       await fs.chmod(file, parseInt(mode, 8));
       return;
     }
+    if (env.computerProvider === 'agent37' && agent37.hasFilesApi()) {
+      if (!env.agent37ComputerId) throw new Error('AGENT37_COMPUTER_ID is not set');
+      await agent37.putFileContent(env.agent37ComputerId, file, buf);
+      await box.bash(`chmod ${mode} ${q(file)}`, 30);
+      return;
+    }
     // Orgo drops very long commands, so the file goes over in base64 pieces.
     const b64 = buf.toString('base64');
     const tmp = `${file}.b64`;
@@ -68,10 +86,20 @@ export const box = {
     if (!done.output.includes('ok')) throw new Error(`could not write ${file}: ${done.output.slice(0, 200)}`);
   },
 
-  /** Read a file from the box, or null if it isn't there. Meant for small files (under ~4 MB). */
+  /**
+   * Read a file from the box, or null if it isn't there. Meant for small files.
+   * agent37 caps exec output at 512 KB, so a base64 read tops out near 380 KB; on an agent template set
+   * AGENT37_FILES_API=1 to stream the file instead and lift that.
+   */
   async readFile(file: string): Promise<Buffer | null> {
     if (env.localBox) {
       try { return await fs.readFile(file); } catch { return null; }
+    }
+    if (env.computerProvider === 'agent37') {
+      if (!env.agent37ComputerId) throw new Error('AGENT37_COMPUTER_ID is not set');
+      if (agent37.hasFilesApi()) {
+        try { return Buffer.from(await agent37.fileContent(env.agent37ComputerId, file)); } catch { return null; }
+      }
     }
     const r = await box.bash(`[ -f ${q(file)} ] && base64 -w0 ${q(file)} || echo __missing__`, 60);
     const out = r.output.trim();
