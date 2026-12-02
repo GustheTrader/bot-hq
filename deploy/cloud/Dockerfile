@@ -124,28 +124,24 @@ COPY --from=codemode  /codemode                                     codemode
 COPY deploy/cloud/entrypoint.sh /usr/local/bin/bothq-entrypoint
 
 ARG BOTHQ_REVISION=
-# Paths the server still hard-codes until LC-01/LC-02 land, pointed into the one data volume:
-#   /app/data (server defaults: db, engines, provider keys, deploy activity) -> /data
-#   /root/grokbot/{files,profiles,local-screens} and /home/workspace          -> /data/...
-# /root gets o+x only (traverse, no listing) so the non-root app user can follow those links.
+# Everything the server keeps follows DATA_DIR (runtime profile, docs/PROFILE.md). HOME is on the volume too, so the
+# agent CLIs' own sign-ins (~/.codex, ~/.claude, ~/.config/gh, wrangler's config) survive a new container.
+# Code Mode's local state and miniflare's cache live under /data/services/codemode.
 RUN set -eu; \
     if [ -n "$BOTHQ_REVISION" ]; then echo "$BOTHQ_REVISION" > server/dist/REVISION; fi; \
-    ln -s /data /app/data; \
-    install -d -m 0755 /root/grokbot && chmod 0711 /root; \
-    ln -s /data/files /root/grokbot/files; ln -s /data/profiles /root/grokbot/profiles; ln -s /data/local-screens /root/grokbot/local-screens; \
-    ln -s /data/workspace /home/workspace; \
-    ln -s /data/services/codemode/dev.vars codemode/.dev.vars; ln -s /data/services/codemode/wrangler codemode/.wrangler; ln -s /data/services/codemode/mf codemode/node_modules/.mf; \
+    ln -s /data/services/codemode/dev.vars codemode/.dev.vars; \
+    ln -s /data/services/codemode/wrangler codemode/.wrangler; \
+    ln -s /data/services/codemode/mf codemode/node_modules/.mf; \
     install -d -o node -g node -m 0700 /data; \
     chmod 0755 /usr/local/bin/bothq-entrypoint
 
 ENV NODE_ENV=production \
     MODE=cloud \
     DATA_DIR=/data \
+    HOME=/data/home \
     PORT=8797 \
     HOST=0.0.0.0 \
-    COMPUTER_PROVIDER=local \
-    WRANGLER_SEND_METRICS=false \
-    XDG_CONFIG_HOME=/data/services/xdg
+    WRANGLER_SEND_METRICS=false
 
 USER node
 WORKDIR /app/server

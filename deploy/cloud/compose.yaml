@@ -10,8 +10,9 @@
 # HOMESERVICE_REF, BOTHQ_REVISION, WITH_DESKTOP, WITH_HARNESSES (see Dockerfile).
 #
 # The volume layout:
-#   /data/grokbot.db, engines/, files/, profiles/, workspace/, hermes/   Bot HQ
-#   /data/secrets/        generated shared secrets (Build-flow key + JWT, Code Mode, session) and any *_FILE you add
+#   /data/grokbot.db, config.json, engines/, files/, profiles/, workspace/, hermes/ ...   Bot HQ (docs/PROFILE.md)
+#   /data/home/           HOME of the app user (the agent CLIs' own sign-ins)
+#   /data/secrets/        generated secrets (session, Build-flow key + JWT, Code Mode) and any *_FILE you add
 #   /data/services/       Build-flow media, Code Mode state
 #   /data/redis/          Redis AOF + RDB (mounted into the redis container as a sub path, so Redis sees only that)
 
@@ -61,7 +62,7 @@ services:
         WITH_HARNESSES: ${WITH_HARNESSES:-0}
     env_file:
       - path: ${BOTHQ_ENV_FILE:-./bothq.env}
-        required: true
+        required: false   # with DATA_DIR the server starts with no settings at all
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
