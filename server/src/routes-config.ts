@@ -288,7 +288,7 @@ configApi.post('/bots/:id/handback', (c) => {
 
 // ---------- library: files under /root/grokbot/files/<botId> on the bot's computer ----------
 
-const LIB_ROOT = '/root/grokbot/files';
+const LIB_ROOT = `${env.boxRoot}/files`;
 
 function safeRel(p: string | undefined): string | null {
   const rel = (p ?? '').replace(/^\/+|\/+$/g, '');
@@ -338,7 +338,8 @@ configApi.post('/bots/:id/files/download', async (c) => {
   const rel = safeRel(path);
   if (!rel) return c.json({ error: 'bad path' }, 400);
   // On the computer itself the file is on our own disk: serve it directly.
-  if (box.local) return c.json({ url: `/api/bots/${b.id}/files/raw?path=${encodeURIComponent(rel)}` });
+  // On the computer itself the file is on our own disk, and Agent37 has no export link: both are served by Bot HQ.
+  if (box.local || env.computerProvider === 'agent37') return c.json({ url: `/api/bots/${b.id}/files/raw?path=${encodeURIComponent(rel)}` });
   try {
     if (!env.orgoComputerId) return c.json({ error: 'computer unavailable' }, 409);
     const r: any = await orgo.exportFile(env.orgoComputerId, `${LIB_ROOT}/${b.id}/${rel}`);
@@ -350,12 +351,33 @@ configApi.post('/bots/:id/files/download', async (c) => {
   }
 });
 
-configApi.get('/bots/:id/files/raw', (c) => {
+configApi.get('/bots/:id/files/raw', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
-  if (!b || !box.local) return c.json({ error: 'not found' }, 404);
+  const remote = !box.local && env.computerProvider === 'agent37';
+  if (!b || (!box.local && !remote)) return c.json({ error: 'not found' }, 404);
   const rel = safeRel(c.req.query('path'));
   if (!rel) return c.json({ error: 'bad path' }, 400);
   const root = `${LIB_ROOT}/${b.id}`;
+  if (remote) {
+    try {
+    // Follow links on the box too, so a link inside the library cannot point outside it.
+    const q = box.quote;
+    const where = await box.bash(`f=$(realpath -e -- ${q(`${root}/${rel}`)}) && r=$(realpath -e -- ${q(root)}) && case "$f" in "$r"/*) [ -f "$f" ] && printf %s "$f";; esac`, 30);
+    // printf %s prints the path exactly: no trim, so names with leading or trailing spaces still match.
+    const real = where.exit_code === 0 ? where.output : '';
+    const buf = real ? await box.readFile(real) : null;
+    if (!buf) return c.json({ error: 'not found' }, 404);
+    return new Response(new Uint8Array(buf), { headers: {
+      'content-type': 'application/octet-stream',
+      'content-length': String(buf.length),
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(rel.split('/').pop()!)}`,
+      'x-content-type-options': 'nosniff',
+    } });
+    } catch (e: any) {
+      // Too large for exec, or Agent37 unreachable: say so, rather than a bare 500.
+      return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+    }
+  }
   let file: string;
   try {
     // Follow links before checking, so a link inside the library cannot point outside it.

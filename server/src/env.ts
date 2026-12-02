@@ -17,8 +17,15 @@ function secret(name: string): string {
   throw new Error(`Missing env ${name} (or ${name}_FILE)`);
 }
 
-/** Where the bots' screens come from: an Orgo cloud computer, or this machine itself. */
-const computerProvider = process.env.COMPUTER_PROVIDER === 'local' ? 'local' : 'orgo';
+/**
+ * Where the bot's box comes from: an Orgo cloud computer, this machine itself, or an Agent37 sandbox.
+ * Agent37 boxes have no desktop, so `screens` is false there and the screen routes are switched off.
+ */
+const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim().toLowerCase();
+const computerProvider: 'local' | 'orgo' | 'agent37' =
+  rawProvider === 'local' ? 'local' : rawProvider === 'agent37' ? 'agent37' : 'orgo';
+/** Agent37's persistent volume is mounted at the box's home, never at /root. */
+const agent37Home = process.env.AGENT37_HOME ?? '/home/node';
 
 const configuredMaxBots = Number(process.env.MAX_BOTS ?? 4);
 const hermesHome = process.env.HERMES_HOME_PRIMARY ?? path.join(os.homedir(), '.hermes');
@@ -41,7 +48,25 @@ export const env = {
   voiceProvider: (process.env.VOICE_PROVIDER ?? 'auto').toLowerCase(),
   composioKey: req('COMPOSIO_API_KEY'),
   computerProvider,
+  /** One screen per bot. Agent37's `agent37-base` is a headless box: no X display, no VNC, no screen viewer. */
+  screens: computerProvider !== 'agent37',
   orgoKey: computerProvider === 'orgo' ? secret('ORGO_API_KEY') : (process.env.ORGO_API_KEY ?? ''),
+  /** Agent37: the one instance every bot shares, and how its sandbox API is reached. */
+  agent37Key: computerProvider === 'agent37' ? secret('AGENT37_API_KEY') : (process.env.AGENT37_API_KEY ?? ''),
+  agent37ComputerId: process.env.AGENT37_COMPUTER_ID ?? '',
+  /**
+   * The unix user exec runs as. Agent37 accepts only `root` or no user at all (the image's default,
+   * `node`, which owns the persistent volume). Empty = omit it, which is the safe choice.
+   */
+  agent37User: process.env.AGENT37_USER ?? '',
+  agent37Home,
+  /** The files endpoints (`/v1/files/...`) ship on agent templates, not on `agent37-base`. Off = read over exec. */
+  agent37FilesApi: process.env.AGENT37_FILES_API === '1',
+  /**
+   * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
+   * persistent volume, or every bot's files vanish when the instance stops.
+   */
+  boxRoot: process.env.BOX_ROOT || (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : '/root/grokbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
@@ -87,8 +112,11 @@ export const env = {
   // ---- the one shared computer ----
   /** The Orgo computer every bot works on (one screen each). Empty = legacy one-box-per-user mode is not supported. */
   orgoComputerId: process.env.ORGO_COMPUTER_ID || (computerProvider === 'local' ? 'local' : ''),
-  /** This server runs on that computer, so shell commands run locally instead of through Orgo's API. */
-  localBox: process.env.HQ_LOCAL === '1' || computerProvider === 'local',
+  /**
+   * This server runs on that computer, so shell commands run locally instead of through Orgo's API.
+   * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
+   */
+  localBox: computerProvider === 'local' || (process.env.HQ_LOCAL === '1' && computerProvider !== 'agent37'),
   /** COMPUTER_PROVIDER=local: where the screens keep their VNC password and logs, and their size. */
   localScreensDir: process.env.LOCAL_SCREENS_DIR ?? '/root/grokbot/local-screens',
   localScreenSize: /^\d+x\d+$/.test(process.env.LOCAL_SCREEN_SIZE ?? '') ? process.env.LOCAL_SCREEN_SIZE! : '1440x900',
@@ -98,7 +126,7 @@ export const env = {
    */
   primaryCdpUrl: process.env.PRIMARY_CDP_URL ?? '',
   /** Bot and screen capacity. Orgo limits a Linux computer to four screens. */
-  maxBots: computerProvider === 'local' ? configuredMaxBots : Math.min(configuredMaxBots, 4),
+  maxBots: computerProvider === 'local' ? configuredMaxBots : computerProvider === 'agent37' ? 1 : Math.min(configuredMaxBots, 4),
   /** The free open-weight model a bot of an account that does not own the computer starts on (see computer-owner.ts). */
   freeProvider: (process.env.FREE_PROVIDER ?? 'modal-deepseek').trim(),
   freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash').trim(),
