@@ -14,6 +14,7 @@ import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
 import { WikiSection } from './WikiSection';
 import { ModelsSection } from './ModelsSection';
+import { SkillsSection } from './SkillsSection';
 import { BackupsSection } from './BackupsSection';
 import { GrokPanelSection } from './GrokPanelSection';
 import { MySignIns } from './MySignIns';
@@ -23,6 +24,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'computer', label: 'Computer' },
   { id: 'subscriptions', label: 'Subscriptions' },
   { id: 'models', label: 'Models' },
+  { id: 'skills', label: 'Skills' },
   { id: 'wiki', label: 'Wiki' },
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
@@ -34,6 +36,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
 /** Full-window settings page, opened from the account menu. */
 export function AppSettings() {
   const section = useConfigUI((s) => s.appSettings);
+  const skillsBotId = useConfigUI((s) => s.skillsBotId);
   const close = useConfigUI((s) => s.closeAppSettings);
   const open = useConfigUI((s) => s.openAppSettings);
   useEffect(() => {
@@ -60,6 +63,7 @@ export function AppSettings() {
           {section === 'computer' && <ComputerSection />}
           {section === 'subscriptions' && <SubscriptionsSection />}
           {section === 'models' && <ModelsSection />}
+          {section === 'skills' && <SkillsSection initialBotId={skillsBotId} />}
           {section === 'wiki' && <WikiSection />}
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}

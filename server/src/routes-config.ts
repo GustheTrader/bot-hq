@@ -12,6 +12,8 @@ import { emitBot, getBotRow, listRoutines, listTasks } from './store.js';
 import { computerState, ensureComputer, readyScreen, resetBotScreen } from './computer.js';
 import { box, boxFor } from './box.js';
 import { clientBoxError, perAccountBoxes } from './boxes.js';
+import { activeSkillIds, MAX_ACTIVE_SKILLS, setSkillActive } from './bot-skills.js';
+import { SkillError } from './skill-library.js';
 import { orgo } from './orgo.js';
 import { openTerminal } from './desk.js';
 import { engineHome, engineInfo, engineKind, forgetEngineOptions, restartEngine, stopOwnScreen } from './engine.js';
@@ -57,6 +59,27 @@ configApi.get('/bots/:id/settings', (c) => {
     // The agent keeps its own memory and trims its own context; there is nothing for the app to maintain.
     memory: { lastConsolidatedAt: null, historyChars: 0, compactAtChars: 0, lastCompaction: null },
   });
+});
+
+// ---------- library skills turned on per bot (Settings → Skills) ----------
+
+configApi.get('/bots/:id/library-skills', (c) => {
+  const b = ownBot(c.get('user').id, c.req.param('id'));
+  return b ? c.json({ active: activeSkillIds(b.id), max: MAX_ACTIVE_SKILLS }) : c.json({ error: 'not found' }, 404);
+});
+
+// The id goes in the body: Hermes ids carry a slash (`hermes:category/name`).
+configApi.post('/bots/:id/library-skills', async (c) => {
+  const b = ownBot(c.get('user').id, c.req.param('id'));
+  if (!b || b.kind === 'team') return c.json({ error: 'not found' }, 404);
+  const body = await c.req.json<{ skillId?: unknown; on?: unknown }>().catch(() => ({} as { skillId?: unknown; on?: unknown }));
+  try {
+    const active = setSkillActive(b.id, String(body.skillId ?? ''), body.on !== false);
+    return c.json({ active, max: MAX_ACTIVE_SKILLS });
+  } catch (e: any) {
+    if (e instanceof SkillError) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
 });
 
 // ---------- skills ----------

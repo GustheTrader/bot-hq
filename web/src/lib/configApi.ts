@@ -206,6 +206,9 @@ export const configApi = {
 
   /** The skills already on the computer: Zo's and the primary Hermes agent's. Read-only. */
   skillLibrary: () => req<{ skills: LibrarySkill[] }>('GET', '/launch/skills'),
+  /** Library skills turned on for one agent (Settings → Skills); ids from skillLibrary. */
+  botLibrarySkills: (botId: string) => req<{ active: string[]; max: number }>('GET', `/bots/${botId}/library-skills`),
+  setBotLibrarySkill: (botId: string, skillId: string, on: boolean) => req<{ active: string[]; max: number }>('POST', `/bots/${botId}/library-skills`, { skillId, on }),
   /**
    * Starts work on a bot: records the request in its chat and hands it the brief. A project is optional; without
    * one, `folder` is just told to the bot. `skills` are ids from skillLibrary (at most 8), never skill text.

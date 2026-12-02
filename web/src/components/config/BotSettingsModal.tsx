@@ -311,6 +311,7 @@ function SkillsTab({ bot, skills, onChange }: { bot: Bot; skills: Skill[] | unde
         </div>
         {editing !== 'new' && <button type="button" className="cfg-btn cfg-btn--primary" onClick={() => setEditing('new')}><Icon name="plus" size={12} /> New skill</button>}
       </div>
+      <LibrarySkillsOn bot={bot} />
       {editing === 'new' && <SkillEditor botId={bot.id} onDone={() => { setEditing(null); onChange(); }} />}
       {!skills ? <div className="cfg-empty">Loading…</div> : skills.length === 0 && editing !== 'new' ? (
         <div className="cfg-empty">
@@ -335,6 +336,30 @@ function SkillsTab({ bot, skills, onChange }: { bot: Bot; skills: Skill[] | unde
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The library skills turned on for this agent (Settings → Skills), with a way there. */
+function LibrarySkillsOn({ bot }: { bot: Bot }) {
+  const [names, setNames] = useState<string[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([configApi.botLibrarySkills(bot.id), configApi.skillLibrary()])
+      .then(([a, lib]) => { if (alive) setNames(a.active.map((id) => lib.skills.find((s) => s.id === id)?.name ?? id)); })
+      .catch(() => { if (alive) setNames([]); });
+    return () => { alive = false; };
+  }, [bot.id]);
+  return (
+    <div className="cfg-item skills-from-library">
+      <span className="cfg-item__icon"><Glyph name="spark" size={14} /></span>
+      <div className="cfg-item__text">
+        <div className="cfg-item__title">From the skill library</div>
+        <div className="cfg-item__sub">{names === null ? 'Loading…' : names.length ? `On: ${names.join(', ')}` : `None on yet. Turn on ready-made skills for ${bot.name}.`}</div>
+      </div>
+      <div className="cfg-item__actions">
+        <button type="button" className="cfg-btn" onClick={() => useConfigUI.getState().openSkillsFor(bot.id)}>Choose skills</button>
+      </div>
     </div>
   );
 }

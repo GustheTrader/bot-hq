@@ -25,7 +25,7 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
  * the org chart, performance reviews, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
-export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'bridge' | 'account';
+export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'bridge' | 'account';
 
 export type CodeAppId = 't3' | 'opencode' | 'herdr';
 const LS_CODE_APP = 'grokbot.codeApp';
@@ -36,6 +36,8 @@ const readCodeApp = (): CodeAppId => {
 interface ConfigUI {
   botSettings: { botId: string; tab: BotSettingsTab } | null;
   appSettings: AppSection | null;
+  /** The agent Settings → Skills opens on, when it was opened from that agent's settings. */
+  skillsBotId: string | null;
   view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
@@ -54,6 +56,8 @@ interface ConfigUI {
   openBotSettings(botId: string, tab?: BotSettingsTab): void;
   closeBotSettings(): void;
   openAppSettings(section?: AppSection): void;
+  /** Settings → Skills with this agent picked (the agent's own settings close). */
+  openSkillsFor(botId: string): void;
   closeAppSettings(): void;
   setView(v: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq'): void;
   setWorkTab(t: WorkTab): void;
@@ -90,6 +94,7 @@ export function applyTheme(t: Theme) {
 
 export const useConfigUI = create<ConfigUI>((set, get) => ({
   botSettings: null,
+  skillsBotId: null,
   appSettings: null,
   view: 'chat',
   workTab: 'launch',
@@ -100,7 +105,8 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   versions: {},
   openBotSettings: (botId, tab = 'general') => set({ botSettings: { botId, tab } }),
   closeBotSettings: () => set({ botSettings: null }),
-  openAppSettings: (section = 'general') => set({ appSettings: section }),
+  openAppSettings: (section = 'general') => set({ appSettings: section, skillsBotId: null }),
+  openSkillsFor: (botId) => set({ appSettings: 'skills', skillsBotId: botId, botSettings: null }),
   closeAppSettings: () => set({ appSettings: null }),
   setView: (view) => set({ view }),
   buildflowPath: '/',
