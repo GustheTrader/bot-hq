@@ -22,7 +22,7 @@ import path from 'node:path';
  *
  * If Bot HQ itself dies without stopping them (kill -9), two things clean up: a tiny watchdog process that notices
  * its parent is gone and stops the groups listed in state.json, and on the next start the supervisor reaps any
- * group still listed there that carries its marker (BOTHQ_SERVICE in /proc/<pid>/environ). Node has no
+ * group still listed there (identified by pid and process start time, so a reused pid is never hit). Node has no
  * PR_SET_PDEATHSIG; in a container, tini (`init: true`) reaps as well.
  *
  * This module does not touch the database or the routes; services-wiring.ts connects it to Bot HQ.
@@ -312,14 +312,30 @@ export async function stopGroup(pgid: number, graceMs: number): Promise<'term' |
   return 'kill';
 }
 
-/** True when pid leads its own group and its environment carries BOTHQ_SERVICE=<name> (so it is ours to stop). */
-export function isOurService(pid: number, name: string): boolean {
+/**
+ * A process's identity beyond its pid: its start time (clock ticks after boot, /proc/<pid>/stat field 22), and
+ * whether it leads its own group. null without /proc (macOS, Windows) or when the process is gone.
+ * (Not the environment: redis-server, for one, writes its process title over it.)
+ */
+export function procIdentity(pid: number): { start: string; leader: boolean } | null {
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    if (Number(fields[2]) !== pid) return false; // pgrp
-    return fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`BOTHQ_SERVICE=${name}`);
-  } catch { return false; }
+    const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return { start: f[19], leader: Number(f[2]) === pid };
+  } catch { return null; }
+}
+
+/**
+ * Is the group recorded as {pid, start} still the one we started? With /proc: same start time and still leading its
+ * group. Without /proc: a group led by that pid still exists (a reused pid leading a new group is unlikely).
+ */
+export function isOurService(pid: number, start: string | null | undefined): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  if (fs.existsSync('/proc/self/stat')) {
+    const id = procIdentity(pid);
+    return !!id && id.leader && !!start && id.start === start;
+  }
+  return groupAlive(pid);
 }
 
 /** The watchdog: a separate tiny process. When its parent (Bot HQ) is gone, it stops the groups in state.json. */
@@ -327,16 +343,18 @@ const WATCHDOG = String.raw`
 const fs = require('node:fs');
 const [stateFile, grace] = process.argv.slice(1);
 const parent = process.ppid;
-const ours = (pid, name) => { try {
+const hasProc = fs.existsSync('/proc/self/stat');
+const ours = (pid, start) => { try {
+  if (!hasProc) { process.kill(-pid, 0); return true; }
   const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8'); const f = st.slice(st.lastIndexOf(')') + 2).split(' ');
-  return Number(f[2]) === pid && fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('BOTHQ_SERVICE=' + name);
+  return Number(f[2]) === pid && !!start && f[19] === start;
 } catch { return false; } };
 const kill = (pid, sig) => { try { process.kill(-pid, sig); } catch {} };
 process.on('SIGTERM', () => process.exit(0));
 setInterval(() => {
   if (process.ppid === parent) return;
   let s = {}; try { s = JSON.parse(fs.readFileSync(stateFile, 'utf8')).services || {}; } catch {}
-  const pids = Object.entries(s).filter(([n, v]) => v && v.pid && ours(v.pid, n)).map(([, v]) => v.pid);
+  const pids = Object.entries(s).filter(([, v]) => v && v.pid && ours(v.pid, v.procStart)).map(([, v]) => v.pid);
   pids.forEach((p) => kill(p, 'SIGTERM'));
   setTimeout(() => { pids.forEach((p) => kill(p, 'SIGKILL')); process.exit(0); }, Number(grace) || 5000);
 }, 1000);
@@ -396,6 +414,8 @@ interface Runtime {
   since: number;
   child: ChildProcess | null;
   pid: number | null;
+  /** Start time of pid (procIdentity), so a later run can tell it is still ours. */
+  procStart: string | null;
   startedAt: number | null;
   starts: number;
   restarts: number;
@@ -443,7 +463,7 @@ export class Supervisor extends EventEmitter {
     this.stateFile = path.join(this.dir, 'state.json');
     for (const def of defs) {
       this.rts.set(def.name, {
-        def, state: def.cmd ? 'stopped' : 'unknown', since: Date.now(), child: null, pid: null, startedAt: null,
+        def, state: def.cmd ? 'stopped' : 'unknown', since: Date.now(), child: null, pid: null, procStart: null, startedAt: null,
         starts: 0, restarts: 0, crashStreak: 0, lastExit: null, lastReason: null, stopping: null, stoppedUptime: 0, killing: null, nextStartAt: null,
         startTimer: null, healthTimer: null, health: { ok: null, at: null, error: null, failures: 0 }, checking: false,
         log: def.cmd ? new ServiceLog(path.join(this.dir, `${def.name}.log`), this.o.logMaxBytes) : null, exited: null,
@@ -582,6 +602,7 @@ export class Supervisor extends EventEmitter {
     } catch (err: any) { this.crashed(rt, `could not start: ${err?.message ?? err}`); return; }
     rt.child = child;
     rt.pid = child.pid ?? null;
+    rt.procStart = rt.pid ? procIdentity(rt.pid)?.start ?? null : null;
     rt.startedAt = Date.now();
     rt.starts++;
     child.stdout?.on('data', (d) => log.write(d));
@@ -756,7 +777,7 @@ export class Supervisor extends EventEmitter {
     let old: any;
     try { old = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch { return; }
     const owner = Number(old?.supervisorPid);
-    const live = Object.entries<any>(old?.services ?? {}).filter(([name, s]) => Number.isInteger(s?.pid) && isOurService(s.pid, name));
+    const live = Object.entries<any>(old?.services ?? {}).filter(([, s]) => isOurService(Number(s?.pid), s?.procStart));
     // Another Bot HQ that is still running owns these: never take them over (or start a second copy on its ports).
     if (Number.isInteger(owner) && owner !== process.pid && live.length && pidAlive(owner)) {
       throw new SupervisorBusyError(`another Bot HQ (pid ${owner}) is running the services in ${this.dir}`);
@@ -764,7 +785,7 @@ export class Supervisor extends EventEmitter {
     const waits: Promise<unknown>[] = [];
     for (const [name, s] of Object.entries<any>(old?.services ?? {})) {
       const pid = Number(s?.pid);
-      if (!Number.isInteger(pid) || pid <= 1 || !isOurService(pid, name)) continue;
+      if (!isOurService(pid, s?.procStart)) continue;
       this.o.log(`[services] ${name}: stopping pid ${pid} left over from an earlier run`);
       waits.push(stopGroup(pid, 3000));
     }
@@ -774,12 +795,12 @@ export class Supervisor extends EventEmitter {
   private save() {
     const services: Record<string, unknown> = {};
     for (const s of this.status()) {
-      services[s.name] = { pid: s.pid, state: s.state, since: s.since, starts: s.starts, restarts: s.restarts, lastExit: s.lastExit, lastReason: s.lastReason, health: s.health && { ok: s.health.ok, at: s.health.at, error: s.health.error } };
+      services[s.name] = { pid: s.pid, procStart: s.pid ? this.rts.get(s.name)!.procStart : null, state: s.state, since: s.since, starts: s.starts, restarts: s.restarts, lastExit: s.lastExit, lastReason: s.lastReason, health: s.health && { ok: s.health.ok, at: s.health.at, error: s.health.error } };
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       const tmp = `${this.stateFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ supervisorPid: process.pid, updatedAt: Date.now(), services }, null, 2));
+      fs.writeFileSync(tmp, JSON.stringify({ supervisorPid: process.pid, updatedAt: Date.now(), services }, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, this.stateFile);
     } catch { /* best effort */ }
   }

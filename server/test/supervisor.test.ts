@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  applyServiceExports, checkHealth, groupAlive, parseServices, ServiceConfigError, ServiceLog, Supervisor, SupervisorBusyError,
+  applyServiceExports, checkHealth, groupAlive, parseServices, procIdentity, ServiceConfigError, ServiceLog, Supervisor, SupervisorBusyError,
   type ServiceDef, type ServiceEvent, type ServiceStatus,
 } from '../src/supervisor.js';
 
@@ -352,32 +352,49 @@ test('Bot HQ killed with -9: the watchdog stops its services; the next start rea
   const port = await freePort();
   const parent = path.join(dir, 'parent.mts');
   const d = httpService('web', dir, port);
+  const defs = [d];
+  // redis-server writes its process title over its environment: the watchdog must still know it (by start time).
+  if (redisServer) {
+    const rport = await freePort();
+    defs.push(def({ name: 'redis', cmd: redisServer, args: ['--port', String(rport), '--bind', '127.0.0.1', '--dir', dir, '--save', '', '--appendonly', 'no'],
+      health: { kind: 'redis', target: `127.0.0.1:${rport}`, everyMs: 200, timeoutMs: 1000, failures: 2, startupMs: 10_000 } }));
+  }
   fs.writeFileSync(parent, `
     import { Supervisor } from ${JSON.stringify(pathToFileURL(path.join(serverDir, 'src', 'supervisor.ts')).href)};
-    const s = new Supervisor([${JSON.stringify(d)}], { dir: ${JSON.stringify(path.join(dir, 'services'))}, watchdog: true, log: () => {} });
+    const s = new Supervisor(${JSON.stringify(defs)}, { dir: ${JSON.stringify(path.join(dir, 'services'))}, watchdog: true, log: () => {} });
     await s.start();
-    const t = setInterval(() => { const x = s.status()[0]; if (x.state === 'up') { console.log('PID ' + x.pid); clearInterval(t); } }, 50);
+    const t = setInterval(() => { const x = s.status(); if (x.every((y) => y.state === 'up')) { console.log('PIDS ' + x.map((y) => y.pid).join(',')); clearInterval(t); } }, 50);
     setInterval(() => {}, 1000);
   `);
   const p = spawn(process.execPath, ['--import', tsxImport, parent], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const childPid = await new Promise<number>((resolve, reject) => {
+  const pids = await new Promise<number[]>((resolve, reject) => {
     let out = '';
-    p.stdout!.on('data', (b) => { out += b; const m = /PID (\d+)/.exec(out); if (m) resolve(Number(m[1])); });
+    p.stdout!.on('data', (b) => { out += b; const m = /PIDS ([\d,]+)\n/.exec(out); if (m) resolve(m[1].split(',').map(Number)); });
     p.once('exit', () => reject(new Error('parent exited early')));
   });
-  assert.ok(alive(childPid));
+  assert.equal(pids.length, defs.length);
+  assert.ok(pids.every(alive));
   p.kill('SIGKILL');
   const t = Date.now();
-  await until('watchdog stops the orphan', () => !alive(childPid), 8000);
+  await until('watchdog stops the orphans', () => !pids.some(alive), 8000);
   assert.ok(Date.now() - t < 8000);
 
   // No watchdog this time (a container's init killed it, say): the next start reaps the leftover itself.
-  const orphan = spawn(process.execPath, [serverScript(dir)], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH, PORT: String(port), BOTHQ_SERVICE: 'web' } });
+  const orphan = spawn(process.execPath, [serverScript(dir)], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH, PORT: String(port) } });
   orphan.unref();
-  fs.writeFileSync(path.join(dir, 'services', 'state.json'), JSON.stringify({ supervisorPid: 999_999_999, services: { web: { pid: orphan.pid } } }));
+  // A pid listed with another start time is some other process that got the number: never touched.
+  const stranger = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+  stranger.unref();
+  await sleep(100);
+  fs.writeFileSync(path.join(dir, 'services', 'state.json'), JSON.stringify({ supervisorPid: 999_999_999, services: {
+    web: { pid: orphan.pid, procStart: procIdentity(orphan.pid!)!.start },
+    redis: { pid: stranger.pid, procStart: '1' },
+  } }));
   const s = new Supervisor([d], { dir: path.join(dir, 'services'), log: quiet });
   await s.start();
   assert.ok(!alive(orphan.pid!), 'leftover reaped before starting a new one');
+  assert.ok(alive(stranger.pid!), 'a pid that is not ours is left alone');
+  process.kill(-stranger.pid!, 'SIGKILL');
   await until('up', () => one(s, 'web').state === 'up');
   await s.stop();
 });
