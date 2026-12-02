@@ -105,8 +105,12 @@ server stopped):
     mv /root/grokbot/files    "$DATA_DIR/files"
     mv /root/grokbot/profiles "$DATA_DIR/profiles"
 
-The server warns at start while an old folder is still there and the new one does not exist yet. The same goes for
-the database and the other `<repo>/data` entries in the table above (or point `DB_PATH` and the rest at them).
+The server warns at start while one of these two old folders is still there and the new one does not exist yet.
+The database and the other `<repo>/data` entries in the table above move the same way, but nothing warns about
+them: move them too, or point `DB_PATH` and the rest at them.
+
+`scripts/sign-in-link.sh` reads `DATA_DIR` from the environment or `.env` and then uses
+`$DATA_DIR/secrets/session_secret` unless `.env` sets a real `SESSION_SECRET`.
 
 ## Supervised services (SERVICES)
 

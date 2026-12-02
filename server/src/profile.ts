@@ -313,38 +313,53 @@ export function shellPath(p: string): string {
  *
  * The file appears complete or not at all: the value is written to a temporary file first and then hard-linked to
  * its name, which fails if the name exists (O_EXCL semantics). Two servers starting at once on one folder therefore
- * agree on the first one's value, and a crash can never leave a half-written secret behind. An empty file is not a
- * secret: it refuses to start instead of keying every signature with nothing.
+ * agree on the first one's value, and a crash can never leave a half-written secret behind. On a filesystem without
+ * hard links the file is created with O_EXCL and written in place instead: starts still agree, and a reader that
+ * finds it empty waits briefly for the writer. An empty file is not a secret: it refuses to start instead of keying
+ * every signature with nothing. `link` is fs.linkSync (tests pass one that fails).
  */
-export function persistentSecret(name: string, p: Profile = profile): string {
+export function persistentSecret(name: string, p: Profile = profile, link: (from: string, to: string) => void = fs.linkSync): string {
   if (!p.dataDir) throw new ProfileError(`${name} must be set (generated secrets need DATA_DIR)`);
   const file = path.join(ensureDir(p.paths.secrets), name);
   const read = (): string | null => {
-    let text: string;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (err: any) {
-      if (err?.code === 'ENOENT') return null;
-      throw err;
+    for (let tries = 0; ; tries++) {
+      let text: string;
+      try { text = fs.readFileSync(file, 'utf8'); } catch (err: any) {
+        if (err?.code === 'ENOENT') return null;
+        throw err;
+      }
+      const value = text.trim();
+      if (value) return value;
+      // Possibly another start writing in place (no hard links): give it a moment before calling the file broken.
+      if (tries >= 20) throw new ProfileError(`${file} is empty; delete it to have a new ${name} generated, or put the secret in it`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
-    const value = text.trim();
-    if (!value) throw new ProfileError(`${file} is empty; delete it to have a new ${name} generated, or put the secret in it`);
-    return value;
   };
   const existing = read();
   if (existing !== null) return existing;
   const value = crypto.randomBytes(32).toString('base64url');
+  const writeAll = (target: string) => {
+    const fd = fs.openSync(target, 'wx', 0o600);
+    try {
+      fs.writeSync(fd, `${value}\n`);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+  };
   const temp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  const fd = fs.openSync(temp, 'wx', 0o600);
+  writeAll(temp);
   try {
-    fs.writeSync(fd, `${value}\n`);
-    fs.fsyncSync(fd);
-  } finally { fs.closeSync(fd); }
-  try {
-    fs.linkSync(temp, file);
+    link(temp, file);
     return value;
   } catch (err: any) {
-    if (err?.code !== 'EEXIST') throw err;
-    return read() ?? persistentSecret(name, p); // another start got there first: use its secret
+    if (err?.code === 'EEXIST') return read() ?? persistentSecret(name, p, link); // another start got there first
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'].includes(err?.code)) throw err;
   } finally { fs.rmSync(temp, { force: true }); }
+  // No hard links here: create the file itself exclusively.
+  try { writeAll(file); } catch (err: any) {
+    if (err?.code === 'EEXIST') return read() ?? persistentSecret(name, p, link);
+    throw err;
+  }
+  return value;
 }
 
 /**
