@@ -42,8 +42,10 @@ jobs:
         run: npm ci --prefix codemode
       - name: Server and web type check
         run: npm run typecheck
+      # Uses the TypeScript pinned in codemode/package.json, not the one the root install hoists.
       - name: Code Mode Worker type check
-        run: npx --no-install tsc -p codemode/tsconfig.json
+        working-directory: codemode
+        run: npm run typecheck
       - name: Code Mode Worker bundle (wrangler dry run, nothing is deployed)
         working-directory: codemode
         env:
@@ -73,8 +75,8 @@ jobs:
       # better-sqlite3 ships N-API prebuilds inside the package; this fails fast if the binding cannot load.
       - name: Check better-sqlite3 loads
         run: node -e "const D=require('better-sqlite3'); new D(':memory:').prepare('select 1').get()"
-      # --test-timeout applies to each test and to each test file, so a hang becomes a red check in
-      # minutes instead of running to the job timeout.
+      # --test-timeout fails a test (or test file) that is still waiting on something after 5 minutes. It
+      # cannot stop synchronous code that never yields; the job's timeout-minutes turns that red instead.
       - name: Server tests
         working-directory: server
         run: npx --no-install tsx --test --test-timeout=300000 test/*.test.ts
