@@ -44,6 +44,7 @@ import { proxyHomeservice } from './homeservice.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
 import { startLeadsMirrorRetryLive } from './leads-crm.js';
+import { servicesApi, servicesHealth, startServices } from './routes-services.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -61,6 +62,8 @@ app.use('*', async (c, next) => {
   return tool ? handleCodeApp(c, tool) : next();
 });
 app.get('/api/health', (c) => c.json({ ok: true, engine: 'hermes' }));
+// Every supervised service at once (LC-04): 200 when all are up (or none are supervised), 503 otherwise.
+app.get('/api/health/services', (c) => { const h = servicesHealth(); return c.json(h.body, h.status); });
 // Integrations never live on the main (publicly forwarded) port; the Grok bridge has its own loopback listener.
 app.all('/api/integrations/*', (c) => c.json({ error: 'not found' }, 404));
 // The app's tools for the agent engines (MCP).
@@ -82,6 +85,7 @@ app.route('/api/board', boardApi);
 app.route('/api/backups', backupsApi);
 app.route('/api/spaces', spacesApi);
 app.route('/api/launch', launchApi);
+app.route('/api/services', servicesApi);
 app.route('/api/workspace', workspaceApi);
 // Read-only view of the Grok Bot bridge, for its owner (see routes-grok-panel.ts).
 app.route('/api/grok-panel', grokPanelApi);
@@ -111,6 +115,8 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   startBackupSchedules(); // each person's GitHub backup schedule
 initProactive(enqueue);
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
+// Build-flow, Home Service, Code Mode and Redis as children of Bot HQ, when SERVICES says so (off by default).
+startServices();
 startIdleWatcher();
 startScreenSleeper();
 initEngines();

@@ -613,7 +613,11 @@ export class Supervisor extends EventEmitter {
     rt.lastExit = { code, signal, at: Date.now() };
     rt.log?.write(`--- ${new Date().toISOString()} exited: ${error ?? (signal ? `signal ${signal}` : `code ${code}`)}\n`);
     // We are stopping it: killRt gives the rest of the group its grace period, then stops or restarts it.
-    if (rt.stopping) { rt.stoppedUptime = uptime; return; }
+    if (rt.stopping) {
+      rt.stoppedUptime = uptime;
+      this.setState(rt, rt.stopping.restart && this.running ? 'restarting' : 'stopped');
+      return;
+    }
     // The leader is gone; anything left in its group (a server npm started) would hold the port. Clear it out.
     if (pgid && groupAlive(pgid)) signalGroup(pgid, 'SIGKILL');
     const why = error ?? (signal ? `killed by ${signal}` : `exited with code ${code}`);

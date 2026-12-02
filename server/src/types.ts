@@ -466,4 +466,5 @@ export type ServerEvent =
   | { type: 'board' }
   | { type: 'memories'; botId: string }
   | { type: 'connections' }
+  | { type: 'services' }
   | { type: 'ping' };
