@@ -7,7 +7,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { env } from './env.js';
-import { boxPaths, describeProfile } from './profile.js';
+import { describeProfile } from './profile.js';
 import { emitBot, getBotRow, listRoutines, listTasks } from './store.js';
 import { computerState, readyScreen, resetBotScreen } from './computer.js';
 import { box } from './box.js';
@@ -18,6 +18,7 @@ import { listMemories } from './engine-memory.js';
 import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
+import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
@@ -288,7 +289,7 @@ configApi.post('/bots/:id/handback', (c) => {
 
 // ---------- library: files under <library>/<botId> on the bot's computer (see profile.boxPaths) ----------
 
-const LIB_ROOT = boxPaths(env.localBox).files;
+const LIB_ROOT = env.onBox.files;
 
 function safeRel(p: string | undefined): string | null {
   const rel = (p ?? '').replace(/^\/+|\/+$/g, '');
@@ -338,7 +339,8 @@ configApi.post('/bots/:id/files/download', async (c) => {
   const rel = safeRel(path);
   if (!rel) return c.json({ error: 'bad path' }, 400);
   // On the computer itself the file is on our own disk: serve it directly.
-  if (box.local) return c.json({ url: `/api/bots/${b.id}/files/raw?path=${encodeURIComponent(rel)}` });
+  // On the computer itself the file is on our own disk, and Agent37 has no export link: both are served by Bot HQ.
+  if (box.local || env.computerProvider === 'agent37') return c.json({ url: `/api/bots/${b.id}/files/raw?path=${encodeURIComponent(rel)}` });
   try {
     if (!env.orgoComputerId) return c.json({ error: 'computer unavailable' }, 409);
     const r: any = await orgo.exportFile(env.orgoComputerId, `${LIB_ROOT}/${b.id}/${rel}`);
@@ -350,12 +352,33 @@ configApi.post('/bots/:id/files/download', async (c) => {
   }
 });
 
-configApi.get('/bots/:id/files/raw', (c) => {
+configApi.get('/bots/:id/files/raw', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
-  if (!b || !box.local) return c.json({ error: 'not found' }, 404);
+  const remote = !box.local && env.computerProvider === 'agent37';
+  if (!b || (!box.local && !remote)) return c.json({ error: 'not found' }, 404);
   const rel = safeRel(c.req.query('path'));
   if (!rel) return c.json({ error: 'bad path' }, 400);
   const root = `${LIB_ROOT}/${b.id}`;
+  if (remote) {
+    try {
+    // Follow links on the box too, so a link inside the library cannot point outside it.
+    const q = box.quote;
+    const where = await box.bash(`f=$(realpath -e -- ${q(`${root}/${rel}`)}) && r=$(realpath -e -- ${q(root)}) && case "$f" in "$r"/*) [ -f "$f" ] && printf %s "$f";; esac`, 30);
+    // printf %s prints the path exactly: no trim, so names with leading or trailing spaces still match.
+    const real = where.exit_code === 0 ? where.output : '';
+    const buf = real ? await box.readFile(real) : null;
+    if (!buf) return c.json({ error: 'not found' }, 404);
+    return new Response(new Uint8Array(buf), { headers: {
+      'content-type': 'application/octet-stream',
+      'content-length': String(buf.length),
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(rel.split('/').pop()!)}`,
+      'x-content-type-options': 'nosniff',
+    } });
+    } catch (e: any) {
+      // Too large for exec, or Agent37 unreachable: say so, rather than a bare 500.
+      return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+    }
+  }
   let file: string;
   try {
     // Follow links before checking, so a link inside the library cannot point outside it.
@@ -454,13 +477,15 @@ configApi.delete('/computer/provider-keys/:id', (c) => {
 configApi.get('/computer/subscriptions', async (c) => {
   // The sign-in files live on the bots' computer; from anywhere else there is nothing to read.
   if (!box.local) return c.json({ subscriptions: [], local: false });
+  // The computer's plans are its owner's: another account sees its own sign-ins instead (GET /api/me/models).
+  if (!workspaceOwnsComputer(c.get('user').id)) return c.json({ subscriptions: [], local: true, own: true });
   return c.json({ subscriptions: await listSubscriptions(), local: true });
 });
 
 /** The runtime profile (mode, data folder, where things live), read-only and for the computer's owner. No secrets. */
 configApi.get('/computer/profile', (c) => {
   if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer sees its profile.' }, 403);
-  return c.json({ ...describeProfile(), computerProvider: env.computerProvider, localBox: env.localBox, onComputer: boxPaths(env.localBox) });
+  return c.json({ ...describeProfile(), computerProvider: env.computerProvider, localBox: env.localBox, onComputer: env.onBox });
 });
 
 configApi.get('/computer/details', (c) => {

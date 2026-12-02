@@ -1,0 +1,100 @@
+name: ci
+
+# Type checks, tests and the production build on Linux for every pull request and every push to main.
+# The job names below are the required status checks (see docs/CI.md); renaming a job means updating the
+# ruleset too. The Rust A2UI agent has its own workflow (a2ui-durable.yml).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a pull request cancels the older run; every push to main runs to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Vite 8 (rolldown) needs ^20.19 || >=22.12; deploy/interserver/setup.sh installs Node 22.
+  NODE_VERSION: '22'
+
+jobs:
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            codemode/package-lock.json
+      - name: npm ci
+        run: npm ci
+      - name: npm ci (codemode)
+        run: npm ci --prefix codemode
+      - name: Server and web type check
+        run: npm run typecheck
+      # Uses the TypeScript pinned in codemode/package.json, not the one the root install hoists.
+      - name: Code Mode Worker type check
+        working-directory: codemode
+        run: npm run typecheck
+      - name: Code Mode Worker bundle (wrangler dry run, nothing is deployed)
+        working-directory: codemode
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/codemode-bundle"
+
+  server-tests:
+    name: server tests (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is what fresh installs get; 24 catches runner behaviour that differs between majors.
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # dataplane/fs.ts searches with ripgrep, and data-fs.test.ts exercises it for real.
+      - name: Install ripgrep
+        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep && rg --version
+      - name: npm ci
+        run: npm ci
+      # better-sqlite3 ships N-API prebuilds inside the package; this fails fast if the binding cannot load.
+      - name: Check better-sqlite3 loads
+        run: node -e "const D=require('better-sqlite3'); new D(':memory:').prepare('select 1').get()"
+      # --test-timeout fails a test (or test file) that is still waiting on something after 5 minutes. It
+      # cannot stop synchronous code that never yields; the job's timeout-minutes turns that red instead.
+      - name: Server tests
+        working-directory: server
+        run: npx --no-install tsx --test --test-timeout=300000 test/*.test.ts
+
+  web:
+    name: web tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: npm ci
+        run: npm ci
+      - name: Web tests
+        working-directory: web
+        run: npx --no-install tsx --test --test-timeout=120000 test/*.test.ts
+      - name: Build (web, then server)
+        run: npm run build

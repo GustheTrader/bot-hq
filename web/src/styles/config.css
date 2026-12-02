@@ -289,3 +289,8 @@
 .bk-tz { margin-left: auto; }
 .bk-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: contents; }
 @media (max-width: 600px) { .bk-repo-row { flex-wrap: wrap; } .cfg-row .text-input.bk-repo { width: 100%; flex-basis: 100%; } }
+
+/* Settings → Subscriptions: an account's own sign-ins (MySignIns.tsx). */
+.my-signin { align-items: flex-start; }
+.my-signin__step { margin-top: 8px; }
+.my-signin__code { width: 220px; }

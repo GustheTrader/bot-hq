@@ -1,7 +1,8 @@
 import { db, now } from './db.js';
 import { env } from './env.js';
-import { boxPaths, shellPath } from './profile.js';
+import { shellPath } from './profile.js';
 import { hub } from './lib/hub.js';
+import { agent37, Agent37Error } from './agent37.js';
 import { orgo, OrgoError, type OrgoScreen } from './orgo.js';
 import { local } from './local.js';
 import { cdpPortFor, dressScreen, resetScreen, undressScreen, type DeskBot } from './desk.js';
@@ -17,9 +18,19 @@ import type { ComputerState } from './types.js';
 
 export interface BotScreen { computerId: string; screenId: string; width?: number; height?: number }
 
+/** The one box the bots share: an Orgo computer, or an Agent37 sandbox. Empty when neither is configured. */
+function boxId(): string {
+  return env.computerProvider === 'agent37' ? env.agent37ComputerId : env.orgoComputerId;
+}
+
 function computerId(): string {
-  if (!env.orgoComputerId) throw new Error('ORGO_COMPUTER_ID is not set, so there is no computer for the bots to use.');
-  return env.orgoComputerId;
+  const id = boxId();
+  if (id) return id;
+  throw new Error(
+    env.computerProvider === 'agent37'
+      ? 'AGENT37_COMPUTER_ID is not set, so there is no box for the bots to use.'
+      : 'ORGO_COMPUTER_ID is not set, so there is no computer for the bots to use.',
+  );
 }
 
 function rowFor(userId: string) {
@@ -33,7 +44,7 @@ function rowFor(userId: string) {
 
 function setStatus(userId: string, status: ComputerState['status'], error: string | null = null) {
   rowFor(userId);
-  db.prepare('UPDATE computers SET status=?, orgo_id=?, error=?, updated_at=? WHERE user_id=?').run(status, env.orgoComputerId || null, error, now(), userId);
+  db.prepare('UPDATE computers SET status=?, orgo_id=?, error=?, updated_at=? WHERE user_id=?').run(status, boxId() || null, error, now(), userId);
   hub.emit(userId, { type: 'computer', state: computerState(userId) });
 }
 
@@ -44,11 +55,14 @@ export function computerState(userId: string): ComputerState {
     screenId: s.screen_id as string,
     ...(s.width && s.height ? { width: s.width as number, height: s.height as number } : {}),
   }));
-  return { status: r.status, orgoId: env.orgoComputerId || r.orgo_id, error: r.error, screens: screens.map((s) => (asleep.has(s.botId) ? { ...s, asleep: true } : s)), maxScreens: env.maxBots };
+  return { status: r.status, orgoId: boxId() || r.orgo_id, error: r.error, screens: screens.map((s) => (asleep.has(s.botId) ? { ...s, asleep: true } : s)), maxScreens: env.maxBots };
 }
 
 /** Bots whose screen is asleep right now (display stopped, lease and browser profile kept). */
 const asleep = new Set<string>();
+
+/** What a screen request gets on a box that has no desktop at all. */
+const NO_SCREENS = 'This box has no screens: COMPUTER_PROVIDER=agent37 gives bots a shell and a disk, not a desktop.';
 
 function mapStatus(s: string): ComputerState['status'] {
   if (s === 'running') return 'running';
@@ -71,6 +85,16 @@ async function waitRunning(id: string, timeoutMs = 240_000) {
   throw new Error('Timed out waiting for the computer to start');
 }
 
+/** Agent37 answers `start` before the box is up: wait until it says running, so the first exec never meets a booting box. */
+async function waitAgent37Running(id: string, timeoutMs = 240_000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if ((await agent37.getInstance(id)).status === 'running') return;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error('Timed out waiting for the Agent37 box to start');
+}
+
 let checkedAt = 0;
 let inflight: Promise<string> | null = null;
 
@@ -80,6 +104,28 @@ export function ensureComputer(userId: string): Promise<string> {
   if (Date.now() - checkedAt < 30_000) return Promise.resolve(id);
   if (inflight) return inflight;
   inflight = (async () => {
+    if (env.computerProvider === 'agent37') {
+      try {
+        const i = await agent37.getInstance(id);
+        if (i.status !== 'running') {
+          setStatus(userId, 'starting');
+          if (i.status !== 'starting') {
+            console.log(`[computer] starting agent37 box ${id} (was ${i.status})`);
+            await agent37.start(id);
+          }
+          await waitAgent37Running(id);
+        }
+        if (rowFor(userId).status !== 'running') setStatus(userId, 'running');
+        checkedAt = Date.now();
+        return id;
+      } catch (e: any) {
+        const msg = e instanceof Agent37Error && e.status === 404 ? 'The Agent37 box set in AGENT37_COMPUTER_ID was not found with this key.' : String(e?.message ?? e);
+        setStatus(userId, 'error', msg);
+        throw new Error(msg);
+      } finally {
+        inflight = null;
+      }
+    }
     try {
       const c = await orgo.getComputer(id);
       if (c.status === 'running' && !c.asleep) {
@@ -142,6 +188,7 @@ function saveSize(botId: string, s: OrgoScreen | undefined) {
 
 /** This bot's screen on the shared computer; leases one the first time. */
 export function screenFor(userId: string, botId: string): Promise<BotScreen> {
+  if (!env.screens) return Promise.reject(new Error(NO_SCREENS));
   const running = leasing.get(botId);
   if (running) return running;
   const p = inScreenOrder(() => lease(userId, botId)).finally(() => leasing.delete(botId));
@@ -328,7 +375,7 @@ export async function markSleepingScreens(isAlive: (screenId: string) => Promise
 /** A deleted bot leaves nothing behind on the computer: its browser profile and its Library folder go. */
 export async function forgetBotFiles(botId: string): Promise<void> {
   if (!/^bot_[\w-]+$/.test(botId)) return;
-  const on = boxPaths(env.localBox);
+  const on = env.onBox;
   await box.bash(`rm -rf -- ${shellPath(`${on.profiles}/${botId}`)} ${shellPath(`${on.files}/${botId}`)}`, 60);
 }
 
@@ -337,8 +384,19 @@ export async function suspendComputer(_userId: string, _reason = 'manual'): Prom
 
 /** Refresh status and screen sizes from Orgo (cheap; used when the UI opens). */
 export async function refreshComputer(userId: string): Promise<ComputerState> {
-  if (!env.orgoComputerId) {
-    setStatus(userId, 'error', 'ORGO_COMPUTER_ID is not set.');
+  if (!boxId()) {
+    setStatus(userId, 'error', env.computerProvider === 'agent37' ? 'AGENT37_COMPUTER_ID is not set.' : 'ORGO_COMPUTER_ID is not set.');
+    return computerState(userId);
+  }
+  if (env.computerProvider === 'agent37') {
+    try {
+      const i = await agent37.getInstance(env.agent37ComputerId);
+      const s = mapStatus(i.status === 'stopped' ? 'stopped' : i.status);
+      const r = rowFor(userId);
+      if (s !== r.status || r.error) setStatus(userId, s);
+    } catch (e: any) {
+      setStatus(userId, 'error', e instanceof Agent37Error && e.status === 404 ? 'The Agent37 box was not found with this key.' : String(e?.message ?? e));
+    }
     return computerState(userId);
   }
   try {
