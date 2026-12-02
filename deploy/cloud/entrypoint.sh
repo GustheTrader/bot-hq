@@ -19,6 +19,9 @@ ensure_secret buildflow_jwt_secret
 ensure_secret codemode_secret
 printf 'CODEMODE_SECRET=%s\n' "$(cat "$S/codemode_secret")" > "$D/services/codemode/dev.vars"
 
+# The primary bot's Hermes home for the optional `hermes` compose service (profile "hermes"). HERMES_SETUP=0 skips it.
+if [ "${HERMES_SETUP:-1}" = 1 ]; then node /app/deploy/hermes-setup.mjs; fi
+
 BF_PORT=3320 HS_PORT=3410 CM_PORT=8792
 BASE_ENV=(PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 NODE_ENV=production)
 

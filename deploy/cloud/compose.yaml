@@ -19,12 +19,12 @@
 name: bothq
 
 services:
-  # One-shot: owns the volume's root for the app user and makes Redis's sub directory (a sub path must exist
+  # One-shot: owns the volume's root for the app user and makes the Redis and Hermes sub directories (a sub path must exist
   # before it can be mounted). Runs as root, then exits.
   init-volume:
     image: ${BOTHQ_IMAGE:-bothq:local}
     user: "0:0"
-    entrypoint: ["sh", "-c", "mkdir -p /data/redis && chown 1000:1000 /data && chmod 0700 /data"]
+    entrypoint: ["sh", "-c", "mkdir -p /data/redis /data/hermes && chown 1000:1000 /data /data/hermes && chmod 0700 /data"]
     volumes:
       - data:/data
     restart: "no"
@@ -66,6 +66,9 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      # The primary bot's agent: the optional `hermes` service below. Without that profile it simply is not answering.
+      HERMES_URL: ${HERMES_URL:-http://hermes:8642}
+      HERMES_MCP_BASE_URL: http://bothq:8797
     ports:
       - "${BOTHQ_BIND:-127.0.0.1}:${BOTHQ_HTTP_PORT:-8797}:8797"
     volumes:
@@ -85,6 +88,38 @@ services:
     # Bots' Chrome (WITH_DESKTOP=1) needs more than Docker's 64 MB default.
     shm_size: 1gb
     stop_grace_period: 30s
+
+  # Optional (docker compose --profile hermes up -d): the PRIMARY bot's agent, from the official Hermes image.
+  # Its home is the volume's hermes/ folder (HERMES_HOME_PRIMARY in bothq); the bothq entrypoint writes its API
+  # server settings and the `hq` MCP server (Bot HQ's tools and approval cards) before Hermes starts.
+  # It runs as uid 1000 (HERMES_UID/GID) so Bot HQ can read the same home.
+  # Limits: only the primary bot. Bot HQ starts a gateway per extra ("managed") bot with the hermes CLI in ITS OWN
+  # container, which this image does not have: for those, build the bothq image on top of the Hermes image
+  # (option B, ~5 GB), or put them on an ACP harness (option C: WITH_HARNESSES=1, then sign the CLI in).
+  # A model provider key goes in the volume's hermes/.env (e.g. OPENROUTER_API_KEY=...) or through Hermes' own setup.
+  hermes:
+    profiles: ["hermes"]
+    image: nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+    command: ["gateway", "run"]
+    environment:
+      HERMES_UID: "1000"
+      HERMES_GID: "1000"
+    volumes:
+      - type: volume
+        source: data
+        target: /opt/data
+        volume:
+          subpath: hermes
+    depends_on:
+      bothq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8642/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 4
+    restart: unless-stopped
 
 volumes:
   data:

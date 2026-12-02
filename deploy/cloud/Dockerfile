@@ -122,6 +122,7 @@ COPY --from=buildflow /bf/frontend/dist-field                       buildflow/fi
 COPY --from=homeservice /hs                                         homeservice
 COPY --from=codemode  /codemode                                     codemode
 COPY deploy/cloud/entrypoint.sh /usr/local/bin/bothq-entrypoint
+COPY deploy/cloud/hermes-setup.mjs /app/deploy/hermes-setup.mjs
 
 ARG BOTHQ_REVISION=
 # Everything the server keeps follows DATA_DIR (runtime profile, docs/PROFILE.md). HOME is on the volume too, so the
