@@ -23,7 +23,8 @@ reports `blocked` and waits for a person.
 Last result: `data/deploy/state.json` (`$DATA_DIR/deploy/state.json` when the script runs with `DATA_DIR`). Log: the service's log. A rollback restores the build, not the database, so
 database changes must stay readable by the previous build.
 
-To retry a commit that failed, remove `failed` from `data/deploy/state.json`.
+To retry a commit that failed, remove `failed` from that same `state.json` (`$DATA_DIR/deploy/state.json` with
+`DATA_DIR`, which must then be an absolute path, the same one the server uses).
 To pause automatic deploys, stop the `bothq-deploy` service. One manual check:
 
     node scripts/auto-deploy.mjs --once
