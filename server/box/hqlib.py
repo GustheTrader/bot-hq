@@ -14,12 +14,25 @@ import subprocess
 import time
 import urllib.request
 
-ROOT = '/opt/hq'
+
+def _paths():
+    """paths.json beside these scripts, written by desk.ts only when the layout is not the default one below."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paths.json'), encoding='utf-8') as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_PATHS = _paths()
+ROOT = _PATHS.get('root') or '/opt/hq'
 SCREENS = ROOT + '/screens'
 JOBS = ROOT + '/jobs'
 EXT = ROOT + '/ext'
-LOGS = '/var/log/hq'
-PROFILES = '/root/grokbot/profiles'
+LOGS = _PATHS.get('logs') or '/var/log/hq'
+PROFILES = _PATHS.get('profiles') or '/root/grokbot/profiles'
+FILES = _PATHS.get('files') or '/root/grokbot/files'
 HOME_PORT = 7391
 HOME_URL = 'http://127.0.0.1:%d' % HOME_PORT
 BROWSER_CLASS = 'HQBrowser'
@@ -649,7 +662,7 @@ def settle_window(n, pid, wait=4.0):
 
 def open_files(n):
     env = screen_env(n)
-    start = '/root/grokbot/files' if os.path.isdir('/root/grokbot/files') else env['HOME']
+    start = FILES if os.path.isdir(FILES) else env['HOME']
     for name in ('thunar', 'nautilus', 'nemo', 'pcmanfm', 'caja'):
         if shutil.which(name):
             return spawn([name, start], env, 'files-%d' % int(n))

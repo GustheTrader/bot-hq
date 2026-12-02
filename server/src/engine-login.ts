@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { profile } from './profile.js';
 
 /**
  * Claude subscription sign-in without the bot's screen. Claude Code's own command prints an
@@ -52,7 +53,7 @@ export async function startClaudeLogin(botId: string, home: string, configDir?: 
     // computer's screen (Claude Code has no --no-browser flag for `auth login`).
     env: {
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: process.env.HOME ?? '/root',
+      HOME: process.env.HOME ?? profile.paths.homeFallback,
       USER: process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       BROWSER: '/bin/true',

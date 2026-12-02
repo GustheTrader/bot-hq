@@ -4,10 +4,10 @@ import { remoteRpc } from './macro-client.js';
 import { Hono } from 'hono';
 import { db } from './db.js';
 import { getBotRow } from './store.js';
-import { composioTools } from './composio.js';
+import { COMPOSIO_OFF, composioEnabled, composioTools } from './composio.js';
 import { mcpToken, primaryBotId } from './engine.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, turnDepth } from './agent/loop.js';
-import { policyFor, runComposioTool, toolMap, TOOLS, type ToolCtx } from './agent/tools.js';
+import { NEEDS_COMPOSIO, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
 import { macroRpc } from './macro-client.js';
 import { MAX_PROGRAM, macroProgramNeedsApproval } from './macro-guard.js';
 import { macroEnabled, macroToolReads } from './macro.js';
@@ -50,7 +50,7 @@ function caller(slug: string, auth: string | undefined): { botId: string | null 
 
 /** Every tool the bot could call, before Code Mode decides which ones it sees directly. */
 async function allTools(botId: string | null): Promise<McpTool[]> {
-  const own = TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
+  const own = offeredTools().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
   const bot = botId ? getBotRow(botId) : null;
   if (!bot) return own;
   const apps = (await composioTools(bot.user_id))
@@ -97,6 +97,8 @@ async function runTool(botId: string, userId: string, name: string, args: any, r
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage, depth: turnDepth(botId) };
   try {
     const own = toolMap.get(name);
+    // Not offered without COMPOSIO_API_KEY (DATA_DIR only); a call made anyway gets the reason, not a crash.
+    if (own && NEEDS_COMPOSIO.has(name) && !composioEnabled()) return text(COMPOSIO_OFF, true);
     const pol = policyFor(userId, name, args);
     if (pol.decision === 'block') {
       noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Not allowed' });

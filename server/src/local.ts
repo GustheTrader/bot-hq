@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { env } from './env.js';
+import { shellPath } from './profile.js';
 
 /**
  * The "local" computer: this server runs on the bots' machine itself (a Zo server, a VPS, a spare box)
@@ -13,6 +14,8 @@ import { env } from './env.js';
  */
 
 const DIR = env.localScreensDir;
+/** DIR as one shell word (unchanged when it needs no quoting, as the default layout's does). */
+const QDIR = shellPath(DIR);
 const DEFAULT_DISPLAY = 99;
 const [W, H] = env.localScreenSize.split('x').map(Number);
 
@@ -44,22 +47,24 @@ async function password(): Promise<string> {
   const file = `${DIR}/vnc.pass`;
   if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(6).toString('base64url').slice(0, 8), { mode: 0o600 });
   pw = fs.readFileSync(file, 'utf8').trim();
-  if (!fs.existsSync(`${DIR}/vnc.rfbauth`)) await sh(`x11vnc -storepasswd ${pw} ${DIR}/vnc.rfbauth >/dev/null 2>&1`, 15);
+  if (!fs.existsSync(`${DIR}/vnc.rfbauth`)) await sh(`x11vnc -storepasswd ${pw} ${QDIR}/vnc.rfbauth >/dev/null 2>&1`, 15);
   return pw;
 }
 
 const alive = async (n: number) => (await sh(`xdpyinfo -display :${n} >/dev/null 2>&1`, 10)).exit_code === 0;
 
-/** Bring display :n up with everything a screen needs. Idempotent: running pieces are left alone. */
-async function startDisplay(n: number): Promise<void> {
-  await password();
+/**
+ * The script that brings display :n up. DIR appears only as one shell word (QDIR), also in the failure message: a
+ * folder named like $(...) must not run anything. In the default layout QDIR is DIR, so the script is as it was.
+ */
+export function startDisplayScript(n: number): string {
   // Each piece is started detached and its pid kept in DIR/<piece>-N.pid; a live pid means "running".
   // (Matching command lines with pgrep -f would also match this very script, which names them.)
   // setsid makes each piece its own process group, so stopping one kills the group (xfwm4's D-Bus too).
   // xfwm4 needs a session bus for its settings (Xfconf), hence dbus-run-session.
   const script = `
 set -u
-cd ${DIR}
+cd ${QDIR}
 up() { [ -f "$1-${n}.pid" ] && kill -0 "$(cat "$1-${n}.pid")" 2>/dev/null; }
 start() { local name=$1; shift; setsid nohup "$@" >"$name-${n}.log" 2>&1 & echo $! >"$name-${n}.pid"; }
 if ! xdpyinfo -display :${n} >/dev/null 2>&1; then
@@ -73,18 +78,24 @@ if ! up wm; then
   elif command -v openbox >/dev/null; then start wm openbox --display :${n}
   fi
 fi
-up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${DIR}/vnc.rfbauth -forever -shared -noxdamage -quiet
+up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet
 up ws || start ws websockify 127.0.0.1:${wsPort(n)} 127.0.0.1:${vncPort(n)}
 for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/${wsPort(n)}) 2>/dev/null && { echo ok; exit 0; }; sleep 0.1; done
-echo "the VNC bridge for :${n} did not come up (see ${DIR})"; exit 1
+echo "the VNC bridge for :${n} did not come up (see ${QDIR === DIR ? DIR : `"${QDIR}"`})"; exit 1
 `;
-  const r = await sh(script, 40);
+  return script;
+}
+
+/** Bring display :n up with everything a screen needs. Idempotent: running pieces are left alone. */
+async function startDisplay(n: number): Promise<void> {
+  await password();
+  const r = await sh(startDisplayScript(n), 40);
   if (r.exit_code !== 0) throw new Error(r.output.trim().slice(-300) || `could not start display :${n}`);
 }
 
 async function stopDisplay(n: number): Promise<void> {
   if (n === DEFAULT_DISPLAY) return; // the main screen stays
-  await sh(`cd ${DIR} && for p in ws vnc wm xvfb; do [ -f $p-${n}.pid ] && kill -- -$(cat $p-${n}.pid) 2>/dev/null; rm -f $p-${n}.pid; done; true`, 15);
+  await sh(`cd ${QDIR} && for p in ws vnc wm xvfb; do [ -f $p-${n}.pid ] && kill -- -$(cat $p-${n}.pid) 2>/dev/null; rm -f $p-${n}.pid; done; true`, 15);
 }
 
 const screen = (n: number) => ({ id: idFor(n), display: `:${n}`, width: W, height: H, default: n === DEFAULT_DISPLAY });

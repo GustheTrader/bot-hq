@@ -4,7 +4,7 @@ import { hub } from '../lib/hub.js';
 import { box } from '../box.js';
 import { env } from '../env.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
-import { executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
+import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
@@ -76,6 +76,9 @@ export function findBot(userId: string, fromBotId: string, nameOrId: string): { 
   return { ambiguous: `Several Bots are named "${wanted}". Use the id instead: ${best.map((b) => `${b.id} (${where(b.space_id)})`).join(', ')}.` };
 }
 
+/** What x_search answers without XAI_API_KEY (allowed only with DATA_DIR set). */
+export const X_SEARCH_OFF = 'Research on X is not set up on this server: XAI_API_KEY is missing. Tell the user it needs an xAI key.';
+
 /** Live X research through xAI's search tool. Returns the answer text followed by the posts it cites. */
 async function xSearch(a: any): Promise<string> {
   const clean = (v: unknown) => (Array.isArray(v) ? v.map((h) => String(h).replace(/^@/, '').trim()).filter(Boolean).slice(0, 10) : []);
@@ -119,7 +122,7 @@ async function xSearch(a: any): Promise<string> {
 }
 
 /** Where each bot's Library lives on the shared computer. */
-export const LIBRARY_ROOT = `${env.boxRoot}/files`;
+export const LIBRARY_ROOT = env.onBox.files;
 
 /** The data plane (docs/DATA-PLANE.md). Phase 0: read-only fs over allowlisted roots + the workspace catalog. */
 const dataCfg = defaultConfig(LIBRARY_ROOT);
@@ -550,6 +553,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'searching_web',
     label: 'Searching X',
     impl: async (a) => {
+      if (!env.xaiKey) return { output: X_SEARCH_OFF, summary: 'Failed: X research is not set up' };
       const r = await xSearch(a);
       return { output: r, summary: 'Searched X' };
     },
@@ -773,6 +777,12 @@ export const TOOLS: ToolDef[] = [
 ];
 
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
+
+/** The app's own tools that only work through Composio: not offered without COMPOSIO_API_KEY (DATA_DIR only). */
+export const NEEDS_COMPOSIO: ReadonlySet<string> = new Set(['list_event_triggers', 'create_event_routine', 'request_app_connection']);
+
+/** The app's own tools a bot is offered: all of them, less the Composio ones when Composio is not set up. */
+export const offeredTools = (enabled = composioEnabled()): ToolDef[] => (enabled ? TOOLS : TOOLS.filter((t) => !NEEDS_COMPOSIO.has(t.name)));
 
 // ---------- approvals policy ----------
 

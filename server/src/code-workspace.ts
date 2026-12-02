@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { ProjectError } from './projects.js';
+import { effectivePaths, profile } from './profile.js';
 
 /**
  * "Open in Code": register a project's folder with the T3 Code server on this computer (`t3 project add`),
@@ -14,7 +15,7 @@ import { ProjectError } from './projects.js';
  */
 
 /** Folders Bot HQ may open in Code. `CODE_ROOTS` (colon separated) overrides the default. */
-export const codeRoots = (): string[] => (process.env.CODE_ROOTS ?? '/home/workspace').split(':').filter(Boolean);
+export const codeRoots = (): string[] => (process.env.CODE_ROOTS ?? profile.paths.workspace).split(':').filter(Boolean);
 
 const within = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
 
@@ -22,7 +23,8 @@ const within = (child: string, parent: string) => child === parent || child.star
 export function resolveProjectFolder(folder: string, roots: string[] = codeRoots()): string {
   const f = folder.trim();
   if (!f) throw new ProjectError('This project has no folder yet. Add one in its settings.');
-  if (!path.isAbsolute(f)) throw new ProjectError('The folder must be a full path, like /home/workspace/Projects/pricing.');
+  // The example follows WORKSPACE_PROJECTS_DIR with DATA_DIR; the legacy message stays exactly as it was.
+  if (!path.isAbsolute(f)) throw new ProjectError(`The folder must be a full path, like ${profile.legacy ? profile.paths.projects : effectivePaths().projects}/pricing.`);
   let real: string;
   try { real = fs.realpathSync(f); } catch { throw new ProjectError('That folder does not exist on the server.', 404); }
   if (!fs.statSync(real).isDirectory()) throw new ProjectError('That path is not a folder.');
@@ -42,7 +44,7 @@ const byVersion = (a: string, b: string) => {
 };
 
 /** The newest installed T3 binary (`T3_BIN` overrides), or null when there is none. */
-export function findT3Bin(versionsDir = '/root/.t3/runtime/versions'): string | null {
+export function findT3Bin(versionsDir = profile.paths.t3Versions): string | null {
   if (process.env.T3_BIN) return process.env.T3_BIN;
   try {
     const dirs = fs.readdirSync(versionsDir).filter((d) => /^\d+\.\d+\.\d+/.test(d) && fs.existsSync(path.join(versionsDir, d, 't3'))).sort(byVersion);

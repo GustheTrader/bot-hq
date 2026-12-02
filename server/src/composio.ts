@@ -4,10 +4,22 @@ import { db } from './db.js';
 import { env } from './env.js';
 import type { Toolkit } from './types.js';
 
-export const composio = new Composio({ apiKey: env.composioKey, provider: new OpenAIResponsesProvider() });
+/** Without COMPOSIO_API_KEY (allowed only with DATA_DIR set) connectors, Google sign-in and triggers are off. */
+export const COMPOSIO_OFF = 'Connected apps are not set up on this server: COMPOSIO_API_KEY is missing.';
+export const composioEnabled = () => !!env.composioKey;
+
+/**
+ * The Composio client. Its constructor refuses an empty key, so without one this is a stand-in that throws
+ * COMPOSIO_OFF when used, and the server still starts.
+ */
+const makeComposio = () => new Composio({ apiKey: env.composioKey, provider: new OpenAIResponsesProvider() });
+export const composio: ReturnType<typeof makeComposio> = env.composioKey
+  ? makeComposio()
+  : new Proxy({} as ReturnType<typeof makeComposio>, { get: () => { throw new Error(COMPOSIO_OFF); } });
 
 const REST = 'https://backend.composio.dev/api/v3.1';
 async function rest<T = any>(path: string): Promise<T> {
+  if (!env.composioKey) throw new Error(COMPOSIO_OFF);
   const res = await fetch(`${REST}${path}`, { headers: { 'x-api-key': env.composioKey } });
   if (!res.ok) throw new Error(`Composio ${path}: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
@@ -95,6 +107,7 @@ export async function startConnect(userId: string, toolkit: string, callbackUrl:
 
 /** OpenAI-Responses-format function tools for this user's Composio session (meta tools). */
 export async function composioTools(userId: string): Promise<any[]> {
+  if (!env.composioKey) return [];
   try {
     const session = await sessionFor(userId);
     const tools = await session.tools();

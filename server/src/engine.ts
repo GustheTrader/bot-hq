@@ -8,6 +8,7 @@ import { displayFor } from './box.js';
 import { cdpUrlFor, screenFor } from './computer.js';
 import { db } from './db.js';
 import { env } from './env.js';
+import { profile } from './profile.js';
 import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
@@ -168,7 +169,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     }
   }
 
-  const cwd = env.localBox ? `${env.boxRoot}/files/${botId}` : path.join(home, 'workspace');
+  const cwd = env.localBox ? `${env.onBox.files}/${botId}` : path.join(home, 'workspace');
   fs.mkdirSync(cwd, { recursive: true });
 
   // A bot of an account that does not own the computer starts clean: the free open-weight model only, and none of
@@ -373,7 +374,7 @@ async function startGateway(botId: string): Promise<void> {
     // Only what the agent needs. None of this server's secrets, and nothing of the primary agent's messaging.
     env: {
       PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-      HOME: ownHome ?? process.env.HOME ?? '/root',
+      HOME: ownHome ?? process.env.HOME ?? profile.paths.homeFallback,
       USER: process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       HERMES_HOME: home,

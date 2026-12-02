@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import { env } from './env.js';
+import { profile } from './profile.js';
 import { displayFor } from './box.js';
 import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
@@ -128,9 +129,13 @@ export async function withTurnSlot<T>(id: HarnessId, signal: AbortSignal, fn: ()
 }
 /** Bots being deleted: no harness may start for them again. */
 const retired = new Set<string>();
-// Harnesses run on this server, not on the box: off the box (Orgo, Agent37) their folder is on this server's disk, under
-// its own home (/root on a root install, /home/node when Bot HQ runs as `node`).
-const LIB_ROOT = env.localBox ? `${env.boxRoot}/files` : `${os.homedir()}/grokbot/files`;
+/**
+ * Where ACP harness turns run, on this server's own machine: <root>/<botId>, homes in <root>/.homes. When this
+ * machine is the bots' computer it is their Library (env.onBox). Off the box (Orgo, Agent37) it is on this server's
+ * disk: under DATA_DIR when set, else under this server's own home (/root on a root install, /home/node when Bot HQ
+ * runs as `node`).
+ */
+export const LIB_ROOT = env.localBox ? env.onBox.files : profile.legacy ? `${os.homedir()}/grokbot/files` : profile.paths.files;
 
 function send(a: Agent, msg: object) { a.child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`); }
 

@@ -21,7 +21,7 @@ import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
 import { cancelSignIn, finishClaude, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
 import { orgo } from './orgo.js';
-import { catalog, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
+import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
@@ -104,6 +104,8 @@ api.get('/auth/me', (c) => {
 });
 
 api.get('/auth/google/start', async (c) => {
+  // Google sign-in goes through Composio; without its key (DATA_DIR only) it is off.
+  if (!composioEnabled()) return c.redirect(`${env.appUrl}/?login=unavailable`);
   const attemptId = newId('login');
   const provisional = newId('usr');
   const cb = `${env.serverUrl}/api/auth/google/callback?attempt=${attemptId}`;
@@ -750,6 +752,7 @@ api.get('/apps', async (c) => {
   const user = c.get('user');
   const search = (c.req.query('search') ?? '').toLowerCase();
   const category = c.req.query('category') ?? '';
+  if (!composioEnabled()) return c.json({ apps: [], connected: [], connectedApps: [], categories: [], total: 0, disabled: COMPOSIO_OFF });
   const [all, connected] = await Promise.all([catalog(), connectedToolkits(user.id).catch(() => new Set<string>())]);
   let items: Toolkit[] = all.map((t) => ({ ...t, connected: connected.has(t.slug) }));
   if (search) items = items.filter((t) => t.name.toLowerCase().includes(search) || t.slug.includes(search) || t.description?.toLowerCase().includes(search));
@@ -760,6 +763,7 @@ api.get('/apps', async (c) => {
 });
 
 api.post('/apps/:slug/connect', async (c) => {
+  if (!composioEnabled()) return c.json({ error: COMPOSIO_OFF }, 503);
   const user = c.get('user');
   const slug = c.req.param('slug');
   const { botId, seq } = await c.req.json<{ botId?: string; seq?: number }>().catch(() => ({} as any));
@@ -796,6 +800,7 @@ api.get('/apps/callback', async (c) => {
 });
 
 api.delete('/apps/:slug', async (c) => {
+  if (!composioEnabled()) return c.json({ error: COMPOSIO_OFF }, 503);
   await disconnect(c.get('user').id, c.req.param('slug'));
   hub.emit(c.get('user').id, { type: 'connections' });
   return c.json({ ok: true });

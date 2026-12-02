@@ -1,5 +1,8 @@
 # Deploying
 
+Where the server keeps its data, and how one folder (`DATA_DIR`) and a `config.json` replace the Zo paths, is in
+[PROFILE.md](PROFILE.md). Zo runs without `DATA_DIR`, so everything below uses the repository's `data/` folder there.
+
 The web app on Vercel rebuilds itself from `main`. The server on the Zo computer is kept on `main` by
 `scripts/auto-deploy.mjs`, run there as the process service `bothq-deploy`. It needs a git checkout of this
 repository that can fetch; an installed copy without one is not covered.
@@ -17,10 +20,11 @@ Either way that commit is not tried again; the next commit on `main` is.
 It never resets or discards anything. With local commits, edited tracked files or another branch checked out, it
 reports `blocked` and waits for a person.
 
-Last result: `data/deploy/state.json`. Log: the service's log. A rollback restores the build, not the database, so
+Last result: `data/deploy/state.json` (`$DATA_DIR/deploy/state.json` when the script runs with `DATA_DIR`). Log: the service's log. A rollback restores the build, not the database, so
 database changes must stay readable by the previous build.
 
-To retry a commit that failed, remove `failed` from `data/deploy/state.json`.
+To retry a commit that failed, remove `failed` from that same `state.json` (`$DATA_DIR/deploy/state.json` with
+`DATA_DIR`, which must then be an absolute path, the same one the server uses).
 To pause automatic deploys, stop the `bothq-deploy` service. One manual check:
 
     node scripts/auto-deploy.mjs --once

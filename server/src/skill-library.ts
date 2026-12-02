@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { env } from './env.js';
+import { profile } from './profile.js';
 import type { LibrarySkill, SkillSource } from './types.js';
 
 /**
@@ -21,9 +22,9 @@ export type { LibrarySkill, SkillSource };
 export type SkillRoots = { zo: string; hermes: string; anthropic?: string };
 
 export const defaultRoots = (): SkillRoots => ({
-  zo: process.env.SKILLS_ZO_DIR ?? '/home/workspace/Skills',
+  zo: process.env.SKILLS_ZO_DIR ?? profile.paths.skillsZo,
   hermes: path.join(env.hermesHome, 'skills'),
-  anthropic: process.env.SKILLS_ANTHROPIC_DIR ?? '/home/workspace/Skills-anthropic/skills',
+  anthropic: process.env.SKILLS_ANTHROPIC_DIR ?? profile.paths.skillsAnthropic,
 });
 
 /** Sources whose skills need an open-source license file in their folder to be offered. */

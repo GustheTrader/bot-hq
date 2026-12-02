@@ -1,6 +1,6 @@
+// First: fills process.env from config.json before anything below reads it (see profile.ts).
+import { EXAMPLE_SESSION_SECRET, ZO_BOX_ROOT, boxPaths, parseComputerProvider, persistentSecret, profile } from './profile.js';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 function req(name: string): string {
   const v = process.env[name];
@@ -17,20 +17,55 @@ function secret(name: string): string {
   throw new Error(`Missing env ${name} (or ${name}_FILE)`);
 }
 
+/** An optional key: NAME, or the file named by NAME_FILE, or '' (the feature that needs it says so when used). */
+function optionalSecret(name: string): string {
+  const direct = process.env[name]?.trim();
+  if (direct) return direct;
+  const file = process.env[`${name}_FILE`];
+  return file ? fs.readFileSync(file, 'utf8').trim() : '';
+}
+
 /**
- * Where the bot's box comes from: an Orgo cloud computer, this machine itself, or an Agent37 sandbox.
- * Agent37 boxes have no desktop, so `screens` is false there and the screen routes are switched off.
+ * The legacy layout (DATA_DIR unset, the Zo server) keeps today's hard requirements. With DATA_DIR set the server
+ * boots with nothing else: the model and connector keys become optional and the session secret is made once and
+ * kept in $DATA_DIR/secrets/session_secret.
  */
-const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim().toLowerCase();
-const computerProvider: 'local' | 'orgo' | 'agent37' =
-  rawProvider === 'local' ? 'local' : rawProvider === 'agent37' ? 'agent37' : 'orgo';
+const legacy = profile.legacy;
+
+/**
+ * Where the bot's box comes from: an Orgo cloud computer, this machine itself, or an Agent37 sandbox (see
+ * parseComputerProvider). Agent37 boxes have no desktop, so `screens` is false there and the screen routes are off.
+ */
+const computerProvider = parseComputerProvider(process.env.COMPUTER_PROVIDER, legacy);
 /** Agent37's persistent volume is mounted at the box's home, never at /root. */
 const agent37Home = process.env.AGENT37_HOME ?? '/home/node';
+/**
+ * This server runs on the bots' computer, so shell commands run locally instead of through a remote API.
+ * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
+ */
+const localBox = computerProvider === 'local' || (process.env.HQ_LOCAL === '1' && computerProvider !== 'agent37');
+/**
+ * Where the bots' Library folders and Hermes homes live on the box (BOX_ROOT). On Agent37 this must sit on the
+ * persistent volume, or every bot's files vanish when the instance stops. A local box with DATA_DIR uses DATA_DIR.
+ */
+const boxRoot = process.env.BOX_ROOT || (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : ZO_BOX_ROOT);
+
+/** DATA_DIR mode: SESSION_SECRET when given (not the .env.example placeholder), else the generated one. */
+function dataDirSessionSecret(): string {
+  const given = optionalSecret('SESSION_SECRET');
+  if (given && given !== EXAMPLE_SESSION_SECRET) return given;
+  if (given) console.warn(`[profile] SESSION_SECRET is the placeholder from .env.example; using the generated secret in ${profile.paths.secrets} instead`);
+  return persistentSecret('session_secret');
+}
 
 const configuredMaxBots = Number(process.env.MAX_BOTS ?? 4);
-const hermesHome = process.env.HERMES_HOME_PRIMARY ?? path.join(os.homedir(), '.hermes');
+const hermesHome = process.env.HERMES_HOME_PRIMARY ?? profile.paths.hermesHome;
 
 export const env = {
+  /** local | cloud (MODE, default cloud). */
+  mode: profile.mode,
+  /** The one data folder (DATA_DIR), or null for the legacy Zo layout. */
+  dataDir: profile.dataDir,
   port: Number(process.env.PORT ?? 8787),
   appUrl: process.env.APP_URL ?? 'http://localhost:5173',
   /** Public URL of this server, used for OAuth callbacks. */
@@ -40,13 +75,13 @@ export const env = {
    * pass WebSockets on (e.g. Vercel). The screen viewer then connects here directly with a short-lived ticket.
    */
   publicWsUrl: (process.env.PUBLIC_WS_URL ?? '').replace(/\/+$/, ''),
-  xaiKey: req('XAI_API_KEY'),
+  xaiKey: legacy ? req('XAI_API_KEY') : optionalSecret('XAI_API_KEY'),
   xaiModel: process.env.XAI_MODEL ?? 'grok-4.7',
   /** Optional OpenAI key: voice falls back to OpenAI realtime/TTS/STT when xAI runs dry. */
   openaiKey: (process.env.OPENAI_API_KEY?.trim() || (process.env.OPENAI_API_KEY_FILE ? fs.readFileSync(process.env.OPENAI_API_KEY_FILE, 'utf8').trim() : '')),
   /** 'auto' (default) tries xAI then OpenAI; 'xai' or 'openai' pins one. */
   voiceProvider: (process.env.VOICE_PROVIDER ?? 'auto').toLowerCase(),
-  composioKey: req('COMPOSIO_API_KEY'),
+  composioKey: legacy ? req('COMPOSIO_API_KEY') : optionalSecret('COMPOSIO_API_KEY'),
   computerProvider,
   /** One screen per bot. Agent37's `agent37-base` is a headless box: no X display, no VNC, no screen viewer. */
   screens: computerProvider !== 'agent37',
@@ -66,10 +101,12 @@ export const env = {
    * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
    * persistent volume, or every bot's files vanish when the instance stops.
    */
-  boxRoot: process.env.BOX_ROOT || (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : '/root/grokbot'),
-  sessionSecret: req('SESSION_SECRET'),
+  boxRoot,
+  /** The bots' paths on their computer: Library, Chrome profiles, desk scripts (profile.boxPaths). */
+  onBox: boxPaths(localBox, profile, boxRoot),
+  sessionSecret: legacy ? req('SESSION_SECRET') : dataDirSessionSecret(),
   devLogin: process.env.DEV_LOGIN === '1',
-  dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
+  dbPath: process.env.DB_PATH ?? profile.paths.db,
 
   // ---- Hermes engine ----
   /** The `hermes` CLI used to start a gateway for each extra bot. */
@@ -79,11 +116,11 @@ export const env = {
   hermesUrl: (process.env.HERMES_URL ?? 'http://127.0.0.1:8642').replace(/\/+$/, ''),
   hermesKey: process.env.HERMES_KEY ?? '',
   /** Where each extra bot's own Hermes home lives. Must be outside ~/.hermes so it is a separate tenant. */
-  enginesDir: process.env.ENGINES_DIR ?? new URL('../../data/engines', import.meta.url).pathname,
+  enginesDir: process.env.ENGINES_DIR ?? profile.paths.engines,
   /** Macro (macro.com) MCP server every bot gets, e.g. https://mcp-server.macro.com/mcp. Empty = off. */
   macroMcpUrl: process.env.MACRO_MCP_URL ?? '',
   /** The Hermes home that holds the one shared Macro sign-in (its mcp-tokens/ is linked into every bot's home). */
-  macroAuthHome: process.env.MACRO_AUTH_HOME ?? new URL('../../data/macro-auth', import.meta.url).pathname,
+  macroAuthHome: process.env.MACRO_AUTH_HOME ?? profile.paths.macroAuth,
   enginePortBase: Number(process.env.ENGINE_PORT_BASE ?? 8650),
   /** URL the Hermes gateways use to reach this server's MCP endpoint. */
   mcpBaseUrl: (process.env.MCP_BASE_URL ?? `http://127.0.0.1:${process.env.PORT ?? 8787}`).replace(/\/+$/, ''),
@@ -116,9 +153,9 @@ export const env = {
    * This server runs on that computer, so shell commands run locally instead of through Orgo's API.
    * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
    */
-  localBox: computerProvider === 'local' || (process.env.HQ_LOCAL === '1' && computerProvider !== 'agent37'),
+  localBox,
   /** COMPUTER_PROVIDER=local: where the screens keep their VNC password and logs, and their size. */
-  localScreensDir: process.env.LOCAL_SCREENS_DIR ?? '/root/grokbot/local-screens',
+  localScreensDir: process.env.LOCAL_SCREENS_DIR ?? profile.paths.localScreens,
   localScreenSize: /^\d+x\d+$/.test(process.env.LOCAL_SCREEN_SIZE ?? '') ? process.env.LOCAL_SCREEN_SIZE! : '1440x900',
   /**
    * DevTools URL of a Chrome that already runs on the default screen and belongs to the primary bot
