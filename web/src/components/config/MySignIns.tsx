@@ -17,14 +17,16 @@ export function MySignIns() {
   const [models, setModels] = useState<ModelSignIn[] | null>(null);
   // Per provider: starting Grok must not free Claude's button while Claude's own action is still running.
   const [busy, setBusy] = useState<Partial<Record<ModelSignIn['provider'], boolean>>>({});
-  const [error, setError] = useState<string | null>(null);
+  // Per provider, so one provider's reload never clears another's failure; `checkError` = the status check itself.
+  const [errors, setErrors] = useState<Partial<Record<ModelSignIn['provider'], string>>>({});
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [claudeCode, setClaudeCode] = useState('');
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // A failed check keeps the last status on screen (and polling going) and says so, rather than emptying the list.
   const load = useCallback(() => configApi.myModels()
-    .then((r) => { setModels(r.models); setError(null); return r.models; })
-    .catch((e) => { setModels((m) => m ?? []); setError(e instanceof Error ? `Couldn’t check your sign-ins: ${e.message}` : 'Couldn’t check your sign-ins.'); return null; }), []);
+    .then((r) => { setModels(r.models); setCheckError(null); return r.models; })
+    .catch((e) => { setModels((m) => m ?? []); setCheckError(e instanceof Error ? `Couldn’t check your sign-ins: ${e.message}` : 'Couldn’t check your sign-ins.'); return null; }), []);
   useEffect(() => { void load(); return () => { if (timer.current) clearInterval(timer.current); }; }, [load]);
 
   // While a device code is waiting, check every few seconds until the provider approves it.
@@ -36,8 +38,8 @@ export function MySignIns() {
   }, [waiting, load]);
 
   const run = async (id: ModelSignIn['provider'], fn: () => Promise<unknown>) => {
-    setBusy((b) => ({ ...b, [id]: true })); setError(null);
-    try { await fn(); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong'); }
+    setBusy((b) => ({ ...b, [id]: true })); setErrors((x) => ({ ...x, [id]: undefined }));
+    try { await fn(); await load(); } catch (e) { setErrors((x) => ({ ...x, [id]: e instanceof Error ? e.message : 'Something went wrong' })); }
     finally { setBusy((b) => ({ ...b, [id]: false })); }
   };
 
@@ -73,6 +75,7 @@ export function MySignIns() {
                   </div>
                 ))}
                 {p?.state === 'error' && <div className="gh-connect__error" role="alert">{p.error}</div>}
+                {errors[m.provider] && <div className="gh-connect__error" role="alert">{errors[m.provider]}</div>}
               </div>
               <div className="cfg-item__actions">
                 {m.signedIn ? (
@@ -87,7 +90,7 @@ export function MySignIns() {
           );
         })}
       </div>
-      {error && <div className="card__error" role="alert">{error}</div>}
+      {checkError && <div className="card__error" role="alert">{checkError}</div>}
       <div className="cfg-field__hint">Each sign-in is the provider’s own page; Bot HQ only shows its link and code and never sees your password or token. Signing out takes it away from all your Bots at once.</div>
     </section>
   );

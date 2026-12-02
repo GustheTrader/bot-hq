@@ -481,19 +481,15 @@ export function provisionEngine(botId: string) {
 
 /**
  * An account's own sign-ins changed (user-models.ts): restart each of its managed engines so writeHome links the new
- * ones (Hermes reads them as it starts). A bot in the middle of a turn is restarted once it is idle, never cut off.
+ * ones (Hermes reads them as it starts). The restart takes its place in the bot's own queue, so a turn already
+ * running finishes first and one queued after it waits for the restart: no turn is ever cut off.
  */
 async function refreshAccountEngines(userId: string) {
-  const { busyBot } = await import('./agent/loop.js');
+  const { runInBotQueue } = await import('./agent/loop.js');
   const ids = (db.prepare('SELECT id FROM bots WHERE user_id=?').all(userId) as { id: string }[]).map((b) => b.id)
     .filter((id) => engineKind(id) === 'managed' && fs.existsSync(homeFor(id)));
   for (const id of ids) {
-    let waits = 0;
-    const go = () => {
-      if (busyBot(id) && waits++ < 40) { setTimeout(go, 30_000).unref?.(); return; }
-      restartEngine(id).catch((e) => console.warn('[engine] restart after a sign-in change failed', id, e?.message ?? e));
-    };
-    go();
+    runInBotQueue(id, () => restartEngine(id)).catch((e) => console.warn('[engine] restart after a sign-in change failed', id, e?.message ?? e));
   }
 }
 onSignInChange((userId) => { void refreshAccountEngines(userId); });

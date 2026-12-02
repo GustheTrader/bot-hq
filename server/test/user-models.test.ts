@@ -115,9 +115,13 @@ test('a sign-in change tells the engines, and disconnecting GitHub keeps the mod
   G.setRunnerForTests(async () => ({ code: 0, stdout: '', stderr: '' }));
   fs.mkdirSync(G.ghDir('usr_out'), { recursive: true });
   fs.mkdirSync(G.repoDir('usr_out'), { recursive: true });
+  // All three signed in when GitHub goes: none of them may go with it.
+  write(M.signInFile('usr_out', 'codex'), { tokens: { access_token: 'MINE4' } });
+  write(M.signInFile('usr_out', 'grok'), { version: 1, credential_pool: { 'xai-oauth': [{ id: 'b' }] } });
+  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true]);
   await G.disconnect('usr_out');
   assert.equal(fs.existsSync(G.ghDir('usr_out')), false, 'GitHub is gone');
   assert.equal(fs.existsSync(G.repoDir('usr_out')), false);
-  assert.equal(M.signedIn('usr_out', 'claude'), true, 'the Claude sign-in stays');
+  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true], 'Claude, ChatGPT and Grok all stay');
   G.setRunnerForTests(null);
 });
