@@ -4,6 +4,7 @@ import path from 'node:path';
 import { primaryProviderAuth } from './engine.js';
 import { env } from './env.js';
 import type { Subscription } from './types.js';
+import { claims, planName } from './plan-names.js';
 
 /**
  * Which model subscriptions the bots' computer is signed in to, and on which plan. Read from the
@@ -12,23 +13,6 @@ import type { Subscription } from './types.js';
 
 const home = os.homedir();
 const readJson = (file: string): any => { try { return JSON.parse(fs.readFileSync(path.isAbsolute(file) ? file : path.join(home, file), 'utf8')); } catch { return null; } };
-
-/** The claims of a JWT, without checking its signature (it is our own file; we only read the plan from it). */
-function claims(jwt: unknown): any {
-  if (typeof jwt !== 'string') return null;
-  try { return JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8')); } catch { return null; }
-}
-
-const PLAN_NAMES: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', max: 'Max', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
-/** A known plan by name; anything else only if it is a short plain word, so nothing token-like is ever passed on. */
-function planName(p: unknown): string | null {
-  if (typeof p !== 'string' || !p) return null;
-  const key = p.toLowerCase();
-  // Own keys only: 'constructor' or '__proto__' must not reach Object.prototype.
-  const known = Object.prototype.hasOwnProperty.call(PLAN_NAMES, key) ? PLAN_NAMES[key] : undefined;
-  if (known) return known;
-  return /^[a-z][a-z0-9_-]{0,23}$/i.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).replace(/[_-]+/g, ' ') : null;
-}
 
 /** Pi's own folder: PI_CODING_AGENT_DIR when set, else ~/.pi/agent. */
 const piDir = () => process.env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent');

@@ -34,8 +34,12 @@ export function cancelClaudeLogin(botId: string): void {
   stop(p);
 }
 
-/** Start Claude Code's own sign-in, which Hermes adopts. Returns the link to open. */
-export async function startClaudeLogin(botId: string, home: string): Promise<string> {
+/**
+ * Start Claude Code's own sign-in, which Hermes adopts. Returns the link to open. `configDir` signs in to a folder of
+ * its own (CLAUDE_CONFIG_DIR: one account's Claude, user-models.ts) instead of the computer's ~/.claude; `botId` is
+ * then any key that names the sign-in.
+ */
+export async function startClaudeLogin(botId: string, home: string, configDir?: string): Promise<string> {
   cancelClaudeLogin(botId);
   let text = '';
   const child = spawn('claude', ['auth', 'login', '--claudeai'], {
@@ -49,6 +53,7 @@ export async function startClaudeLogin(botId: string, home: string): Promise<str
       USER: process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       BROWSER: '/bin/true',
+      ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
     },
   });
   child.stdout?.on('data', (d: Buffer) => { text = (text + d.toString('utf8')).slice(-8000); });

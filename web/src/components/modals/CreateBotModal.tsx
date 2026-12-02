@@ -3,6 +3,7 @@ import type { AvatarColor, Bot } from '@shared/types';
 import { portraitPreset } from '@shared/portraits';
 import { BotAvatarFor, PortraitPresets } from '../../avatar/BotAvatar';
 import { api, type PublicTemplate } from '../../lib/api';
+import { configApi } from '../../lib/configApi';
 import { COLOR_ORDER, palette } from '../../lib/colors';
 import { newSpaceId, shownSpace, useStore } from '../../store';
 import { SpaceSelect } from '../Spaces';
@@ -59,6 +60,13 @@ export function CreateBotModal() {
   const [spaceId, setSpaceId] = useState<string | null>(() => newSpaceId(shownSpace(useStore.getState())));
   const [gh, setGh] = useState<GitHubAccount | null | 'loading'>(null);
   const loadGithub = useCallback(() => { api.githubAccount().then((r) => setGh(r)).catch(() => setGh({ computer: false, connected: null })); }, []);
+  // An account that does not own the computer: which of its own plans it is signed in to (Settings → Subscriptions).
+  const [mine, setMine] = useState<{ claude: boolean; codex: boolean } | null>(null);
+  const outsideAccount = gh !== null && gh !== 'loading' && !gh.computer;
+  useEffect(() => {
+    if (!outsideAccount || mine) return;
+    configApi.myModels().then((r) => setMine({ claude: r.models.some((m) => m.provider === 'claude' && m.signedIn), codex: r.models.some((m) => m.provider === 'codex' && m.signedIn) })).catch(() => setMine({ claude: false, codex: false }));
+  }, [outsideAccount, mine]);
   const spaces = useStore((s) => s.spaces);
   const blankPortrait = `preset:${1 + peerCount % 5}`;
   const close = useCallback(() => setModal(null), [setModal]);
@@ -171,7 +179,7 @@ export function CreateBotModal() {
             <div className="template-form">
               <p className="template-form__blurb">{template.blurb}</p>
               {/* Another account's bots run on Hermes with the free model (the server keeps them there). */}
-              <p className="template-form__meta">Runs on {gh !== null && gh !== 'loading' && !gh.computer ? 'Hermes with the free open-weight model' : template.harness === 'claude-code' ? 'Claude Code' : template.harness} · Works with {template.worksWith.join(', ')}</p>
+              <p className="template-form__meta">Runs on {outsideAccount && !(template.harness === 'claude-code' && mine?.claude) && !(template.harness === 'codex' && mine?.codex) ? 'Hermes with the free open-weight model' : template.harness === 'claude-code' ? `Claude Code${outsideAccount ? ' with your Claude plan' : ''}` : template.harness} · Works with {template.worksWith.join(', ')}</p>
               {needsGithub && <GitHubStep gh={gh} onChange={loadGithub} />}
               {template.inputs.map((i) => (
                 <label key={i.key} className="template-form__field">

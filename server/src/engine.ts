@@ -12,6 +12,7 @@ import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
+import { linkEngineSignIns } from './user-models.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -363,7 +364,7 @@ async function startGateway(botId: string): Promise<void> {
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
   const ownHome = ownsComputer(b.user_id) ? null : path.join(home, 'home');
-  if (ownHome) useAccountGithub(ownHome, b.user_id);
+  if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
   const log = fs.openSync(path.join(home, 'logs', 'gateway.out.log'), 'a');
   const child = spawn(env.hermesBin, ['gateway', 'run', '--no-supervise'], {
     cwd: home,
