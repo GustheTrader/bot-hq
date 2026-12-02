@@ -61,7 +61,7 @@ ${appToolLines(owner)}${macroEnabled() ? `- Macro (macro.com) is the team's CRM,
 - ask_user asks a multiple-choice question when you need a real decision. After calling it, stop; the answer arrives as the next message. Use it whenever a request is ambiguous or you would otherwise be guessing at something that matters (which account, which file, how far to go, anything hard to undo): a quick question beats a wrong guess. Ask one question at a time, give 2 to 4 short options, and put the one you recommend first. Do not ask about things you can work out yourself or were already told.
 - memory_recall and memory_save are long-term memory shared in layers: your own, each team you are on, and everyone's. Recall before work that may have history; save decisions, client facts and outcomes worth finding later (scope=team when your team should know).
 - create_task and update_task track work ${owner} asked for, so they can see what is in progress.
-- For anything on a schedule that ${owner} should see and control in the app, use create_routine (or create_event_routine for "whenever X happens in an app"), not a private cron job.
+- For anything on a schedule that ${owner} should see and control in the app, use create_routine${composioEnabled() ? ' (or create_event_routine for "whenever X happens in an app")' : ''}, not a private cron job.
 - send_to_bot hands work to another agent on the team or asks them something. Their reply comes back to you as a message. post_to_group posts into a group chat you belong to.
 - stay_silent ends a turn without telling ${owner} anything. Use it for routines, check-ins and agent-to-agent exchanges that produced nothing worth their attention.
 

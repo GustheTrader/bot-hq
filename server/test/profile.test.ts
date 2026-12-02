@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -518,4 +519,120 @@ test('moving to DATA_DIR on a local computer warns while the old Library or prof
   assert.match(m, new RegExp(`${path.join(d, 'files').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is used instead of /root/grokbot/files`));
   assert.match(m, /\/root\/grokbot\/profiles/);
   assert.match(m, /Moving an existing install/);
+});
+
+// ---------------------------------------------------------------- review fixes, second pass (PR #83)
+
+test('without hard links the secret is still created exclusively, whole, 0600, and reused', () => {
+  const d = tmp();
+  const p = P.loadProfile({ DATA_DIR: d });
+  const noLinks = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); };
+  const a = P.persistentSecret('session_secret', p, noLinks);
+  assert.ok(a.length >= 40);
+  const file = path.join(d, 'secrets', 'session_secret');
+  assert.equal(fs.readFileSync(file, 'utf8'), `${a}\n`);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(path.join(d, 'secrets')), ['session_secret'], 'no temporary file is left behind');
+  assert.equal(P.persistentSecret('session_secret', p, noLinks), a);
+  assert.equal(P.persistentSecret('session_secret', p), a);
+  // Any other link failure is a real error.
+  const d2 = tmp();
+  assert.throws(() => P.persistentSecret('session_secret', P.loadProfile({ DATA_DIR: d2 }), () => { throw Object.assign(new Error('io'), { code: 'EIO' }); }), /io/);
+});
+
+test('a secret file another start is still writing is waited for, not refused', () => {
+  const d = tmp();
+  const p = P.loadProfile({ DATA_DIR: d });
+  const file = path.join(d, 'secrets', 'session_secret');
+  fs.writeFileSync(file, '');
+  const writer = spawn('bash', ['-c', `sleep 0.3; printf 'written-late\\n' > '${file}'`]);
+  assert.equal(P.persistentSecret('session_secret', p), 'written-late');
+  writer.kill();
+});
+
+test('sign-in-link.sh signs with the secret the server uses: .env, or the generated one with DATA_DIR', async () => {
+  const script = path.join(serverDir, '..', 'scripts', 'sign-in-link.sh');
+  const http = await import('node:http');
+  const seen: string[] = [];
+  const srv = http.createServer((req, res) => { seen.push(String(req.headers.authorization)); res.end('{"url":"http://app/link"}'); });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as any).port;
+  const hmac = (s: string) => `Bearer ${crypto.createHmac('sha256', s).update('owner-login').digest('hex')}`;
+  const run = (envFile: string, extra: Record<string, string> = {}) => new Promise<{ status: number | null; out: string; err: string }>((resolve) => {
+    const c = spawn('bash', [script, 'o@example.com'], { env: { PATH: process.env.PATH!, ENV_FILE: envFile, ...extra } });
+    let out = '', err = '';
+    c.stdout.on('data', (b) => (out += b)); c.stderr.on('data', (b) => (err += b));
+    c.on('close', (status) => resolve({ status, out, err }));
+  });
+  try {
+    const d = tmp();
+    const p = P.loadProfile({ DATA_DIR: d });
+    const generated = P.persistentSecret('session_secret', p);
+    const envFile = path.join(tmp(), '.env');
+    const cases: [string, Record<string, string>, string][] = [
+      [`PORT=${port}\nSESSION_SECRET=legacy-secret\n`, {}, 'legacy-secret'],
+      [`PORT=${port}\nDATA_DIR=${d}\n`, {}, generated],
+      [`PORT=${port}\nDATA_DIR=${d}\nSESSION_SECRET=${P.EXAMPLE_SESSION_SECRET}\n`, {}, generated],
+      [`PORT=${port}\n`, { DATA_DIR: d }, generated],
+      [`PORT=${port}\nDATA_DIR=${d}\nSESSION_SECRET=my-own\n`, {}, 'my-own'],
+    ];
+    for (const [text, extra, want] of cases) {
+      fs.writeFileSync(envFile, text);
+      seen.length = 0;
+      const r = await run(envFile, extra);
+      assert.equal(r.status, 0, r.err);
+      assert.equal(r.out.trim(), 'http://app/link');
+      assert.deepEqual(seen, [hmac(want)], text);
+    }
+  } finally { srv.close(); }
+});
+
+test('without COMPOSIO_API_KEY the Composio-only app tools are neither listed nor run; with it all are', () => {
+  const body = `${SIGN_IN}
+const T = await import(src + 'agent/tools.ts');
+const { mcpApi } = await import(src + 'mcp.ts');
+const { mcpToken } = await import(src + 'engine.ts');
+const Pr = await import(src + 'agent/prompt.ts');
+(await import(src + 'agent/subagents.ts')).initSubagents(); // the bots columns the prompt reads
+const { Hono } = await import(honoUrl);
+const app = new Hono(); app.route('/mcp', mcpApi);
+const rpc = async (method, params) => (await app.request('/mcp/bot-own', { method: 'POST', headers: { authorization: 'Bearer ' + mcpToken('bot-own') }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
+const listed = (await rpc('tools/list', {})).result.tools.map((t) => t.name);
+const call = (await rpc('tools/call', { name: 'request_app_connection', arguments: { toolkit: 'gmail', reason: 'r' } })).result;
+console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offered: T.offeredTools().map((t) => t.name), listed, call, prompt: await Pr.instructionsFor('u-own', 'bot-own') }));`;
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp() }, body);
+  assert.equal(r.status, 0, r.stderr);
+  const composioOnly = ['list_event_triggers', 'create_event_routine', 'request_app_connection'];
+  for (const n of composioOnly) {
+    assert.ok(r.out.all.includes(n), n);
+    assert.ok(!r.out.offered.includes(n), n);
+    assert.ok(!r.out.listed.includes(n), n);
+  }
+  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n)), 'nothing else is dropped');
+  assert.ok(r.out.listed.includes('save_file'));
+  assert.equal(r.out.call.isError, true);
+  assert.match(r.out.call.content[0].text, /COMPOSIO_API_KEY is missing/);
+  assert.doesNotMatch(r.out.prompt, /COMPOSIO_|request_app_connection|create_event_routine|list_event_triggers/);
+  // With a key (and in legacy, where the key is required) every tool is offered.
+  const on = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPOSIO_API_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
+console.log('RESULT ' + JSON.stringify(T.offeredTools().length === T.TOOLS.length));`);
+  assert.equal(on.status, 0, on.stderr);
+  assert.equal(on.out, true);
+});
+
+test('deskBundle hands out a copy: changing it does not reach the bundle that gets installed', () => {
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp() }, `const D = await import(src + 'desk.ts');
+const a = D.deskBundle(); a.files['hqlib.py'] = 'tampered'; a.files['evil.sh'] = 'x';
+const b = D.deskBundle();
+console.log('RESULT ' + JSON.stringify({ lib: b.files['hqlib.py'] === 'tampered', evil: 'evil.sh' in b.files }));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.out, { lib: false, evil: false });
+});
+
+test('the placeholder warning names the real secrets folder', () => {
+  const d = tmp();
+  const r = probe({ DATA_DIR: d, HOME: tmp(), SESSION_SECRET: P.EXAMPLE_SESSION_SECRET }, `await import(src + 'env.ts'); console.log('RESULT {}');`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stderr.includes(`using the generated secret in ${path.join(d, 'secrets')} instead`), r.stderr);
+  assert.ok(!r.stderr.includes('$DATA_DIR'));
 });

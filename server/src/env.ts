@@ -43,7 +43,7 @@ const computerProvider = parseComputerProvider(process.env.COMPUTER_PROVIDER, le
 function dataDirSessionSecret(): string {
   const given = optionalSecret('SESSION_SECRET');
   if (given && given !== EXAMPLE_SESSION_SECRET) return given;
-  if (given) console.warn('[profile] SESSION_SECRET is the placeholder from .env.example; using the generated secret in $DATA_DIR/secrets instead');
+  if (given) console.warn(`[profile] SESSION_SECRET is the placeholder from .env.example; using the generated secret in ${profile.paths.secrets} instead`);
   return persistentSecret('session_secret');
 }
 
