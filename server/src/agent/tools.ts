@@ -2,6 +2,7 @@ import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { boxFor } from '../box.js';
+import { clientBoxError } from '../boxes.js';
 import { env } from '../env.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
 import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
@@ -536,7 +537,12 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const name = String(a.filename).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'file.txt';
       const file = `${LIBRARY_ROOT}/${ctx.botId}/${name}`;
-      await boxFor(ctx.userId).writeFile(file, String(a.content ?? ''));
+      try {
+        await boxFor(ctx.userId).writeFile(file, String(a.content ?? ''));
+      } catch (e) {
+        // A client may read this: plain words, the details in the log.
+        throw new Error(clientBoxError(e, 'save that file'));
+      }
       return { output: JSON.stringify({ ok: true, path: file }), summary: `Saved ${name}` };
     },
   },

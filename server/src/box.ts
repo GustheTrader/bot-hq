@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { agent37, Agent37Error } from './agent37.js';
-import { ensureBoxId, perAccountBoxes } from './boxes.js';
+import { perAccountBoxes } from './boxes.js';
 import { env } from './env.js';
 import { profile } from './profile.js';
 import { orgo } from './orgo.js';
@@ -49,25 +49,34 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** The box surface, for one Agent37 box (`id()` says which) or the shared Orgo/local computer. */
 function makeBox(id: () => Promise<string> | string) {
-  const self = {
-  local: env.localBox,
+  const remote37 = () => env.computerProvider === 'agent37' && !env.localBox;
 
-  /** Run a bash command on the box. `screenId` picks which screen's DISPLAY it sees. */
-  async bash(command: string, timeoutSec = 60, screenId?: string | null): Promise<BashResult> {
+  /** One command; `pinned` keeps every step of a multi-step operation on the same Agent37 box. */
+  async function run(pinned: string | null, command: string, timeoutSec = 60, screenId?: string | null): Promise<BashResult> {
     if (env.localBox) return localBash(command, timeoutSec, screenId);
     if (env.computerProvider === 'agent37') {
       // A headless box: DISPLAY is only exported if a caller names a screen, which agent37 has none of.
-      const r = await agent37.exec(await id(), command, { timeoutSec });
+      const r = await agent37.exec(pinned ?? (await id()), command, { timeoutSec });
       return { output: r.output, exit_code: r.exit_code };
     }
     if (!env.orgoComputerId) throw new Error('ORGO_COMPUTER_ID is not set');
     const cmd = `export DISPLAY=${displayFor(screenId)}; ${command}`;
     const r = await orgo.bash(env.orgoComputerId, screenId ?? undefined, cmd, timeoutSec);
     return { output: r.output ?? '', exit_code: r.exit_code ?? (r.success ? 0 : 1) };
+  }
+
+  const self = {
+  local: env.localBox,
+
+  /** Run a bash command on the box. `screenId` picks which screen's DISPLAY it sees. */
+  bash(command: string, timeoutSec = 60, screenId?: string | null): Promise<BashResult> {
+    return run(null, command, timeoutSec, screenId);
   },
 
   async writeFile(file: string, content: string | Buffer, mode = '0644'): Promise<void> {
     const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+    // Resolved once: a reassignment halfway through must not split one file across two boxes.
+    const pinned = remote37() ? await id() : null;
     if (env.localBox) {
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, buf);
@@ -75,18 +84,18 @@ function makeBox(id: () => Promise<string> | string) {
       return;
     }
     if (env.computerProvider === 'agent37' && agent37.hasFilesApi()) {
-      await agent37.putFileContent(await id(), file, buf);
-      const m = await self.bash(`chmod ${mode} ${q(file)}`, 30);
+      await agent37.putFileContent(pinned!, file, buf);
+      const m = await run(pinned, `chmod ${mode} ${q(file)}`, 30);
       if (m.exit_code !== 0) throw new Error(`could not set the mode of ${file}: ${m.output.slice(0, 200)}`);
       return;
     }
     // Orgo drops very long commands, so the file goes over in base64 pieces.
     const b64 = buf.toString('base64');
     const tmp = `${file}.b64`;
-    const first = await self.bash(`mkdir -p ${q(path.dirname(file))} && : > ${q(tmp)} && echo ok`, 30);
+    const first = await run(pinned, `mkdir -p ${q(path.dirname(file))} && : > ${q(tmp)} && echo ok`, 30);
     if (!first.output.includes('ok')) throw new Error(`could not write ${file}: ${first.output.slice(0, 200)}`);
-    for (let i = 0; i < b64.length; i += 60000) await self.bash(`printf '%s' '${b64.slice(i, i + 60000)}' >> ${q(tmp)}`, 30);
-    const done = await self.bash(`base64 -d ${q(tmp)} > ${q(file)} && rm -f ${q(tmp)} && chmod ${mode} ${q(file)} && echo ok`, 30);
+    for (let i = 0; i < b64.length; i += 60000) await run(pinned, `printf '%s' '${b64.slice(i, i + 60000)}' >> ${q(tmp)}`, 30);
+    const done = await run(pinned, `base64 -d ${q(tmp)} > ${q(file)} && rm -f ${q(tmp)} && chmod ${mode} ${q(file)} && echo ok`, 30);
     if (!done.output.includes('ok')) throw new Error(`could not write ${file}: ${done.output.slice(0, 200)}`);
   },
 
@@ -143,6 +152,8 @@ const perAccount = new Map<string, Box>();
 export function boxFor(userId: string): Box {
   if (!perAccountBoxes()) return box;
   let b = perAccount.get(userId);
-  if (!b) { b = makeBox(() => ensureBoxId(userId)); perAccount.set(userId, b); }
+  // Through ensureComputer: the box is created if it may be, started if it was stopped, and checked at most every
+  // 30 s, so a command never meets a stopped or booting box. (Imported late: computer.ts imports this module.)
+  if (!b) { b = makeBox(async () => (await import('./computer.js')).ensureComputer(userId)); perAccount.set(userId, b); }
   return b;
 }

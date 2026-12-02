@@ -106,7 +106,7 @@ export const env = {
   /** What a new account box is made from (an Agent37 template name). */
   agent37Template: process.env.AGENT37_TEMPLATE || 'agent37-base',
   /** New account boxes sleep after this many idle seconds (any command wakes them); 0 = never sleep. */
-  agent37IdleSeconds: (() => { const n = Number(process.env.AGENT37_IDLE_SECONDS ?? 900); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 900; })(),
+  agent37IdleSeconds: (() => { const raw = (process.env.AGENT37_IDLE_SECONDS ?? '').trim(); const n = Number(raw || 900); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 900; })(),
   /**
    * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
    * persistent volume, or every bot's files vanish when the instance stops.

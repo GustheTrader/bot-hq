@@ -15,7 +15,7 @@ import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
 import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
-import { assignBox, BoxAssignError, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
+import { assignBox, BoxAssignError, checkBoxAccount, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
 import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
@@ -752,7 +752,11 @@ api.post('/computer/boxes/:userId/provision', async (c) => {
   if (!boxOwner(c.get('user'))) return c.json({ error: 'not found' }, 404);
   if (!perAccountBoxes()) return c.json({ error: 'boxes are per account only with COMPUTER_PROVIDER=agent37' }, 409);
   const userId = c.req.param('userId');
-  if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(userId)) return c.json({ error: 'no such account' }, 404);
+  try {
+    checkBoxAccount(userId);
+  } catch (e: any) {
+    return c.json({ error: e.message }, (e instanceof BoxAssignError ? e.status : 400) as 400);
+  }
   try {
     const boxId = await provisionBox(userId);
     return c.json({ ok: true, boxId, accounts: listBoxes() });

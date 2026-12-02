@@ -7,7 +7,7 @@ import { orgo, OrgoError, type OrgoScreen } from './orgo.js';
 import { local } from './local.js';
 import { cdpPortFor, dressScreen, resetScreen, undressScreen, type DeskBot } from './desk.js';
 import { boxFor } from './box.js';
-import { boxIdFor, CLIENT_NO_BOX, ensureBoxId, NoBoxError, perAccountBoxes } from './boxes.js';
+import { boxIdFor, CLIENT_NO_BOX, CLIENT_NOT_ANSWERING, ClientBoxError, ensureBoxId, isCreating, NoBoxError, perAccountBoxes } from './boxes.js';
 import type { ComputerState } from './types.js';
 
 /**
@@ -49,7 +49,7 @@ export function computerState(userId: string): ComputerState {
     screenId: s.screen_id as string,
     ...(s.width && s.height ? { width: s.width as number, height: s.height as number } : {}),
   }));
-  return { status: r.status, orgoId: boxId(userId) || r.orgo_id, error: r.error, screens: screens.map((s) => (asleep.has(s.botId) ? { ...s, asleep: true } : s)), maxScreens: env.maxBots };
+  return { status: r.status, orgoId: boxId(userId) || (perAccountBoxes() ? null : r.orgo_id), error: r.error, screens: screens.map((s) => (asleep.has(s.botId) ? { ...s, asleep: true } : s)), maxScreens: env.maxBots };
 }
 
 /** Bots whose screen is asleep right now (display stopped, lease and browser profile kept). */
@@ -129,9 +129,9 @@ function ensureAgent37(userId: string): Promise<string> {
       if (!known) setStatus(userId, 'creating');
       id = await ensureBoxId(userId);
     } catch (e: any) {
-      const msg = e instanceof NoBoxError ? e.message : CLIENT_NO_BOX;
-      setStatus(userId, 'error', msg);
-      throw new Error(msg);
+      const err = e instanceof NoBoxError ? e : new NoBoxError();
+      setStatus(userId, 'error', err.message);
+      throw err;
     }
     try {
       const i = await agent37.getInstance(id);
@@ -149,14 +149,12 @@ function ensureAgent37(userId: string): Promise<string> {
     } catch (e: any) {
       // The operator's log gets the details; the client reads plain words that never name the provider.
       console.warn(`[computer] agent37 box ${id} for ${userId}: ${e?.message ?? e}`);
-      const msg = e instanceof Agent37Error && e.status === 404 ? CLIENT_NO_BOX : CLIENT_NOT_ANSWERING;
-      setStatus(userId, 'error', msg);
-      throw new Error(msg);
+      const err = e instanceof Agent37Error && e.status === 404 ? new NoBoxError() : new ClientBoxError(CLIENT_NOT_ANSWERING);
+      setStatus(userId, 'error', err.message);
+      throw err;
     }
   });
 }
-
-const CLIENT_NOT_ANSWERING = 'Your workspace computer is not answering just now. Try again in a minute.';
 
 async function wakeOrgo(userId: string, id: string): Promise<void> {
   try {
@@ -419,7 +417,8 @@ export async function refreshComputer(userId: string): Promise<ComputerState> {
     const id = boxIdFor(userId);
     if (!id) {
       // With AGENT37_PROVISION the box is made on first use: until then there is simply none yet, which is no error.
-      if (env.agent37Provision) { if (rowFor(userId).status !== 'absent') setStatus(userId, 'absent'); }
+      // While one is being made the status says so ('creating'); a refresh must not turn that back into 'absent'.
+      if (env.agent37Provision) { if (!isCreating(userId) && rowFor(userId).status !== 'absent') setStatus(userId, 'absent'); }
       else setStatus(userId, 'error', CLIENT_NO_BOX);
       return computerState(userId);
     }

@@ -79,6 +79,10 @@ export function addMember(db: Database.Database, workspaceId: string, email: str
   if (workspaceOf(db, workspaceId) !== workspaceId) throw new TeamError('Only the workspace owner can add people.');
   if (workspaceOf(db, u.id) !== u.id) throw new TeamError('They are already part of a workspace.');
   if (listMembers(db, u.id).length) throw new TeamError('They have members of their own.');
+  // Their bots' files are on a workspace computer of their own; joining would leave those files behind unseen.
+  if (tableHas(db, 'computers', 'box_id') && (db.prepare('SELECT box_id FROM computers WHERE user_id=?').get(u.id) as any)?.box_id) {
+    throw new TeamError('They have a workspace computer of their own with their files on it. Ask your administrator to move or clear it first.');
+  }
 
   let botsMoved = 0;
   db.transaction(() => {

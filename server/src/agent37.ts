@@ -112,6 +112,8 @@ export interface Agent37Instance {
   template?: string;
   url?: string;
   resources?: { cpu?: number; memory?: number; disk?: number };
+  /** Our own key/value pairs, stored by Agent37 as given (we put the account id in `bothq_user`). */
+  metadata?: Record<string, string>;
 }
 
 export interface CreateInstance {
@@ -158,6 +160,12 @@ export const agent37 = {
   },
 
   getInstance: (id: string) => call<Agent37Instance>(API, 'GET', inst(id)),
+  /** Every instance in our workspace (GET /v1/instances); the answer is a list, or an object holding one. */
+  async listInstances(): Promise<Agent37Instance[]> {
+    const r = await call<any>(API, 'GET', '/v1/instances');
+    const list = Array.isArray(r) ? r : (r?.data ?? r?.instances ?? []);
+    return Array.isArray(list) ? list : [];
+  },
   /** Create an instance (POST /v1/instances). Agent37 answers 201 once it is running; the id is its DNS label. */
   createInstance: (body: CreateInstance) => call<Agent37Instance>(API, 'POST', '/v1/instances', body, { timeoutMs: 300_000 }),
   start: (id: string) => call<Agent37Instance>(API, 'POST', `${inst(id)}/start`, {}, { timeoutMs: 180_000 }),
