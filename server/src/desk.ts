@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { box, displayFor } from './box.js';
 import { env } from './env.js';
-import { boxPaths, shellPath, ZO } from './profile.js';
+import { shellPath, ZO } from './profile.js';
 
 /**
  * The desk: what makes one screen of the shared computer look like one bot's own tidy computer.
@@ -11,14 +11,14 @@ import { boxPaths, shellPath, ZO } from './profile.js';
  * home screen (the bot's avatar, a clock, the computer's apps) as Chrome's new tab page.
  *
  * The work on the computer is done by the scripts in server/box/, which this file installs under
- * the desk folder (profile.boxPaths: today's Zo folder, or under DATA_DIR when the computer is this machine) and then calls
+ * the desk folder (env.onBox: today's Zo folder, or under DATA_DIR when the computer is this machine) and then calls
  * with one short command per action. Only `box.*` is used to reach the
  * computer, so it works the same through Orgo's API and with HQ_LOCAL=1.
  */
 
 export interface DeskBot { id: string; name: string; label: string; avatarShape: string; avatarColor: string }
 
-const ON_BOX = boxPaths(env.localBox);
+const ON_BOX = env.onBox;
 const ROOT = ON_BOX.desk;
 const SCRIPT = shellPath(`${ROOT}/hq-screen.py`);
 /**

@@ -1,0 +1,230 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { env } from './env.js';
+import { accountDir } from './account-github.js';
+import { cancelClaudeLogin, claudeLoginPending, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
+import { claims, planName } from './plan-names.js';
+
+/**
+ * An account's own model subscriptions: Claude, ChatGPT (Codex) and Grok, signed in by the person themselves, for an
+ * account that does not own the computer (the owner's workspace uses the computer's own sign-ins, Settings →
+ * Subscriptions). Each lives in that account's folder beside its GitHub sign-in; its bots link to them
+ * (harness.ts for Claude Code and Codex, engine.ts for Hermes), so a sign-in or sign-out reaches every bot at once.
+ *
+ * Every sign-in is the provider's own: Claude Code's link and code, Codex's and Hermes' device codes. Bot HQ hands
+ * the person the link and code and never reads a token; only plan names leave this module.
+ */
+
+export type ModelProvider = 'claude' | 'codex' | 'grok';
+export const MODEL_PROVIDERS: ModelProvider[] = ['claude', 'codex', 'grok'];
+export const isModelProvider = (v: unknown): v is ModelProvider => MODEL_PROVIDERS.includes(v as ModelProvider);
+
+/** Beside the account's GitHub sign-in; disconnecting GitHub removes only its own folders (github-backup.ts). */
+const root = (userId: string) => path.join(accountDir(userId), 'models');
+/** Claude Code's folder for this account (CLAUDE_CONFIG_DIR). */
+export const claudeDir = (userId: string) => path.join(root(userId), 'claude');
+/** Codex's folder for this account (CODEX_HOME). */
+export const codexDir = (userId: string) => path.join(root(userId), 'codex');
+/** A Hermes home that holds only this account's Grok sign-in (its auth.json). */
+export const grokHome = (userId: string) => path.join(root(userId), 'hermes');
+
+const readJson = (file: string): any => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+
+/** The sign-in file each provider writes, which bots link to. */
+export const signInFile = (userId: string, p: ModelProvider) =>
+  p === 'claude' ? path.join(claudeDir(userId), '.credentials.json') : p === 'codex' ? path.join(codexDir(userId), 'auth.json') : path.join(grokHome(userId), 'auth.json');
+
+/** Whether this account is signed in to `p` (a usable sign-in file is there). */
+export function signedIn(userId: string, p: ModelProvider): boolean {
+  const f = readJson(signInFile(userId, p));
+  if (!f) return false;
+  if (p === 'claude') return !!f.claudeAiOauth?.accessToken;
+  if (p === 'codex') return !!f.tokens?.access_token;
+  return !!(f.providers?.['xai-oauth'] || (Array.isArray(f.credential_pool?.['xai-oauth']) && f.credential_pool['xai-oauth'].length));
+}
+
+/** The plan name, read from the sign-in file (never a token). */
+function plan(userId: string, p: ModelProvider): string | null {
+  if (p === 'claude') return planName(readJson(signInFile(userId, p))?.claudeAiOauth?.subscriptionType);
+  if (p === 'codex') return planName(claims(readJson(signInFile(userId, p))?.tokens?.id_token)?.['https://api.openai.com/auth']?.chatgpt_plan_type);
+  return null;
+}
+
+// ---------- when an account's sign-ins change ----------
+
+const listeners: ((userId: string) => void)[] = [];
+/** Called after a sign-in finishes or a sign-out: engine.ts restarts the account's Hermes engines so they link it. */
+export function onSignInChange(fn: (userId: string) => void) { listeners.push(fn); }
+const changed = (userId: string) => { for (const fn of listeners) { try { fn(userId); } catch { /* one listener's failure is its own */ } } };
+
+// ---------- sign-ins in progress ----------
+
+export type Pending =
+  | { state: 'waiting'; url: string; code: string | null; needsCode: boolean; startedAt: number }
+  | { state: 'error'; error: string };
+
+interface Device { child: ChildProcess; state: Pending; timer: NodeJS.Timeout }
+const devices = new Map<string, Device>();
+const claudeWaiting = new Map<string, Pending>();
+const key = (userId: string, p: ModelProvider) => `${userId}:${p}`;
+const LIFETIME_MS = 15 * 60_000;
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+const NAMES: Record<ModelProvider, string> = { claude: 'Claude', codex: 'ChatGPT', grok: 'Grok' };
+
+/** The device-code sign-ins: the command, its environment, how to read the link and code, how long it may take to show them. */
+function deviceCommand(userId: string, p: 'codex' | 'grok') {
+  const base = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root', USER: process.env.USER ?? 'root', LANG: process.env.LANG ?? 'C.UTF-8', BROWSER: '/bin/true', NO_COLOR: '1' };
+  if (p === 'codex') {
+    return {
+      cmd: 'codex', args: ['login', '--device-auth'], env: { ...base, CODEX_HOME: codexDir(userId) }, dir: codexDir(userId), waitMs: 45_000,
+      read: (text: string) => ({ url: /https:\/\/auth\.openai\.com\/codex\/device\S*/.exec(text)?.[0] ?? null, code: /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/.exec(text)?.[0] ?? null }),
+    };
+  }
+  // A Hermes home of its own prepares its runtime on first use (about a minute), so the link takes longer the first time.
+  return {
+    cmd: env.hermesBin, args: ['auth', 'add', 'xai-oauth', '--no-browser'], env: { ...base, HERMES_HOME: grokHome(userId) }, dir: grokHome(userId), waitMs: 180_000,
+    read: (text: string) => ({ url: /Open:\s*(https:\/\/\S+)/.exec(text)?.[1] ?? null, code: /enter code:\s*(\S+)/i.exec(text)?.[1] ?? null }),
+  };
+}
+
+function startDevice(userId: string, p: 'codex' | 'grok'): Promise<Pending> {
+  const k = key(userId, p);
+  const cur = devices.get(k);
+  if (cur?.state.state === 'waiting') return Promise.resolve(cur.state);
+  stopDevice(k);
+  const c = deviceCommand(userId, p);
+  fs.mkdirSync(c.dir, { recursive: true, mode: 0o700 });
+  return new Promise((resolve, reject) => {
+    let text = '';
+    let settled = false;
+    let child: ChildProcess;
+    try { child = spawn(c.cmd, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e: any) { reject(new Error(`Could not start the ${NAMES[p]} sign-in: ${e?.message ?? e}`)); return; }
+    const d: Device = { child, state: { state: 'error', error: 'Starting…' }, timer: setTimeout(() => { stopDevice(k); }, LIFETIME_MS) };
+    devices.set(k, d);
+    const give = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      stopDevice(k);
+      reject(new Error(`${NAMES[p]} did not offer a sign-in code in time. Try again.`));
+    }, c.waitMs);
+    const onData = (b: Buffer) => {
+      text = (text + b.toString('utf8').replace(ANSI, '')).slice(-8000);
+      const { url, code } = c.read(text);
+      if (!settled && url && code) {
+        settled = true;
+        clearTimeout(give);
+        d.state = { state: 'waiting', url, code, needsCode: false, startedAt: Date.now() };
+        resolve(d.state);
+      }
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    child.on('error', (e) => {
+      const msg = /ENOENT/.test(String(e)) ? `The ${NAMES[p]} sign-in program is not installed on the computer.` : `The ${NAMES[p]} sign-in failed: ${e.message}`;
+      if (devices.get(k) === d) { clearTimeout(d.timer); devices.delete(k); }
+      if (!settled) { settled = true; clearTimeout(give); reject(new Error(msg)); }
+    });
+    child.on('close', (code) => {
+      if (devices.get(k) !== d) return; // cancelled or replaced
+      clearTimeout(d.timer);
+      if (code === 0) { devices.delete(k); changed(userId); } // signed in: the status reads the file
+      else {
+        const last = text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
+        d.state = { state: 'error', error: `${NAMES[p]} sign-in did not finish${last ? `: ${last.slice(0, 160)}` : '.'}` };
+      }
+      if (!settled) { settled = true; clearTimeout(give); reject(new Error(d.state.state === 'error' ? d.state.error : `${NAMES[p]} sign-in stopped.`)); }
+    });
+  });
+}
+
+function stopDevice(k: string) {
+  const d = devices.get(k);
+  if (!d) return;
+  devices.delete(k);
+  clearTimeout(d.timer);
+  try { d.child.kill('SIGTERM'); } catch { /* gone */ }
+}
+
+/** Starts a sign-in and returns what to show: the link, and the code to type there (Claude gives its code after). */
+export async function startSignIn(userId: string, p: ModelProvider): Promise<Pending> {
+  if (p !== 'claude') return startDevice(userId, p);
+  fs.mkdirSync(claudeDir(userId), { recursive: true, mode: 0o700 });
+  const url = await startClaudeLogin(`user:${userId}`, claudeDir(userId), claudeDir(userId));
+  const state: Pending = { state: 'waiting', url, code: null, needsCode: true, startedAt: Date.now() };
+  claudeWaiting.set(userId, state);
+  return state;
+}
+
+/** Claude's page shows a code after sign-in; this hands it to Claude Code, which finishes the sign-in. */
+export async function finishClaude(userId: string, code: string): Promise<void> {
+  try { await finishClaudeLogin(`user:${userId}`, code); changed(userId); }
+  finally { claudeWaiting.delete(userId); }
+}
+
+export function cancelSignIn(userId: string, p: ModelProvider) {
+  if (p === 'claude') { cancelClaudeLogin(`user:${userId}`); claudeWaiting.delete(userId); return; }
+  stopDevice(key(userId, p));
+}
+
+/** Signs this account out of `p`: its sign-in file goes, and so does every bot's link to it. */
+export function signOut(userId: string, p: ModelProvider) {
+  cancelSignIn(userId, p);
+  for (const f of p === 'claude' ? [signInFile(userId, p), path.join(claudeDir(userId), '.claude.json')] : [signInFile(userId, p)]) fs.rmSync(f, { force: true });
+  changed(userId);
+}
+
+export interface ModelSignIn { provider: ModelProvider; name: string; signedIn: boolean; plan: string | null; pending: Pending | null }
+
+export function status(userId: string): ModelSignIn[] {
+  return MODEL_PROVIDERS.map((p) => {
+    const on = signedIn(userId, p);
+    // Claude Code's own sign-in ends after 10 minutes unanswered: then it is no longer waiting, and Sign in shows again.
+    if (p === 'claude' && claudeWaiting.has(userId) && !claudeLoginPending(`user:${userId}`)) claudeWaiting.delete(userId);
+    const pending = on ? null : p === 'claude' ? claudeWaiting.get(userId) ?? null : devices.get(key(userId, p))?.state ?? null;
+    return { provider: p, name: NAMES[p], signedIn: on, plan: on ? plan(userId, p) : null, pending: pending && !(pending.state === 'error' && pending.error === 'Starting…') ? pending : null };
+  });
+}
+
+// ---------- the account's bots ----------
+
+/**
+ * Links a harness bot's config folders to this account's Claude and ChatGPT sign-ins (whatever is there now), after
+ * harness.ts has dropped every link to the owner's. A sign-out leaves the link dangling, which reads as signed out.
+ */
+export function linkHarnessSignIns(dirs: Record<string, string>, userId: string) {
+  const links: [string, string][] = [
+    [path.join(dirs.CLAUDE_CONFIG_DIR, '.credentials.json'), signInFile(userId, 'claude')],
+    [path.join(dirs.CLAUDE_CONFIG_DIR, '.claude.json'), path.join(claudeDir(userId), '.claude.json')],
+    [path.join(dirs.CODEX_HOME, 'auth.json'), signInFile(userId, 'codex')],
+  ];
+  for (const [to, from] of links) {
+    if (!fs.existsSync(from)) continue;
+    try { if (fs.lstatSync(to).isSymbolicLink()) fs.unlinkSync(to); else continue; } catch { /* not there */ }
+    fs.symlinkSync(from, to);
+  }
+}
+
+/**
+ * A Hermes engine of this account: its auth.json is the account's Grok sign-in, and its HOME's ~/.claude and ~/.codex
+ * are the account's Claude and ChatGPT sign-ins (Hermes adopts those). Nothing happens for a provider not signed in.
+ */
+export function linkEngineSignIns(engineHome: string, ownHome: string, userId: string) {
+  const grok = signInFile(userId, 'grok');
+  if (fs.existsSync(grok)) {
+    const auth = path.join(engineHome, 'auth.json');
+    let link = false;
+    try { link = fs.lstatSync(auth).isSymbolicLink(); } catch { /* not there */ }
+    if (link) fs.unlinkSync(auth);
+    else if (fs.existsSync(auth)) fs.renameSync(auth, `${auth}.before-grok`);
+    fs.symlinkSync(grok, auth);
+  }
+  for (const [name, dir] of [['.claude', claudeDir(userId)], ['.codex', codexDir(userId)]] as const) {
+    if (!fs.existsSync(dir)) continue;
+    const to = path.join(ownHome, name);
+    try { if (fs.lstatSync(to).isSymbolicLink()) fs.unlinkSync(to); else continue; } catch { /* not there */ }
+    fs.symlinkSync(dir, to);
+  }
+}

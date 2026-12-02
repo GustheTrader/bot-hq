@@ -284,14 +284,18 @@ export interface BoxPaths {
   deskLogs: string;
 }
 
+/** Where the bots' Library and Chrome profiles sit on their computer by default (env.boxRoot, BOX_ROOT). */
+export const ZO_BOX_ROOT = '/root/grokbot';
+
 /**
- * Paths on the bots' computer. When that computer is a remote Orgo machine (reached through box.bash), they are
- * the paths the install there uses, whatever this server's DATA_DIR is. Only when the computer is this machine
- * (env.localBox) do they follow the profile.
+ * Paths on the bots' computer. When that computer is remote (an Orgo machine or an Agent37 sandbox, reached through
+ * box.bash), they are under `root` (env.boxRoot: /root/grokbot, Agent37's volume, or BOX_ROOT), whatever this
+ * server's DATA_DIR is. Only when the computer is this machine and DATA_DIR is set do they follow the profile.
+ * Use env.onBox rather than calling this, so every caller sees the same root.
  */
-export function boxPaths(localBox: boolean, p: Profile = profile): BoxPaths {
-  if (!localBox) return { files: ZO.files, profiles: ZO.profiles, desk: ZO.desk, deskLogs: ZO.deskLogs };
-  return { files: p.paths.files, profiles: p.paths.profiles, desk: p.paths.desk, deskLogs: p.paths.deskLogs };
+export function boxPaths(localBox: boolean, p: Profile = profile, root: string = ZO_BOX_ROOT): BoxPaths {
+  if (localBox && !p.legacy) return { files: p.paths.files, profiles: p.paths.profiles, desk: p.paths.desk, deskLogs: p.paths.deskLogs };
+  return { files: `${root}/files`, profiles: `${root}/profiles`, desk: ZO.desk, deskLogs: ZO.deskLogs };
 }
 
 // ---------------------------------------------------------------- helpers
@@ -398,19 +402,19 @@ export function describeProfile(p: Profile = profile, e: Env = process.env) {
 /** SESSION_SECRET's placeholder in .env.example. Publicly known, so DATA_DIR mode never signs with it. */
 export const EXAMPLE_SESSION_SECRET = 'change-me-to-a-long-random-string';
 
-export type ComputerProvider = 'orgo' | 'local';
+export type ComputerProvider = 'orgo' | 'local' | 'agent37';
 
 /**
- * COMPUTER_PROVIDER. Legacy (DATA_DIR unset): local only for exactly "local", anything else Orgo, as before.
- * DATA_DIR: local when unset, "local" or "orgo" in any case, anything else refuses to start (a typo must not
+ * COMPUTER_PROVIDER, in any case. Legacy (DATA_DIR unset): "local" or "agent37", anything else Orgo, as before.
+ * DATA_DIR: local when unset, "local", "orgo" or "agent37", anything else refuses to start (a typo must not
  * silently run the bots' shell commands on this machine).
  */
 export function parseComputerProvider(v: string | undefined, legacy: boolean): ComputerProvider {
-  if (legacy) return v === 'local' ? 'local' : 'orgo';
   const c = (v ?? '').trim().toLowerCase();
+  if (legacy) return c === 'local' ? 'local' : c === 'agent37' ? 'agent37' : 'orgo';
   if (!c) return 'local';
-  if (c === 'local' || c === 'orgo') return c;
-  throw new ProfileError(`COMPUTER_PROVIDER must be "local" or "orgo", not "${v}"`);
+  if (c === 'local' || c === 'orgo' || c === 'agent37') return c;
+  throw new ProfileError(`COMPUTER_PROVIDER must be "local", "orgo" or "agent37", not "${v}"`);
 }
 
 /**

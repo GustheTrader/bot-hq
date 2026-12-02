@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { ProjectError } from './projects.js';
 import { profile } from './profile.js';
 import { codeRoots, resolveProjectFolder, type Runner } from './code-workspace.js';
+import { env } from './env.js';
 
 /**
  * Where GnoesisWork's work happens on the computer: a new empty folder, a GitHub repository cloned for it, or a new
@@ -163,7 +164,7 @@ export const GITHUB_LOGIN_COMMAND = 'gh auth login --hostname github.com --git-p
  * A file or folder a bot linked to in its reply (an absolute path on the computer), checked before it is shown:
  * it must exist and be inside the workspace roots or that bot's own Library. Returns its real path.
  */
-export function resolveShowPath(raw: unknown, botId: string, libRoot = profile.paths.files): { real: string; isDir: boolean } {
+export function resolveShowPath(raw: unknown, botId: string, libRoot = env.onBox.files): { real: string; isDir: boolean } {
   let p = typeof raw === 'string' ? raw.trim() : '';
   if (p.startsWith('file://')) { try { p = decodeURIComponent(new URL(p).pathname); } catch { p = ''; } }
   if (!p || !path.isAbsolute(p) || p.includes('\0') || p.includes('\n') || p.includes('\r')) throw new ProjectError('That is not a file on the computer.');

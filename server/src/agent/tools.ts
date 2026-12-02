@@ -3,7 +3,6 @@ import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { box } from '../box.js';
 import { env } from '../env.js';
-import { boxPaths } from '../profile.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
 import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
@@ -123,7 +122,7 @@ async function xSearch(a: any): Promise<string> {
 }
 
 /** Where each bot's Library lives on the shared computer. */
-export const LIBRARY_ROOT = boxPaths(env.localBox).files;
+export const LIBRARY_ROOT = env.onBox.files;
 
 /** The data plane (docs/DATA-PLANE.md). Phase 0: read-only fs over allowlisted roots + the workspace catalog. */
 const dataCfg = defaultConfig(LIBRARY_ROOT);

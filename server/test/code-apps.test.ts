@@ -150,7 +150,9 @@ test('WebSockets pass through with the pass, and are refused without it', async 
   // The screen relay is attached too, as in index.ts: it must leave a Code tool's sockets alone, even on its own path.
   const { attachVncRelay } = await import('../src/vnc.js');
   attachVncRelay(server);
-  await new Promise<void>((r) => server.once('listening', () => r()));
+  // The server may already be listening: the import above yields, and 'listening' fires only once. Waiting on the
+  // event alone hung this file forever whenever the import was slower than the bind.
+  if (!server.listening) await new Promise<void>((r) => server.once('listening', () => r()));
   closers.unshift(() => server.close());
   const hq = (server.address() as AddressInfo).port;
   const { res } = await enter('t3');
