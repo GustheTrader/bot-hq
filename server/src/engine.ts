@@ -12,7 +12,7 @@ import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
-import { linkEngineSignIns } from './user-models.js';
+import { linkEngineSignIns, onSignInChange } from './user-models.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -478,6 +478,25 @@ export function stopOwnScreen(botId: string): Promise<void> {
 export function provisionEngine(botId: string) {
   if (engineKind(botId) === 'managed') ensureManaged(botId).catch(() => {});
 }
+
+/**
+ * An account's own sign-ins changed (user-models.ts): restart each of its managed engines so writeHome links the new
+ * ones (Hermes reads them as it starts). A bot in the middle of a turn is restarted once it is idle, never cut off.
+ */
+async function refreshAccountEngines(userId: string) {
+  const { busyBot } = await import('./agent/loop.js');
+  const ids = (db.prepare('SELECT id FROM bots WHERE user_id=?').all(userId) as { id: string }[]).map((b) => b.id)
+    .filter((id) => engineKind(id) === 'managed' && fs.existsSync(homeFor(id)));
+  for (const id of ids) {
+    let waits = 0;
+    const go = () => {
+      if (busyBot(id) && waits++ < 40) { setTimeout(go, 30_000).unref?.(); return; }
+      restartEngine(id).catch((e) => console.warn('[engine] restart after a sign-in change failed', id, e?.message ?? e));
+    };
+    go();
+  }
+}
+onSignInChange((userId) => { void refreshAccountEngines(userId); });
 
 export async function restartEngine(botId: string): Promise<void> {
   if (engineKind(botId) !== 'managed') return;

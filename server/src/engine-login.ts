@@ -26,6 +26,9 @@ const stop = (p: Pending) => {
   try { p.child.kill('SIGTERM'); } catch { /* already gone */ }
 };
 
+/** Whether a sign-in under this key is still waiting for its code (it ends on finish, cancel or the 10-minute timeout). */
+export const claudeLoginPending = (botId: string) => pending.has(botId);
+
 /** Stop this bot's sign-in, if one is under way. Also called when the bot is deleted. */
 export function cancelClaudeLogin(botId: string): void {
   const p = pending.get(botId);

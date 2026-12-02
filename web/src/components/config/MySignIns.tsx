@@ -15,12 +15,16 @@ const USES: Record<ModelSignIn['provider'], string> = {
  */
 export function MySignIns() {
   const [models, setModels] = useState<ModelSignIn[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  // Per provider: starting Grok must not free Claude's button while Claude's own action is still running.
+  const [busy, setBusy] = useState<Partial<Record<ModelSignIn['provider'], boolean>>>({});
   const [error, setError] = useState<string | null>(null);
   const [claudeCode, setClaudeCode] = useState('');
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const load = useCallback(() => configApi.myModels().then((r) => { setModels(r.models); return r.models; }).catch(() => { setModels([]); return [] as ModelSignIn[]; }), []);
+  // A failed check keeps the last status on screen (and polling going) and says so, rather than emptying the list.
+  const load = useCallback(() => configApi.myModels()
+    .then((r) => { setModels(r.models); setError(null); return r.models; })
+    .catch((e) => { setModels((m) => m ?? []); setError(e instanceof Error ? `Couldn’t check your sign-ins: ${e.message}` : 'Couldn’t check your sign-ins.'); return null; }), []);
   useEffect(() => { void load(); return () => { if (timer.current) clearInterval(timer.current); }; }, [load]);
 
   // While a device code is waiting, check every few seconds until the provider approves it.
@@ -31,10 +35,10 @@ export function MySignIns() {
     return () => { if (timer.current) clearInterval(timer.current); };
   }, [waiting, load]);
 
-  const run = async (id: string, fn: () => Promise<unknown>) => {
-    setBusy(id); setError(null);
+  const run = async (id: ModelSignIn['provider'], fn: () => Promise<unknown>) => {
+    setBusy((b) => ({ ...b, [id]: true })); setError(null);
     try { await fn(); await load(); } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong'); }
-    finally { setBusy(null); }
+    finally { setBusy((b) => ({ ...b, [id]: false })); }
   };
 
   return (
@@ -55,8 +59,8 @@ export function MySignIns() {
                     <a className="btn btn--primary btn--sm" href={p.url} target="_blank" rel="noreferrer noopener">Open {SITE[m.provider]}</a>
                     <span className="gh-device__step">Sign in there, then paste the code it shows:</span>
                     <input className="text-input my-signin__code" value={claudeCode} onChange={(e) => setClaudeCode(e.target.value)} placeholder="Code from Claude" aria-label="Code from Claude" />
-                    <button type="button" className="btn btn--secondary btn--sm" disabled={!claudeCode.trim() || busy === m.provider}
-                      onClick={() => run(m.provider, async () => { await configApi.finishClaude(claudeCode.trim()); setClaudeCode(''); })}>{busy === m.provider ? 'Finishing…' : 'Finish'}</button>
+                    <button type="button" className="btn btn--secondary btn--sm" disabled={!claudeCode.trim() || !!busy[m.provider]}
+                      onClick={() => run(m.provider, async () => { await configApi.finishClaude(claudeCode.trim()); setClaudeCode(''); })}>{busy[m.provider] ? 'Finishing…' : 'Finish'}</button>
                     <button type="button" className="link-btn link-btn--small" onClick={() => run(m.provider, () => configApi.cancelMyModel(m.provider))}>Cancel</button>
                   </div>
                 ) : (
@@ -74,8 +78,8 @@ export function MySignIns() {
                 {m.signedIn ? (
                   <ConfirmButton className="btn btn--secondary btn--sm" title={`Sign out of ${m.name}`} onConfirm={() => run(m.provider, () => configApi.signOutMyModel(m.provider))}>Sign out</ConfirmButton>
                 ) : p?.state !== 'waiting' && (
-                  <button type="button" className="btn btn--primary btn--sm" disabled={busy === m.provider} onClick={() => run(m.provider, () => configApi.startMyModel(m.provider))}>
-                    {busy === m.provider ? (m.provider === 'grok' ? 'Preparing… (up to a minute)' : 'Starting…') : 'Sign in'}
+                  <button type="button" className="btn btn--primary btn--sm" disabled={!!busy[m.provider]} onClick={() => run(m.provider, () => configApi.startMyModel(m.provider))}>
+                    {busy[m.provider] ? (m.provider === 'grok' ? 'Preparing… (up to a minute)' : 'Starting…') : 'Sign in'}
                   </button>
                 )}
               </div>

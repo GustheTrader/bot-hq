@@ -95,7 +95,29 @@ test('the routes: an outside account sees its own sign-ins, not the computer’s
   assert.equal((await api.request('/me/models/nope/start', { method: 'POST', headers: { cookie: out } })).status, 400);
   const subs = (await (await configApi.request('/computer/subscriptions', { headers: { cookie: out } })).json()) as any;
   assert.deepEqual(subs.subscriptions, [], 'the owner’s plans stay private');
+  assert.equal(subs.own, true);
+  const ownerSubs = (await (await configApi.request('/computer/subscriptions', { headers: { cookie: owner } })).json()) as any;
+  assert.equal(ownerSubs.own, undefined);
+  assert.equal(ownerSubs.subscriptions.find((s: any) => s.id === 'anthropic')?.plan, 'Max', 'the owner still sees the computer’s plans');
   const gone = (await (await api.request('/me/models/grok', { method: 'DELETE', headers: { cookie: out } })).json()) as any;
   assert.equal(gone.models.find((m: any) => m.provider === 'grok').signedIn, false);
   assert.equal(fs.existsSync(M.signInFile('usr_out', 'grok')), false);
+});
+
+test('a sign-in change tells the engines, and disconnecting GitHub keeps the model sign-ins', async () => {
+  const seen: string[] = [];
+  M.onSignInChange((u) => seen.push(u));
+  write(M.signInFile('usr_out', 'codex'), { tokens: { access_token: 'MINE3' } });
+  M.signOut('usr_out', 'codex');
+  assert.deepEqual(seen, ['usr_out']);
+
+  const G = await import('../src/github-backup.js');
+  G.setRunnerForTests(async () => ({ code: 0, stdout: '', stderr: '' }));
+  fs.mkdirSync(G.ghDir('usr_out'), { recursive: true });
+  fs.mkdirSync(G.repoDir('usr_out'), { recursive: true });
+  await G.disconnect('usr_out');
+  assert.equal(fs.existsSync(G.ghDir('usr_out')), false, 'GitHub is gone');
+  assert.equal(fs.existsSync(G.repoDir('usr_out')), false);
+  assert.equal(M.signedIn('usr_out', 'claude'), true, 'the Claude sign-in stays');
+  G.setRunnerForTests(null);
 });

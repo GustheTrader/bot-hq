@@ -51,9 +51,10 @@ export function harnessSwitchRefusal(current: string, next: HarnessId): string |
  */
 export function harnessRefusalFor(userId: string, next: HarnessId): string | null {
   if (next === 'hermes' || ownsComputer(userId)) return null;
-  // With its own Claude or ChatGPT sign-in (Settings → Subscriptions), an account's bots may run on that program.
-  if (next === 'claude-code' && signedIn(userId, 'claude')) return null;
-  if (next === 'codex' && signedIn(userId, 'codex')) return null;
+  // With its own Claude or ChatGPT sign-in (Settings → Subscriptions), an account's bots may run on that program,
+  // but only with homes per bot: in shared mode (BH_BOT_HOME=shared) every harness reads the owner's sign-ins.
+  if (BOT_HOME_MODE !== 'shared' && next === 'claude-code' && signedIn(userId, 'claude')) return null;
+  if (BOT_HOME_MODE !== 'shared' && next === 'codex' && signedIn(userId, 'codex')) return null;
   const own = next === 'claude-code' ? ' Sign in to your own Claude under Settings → Subscriptions to use it.' : next === 'codex' ? ' Sign in to your own ChatGPT under Settings → Subscriptions to use it.' : '';
   return `${HARNESSES.find((h) => h.id === next)!.name} would run on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.${own}`;
 }

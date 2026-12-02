@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { env } from './env.js';
 import { accountDir } from './account-github.js';
-import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
+import { cancelClaudeLogin, claudeLoginPending, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { claims, planName } from './plan-names.js';
 
 /**
@@ -20,6 +20,7 @@ export type ModelProvider = 'claude' | 'codex' | 'grok';
 export const MODEL_PROVIDERS: ModelProvider[] = ['claude', 'codex', 'grok'];
 export const isModelProvider = (v: unknown): v is ModelProvider => MODEL_PROVIDERS.includes(v as ModelProvider);
 
+/** Beside the account's GitHub sign-in; disconnecting GitHub removes only its own folders (github-backup.ts). */
 const root = (userId: string) => path.join(accountDir(userId), 'models');
 /** Claude Code's folder for this account (CLAUDE_CONFIG_DIR). */
 export const claudeDir = (userId: string) => path.join(root(userId), 'claude');
@@ -49,6 +50,13 @@ function plan(userId: string, p: ModelProvider): string | null {
   if (p === 'codex') return planName(claims(readJson(signInFile(userId, p))?.tokens?.id_token)?.['https://api.openai.com/auth']?.chatgpt_plan_type);
   return null;
 }
+
+// ---------- when an account's sign-ins change ----------
+
+const listeners: ((userId: string) => void)[] = [];
+/** Called after a sign-in finishes or a sign-out: engine.ts restarts the account's Hermes engines so they link it. */
+export function onSignInChange(fn: (userId: string) => void) { listeners.push(fn); }
+const changed = (userId: string) => { for (const fn of listeners) { try { fn(userId); } catch { /* one listener's failure is its own */ } } };
 
 // ---------- sign-ins in progress ----------
 
@@ -122,7 +130,7 @@ function startDevice(userId: string, p: 'codex' | 'grok'): Promise<Pending> {
     child.on('close', (code) => {
       if (devices.get(k) !== d) return; // cancelled or replaced
       clearTimeout(d.timer);
-      if (code === 0) devices.delete(k); // signed in: the status reads the file
+      if (code === 0) { devices.delete(k); changed(userId); } // signed in: the status reads the file
       else {
         const last = text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
         d.state = { state: 'error', error: `${NAMES[p]} sign-in did not finish${last ? `: ${last.slice(0, 160)}` : '.'}` };
@@ -152,7 +160,7 @@ export async function startSignIn(userId: string, p: ModelProvider): Promise<Pen
 
 /** Claude's page shows a code after sign-in; this hands it to Claude Code, which finishes the sign-in. */
 export async function finishClaude(userId: string, code: string): Promise<void> {
-  try { await finishClaudeLogin(`user:${userId}`, code); }
+  try { await finishClaudeLogin(`user:${userId}`, code); changed(userId); }
   finally { claudeWaiting.delete(userId); }
 }
 
@@ -165,6 +173,7 @@ export function cancelSignIn(userId: string, p: ModelProvider) {
 export function signOut(userId: string, p: ModelProvider) {
   cancelSignIn(userId, p);
   for (const f of p === 'claude' ? [signInFile(userId, p), path.join(claudeDir(userId), '.claude.json')] : [signInFile(userId, p)]) fs.rmSync(f, { force: true });
+  changed(userId);
 }
 
 export interface ModelSignIn { provider: ModelProvider; name: string; signedIn: boolean; plan: string | null; pending: Pending | null }
@@ -172,6 +181,8 @@ export interface ModelSignIn { provider: ModelProvider; name: string; signedIn: 
 export function status(userId: string): ModelSignIn[] {
   return MODEL_PROVIDERS.map((p) => {
     const on = signedIn(userId, p);
+    // Claude Code's own sign-in ends after 10 minutes unanswered: then it is no longer waiting, and Sign in shows again.
+    if (p === 'claude' && claudeWaiting.has(userId) && !claudeLoginPending(`user:${userId}`)) claudeWaiting.delete(userId);
     const pending = on ? null : p === 'claude' ? claudeWaiting.get(userId) ?? null : devices.get(key(userId, p))?.state ?? null;
     return { provider: p, name: NAMES[p], signedIn: on, plan: on ? plan(userId, p) : null, pending: pending && !(pending.state === 'error' && pending.error === 'Starting…') ? pending : null };
   });

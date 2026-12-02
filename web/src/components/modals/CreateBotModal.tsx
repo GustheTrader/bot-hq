@@ -61,12 +61,13 @@ export function CreateBotModal() {
   const [gh, setGh] = useState<GitHubAccount | null | 'loading'>(null);
   const loadGithub = useCallback(() => { api.githubAccount().then((r) => setGh(r)).catch(() => setGh({ computer: false, connected: null })); }, []);
   // An account that does not own the computer: which of its own plans it is signed in to (Settings → Subscriptions).
-  const [mine, setMine] = useState<{ claude: boolean; codex: boolean } | null>(null);
-  const outsideAccount = gh !== null && gh !== 'loading' && !gh.computer;
+  // Read once a template is picked, whatever the template (not only the GitHub ones): `computer` = the owner's workspace.
+  const [mine, setMine] = useState<{ computer: boolean; claude: boolean; codex: boolean } | null>(null);
+  const outsideAccount = mine?.computer === false;
   useEffect(() => {
-    if (!outsideAccount || mine) return;
-    configApi.myModels().then((r) => setMine({ claude: r.models.some((m) => m.provider === 'claude' && m.signedIn), codex: r.models.some((m) => m.provider === 'codex' && m.signedIn) })).catch(() => setMine({ claude: false, codex: false }));
-  }, [outsideAccount, mine]);
+    if (!templateId || mine) return;
+    configApi.myModels().then((r) => setMine({ computer: r.computer, claude: r.models.some((m) => m.provider === 'claude' && m.signedIn), codex: r.models.some((m) => m.provider === 'codex' && m.signedIn) })).catch(() => setMine({ computer: false, claude: false, codex: false }));
+  }, [templateId, mine]);
   const spaces = useStore((s) => s.spaces);
   const blankPortrait = `preset:${1 + peerCount % 5}`;
   const close = useCallback(() => setModal(null), [setModal]);
