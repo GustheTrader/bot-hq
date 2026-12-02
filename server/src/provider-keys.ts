@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { env } from './env.js';
+import { profile } from './profile.js';
 
 /**
  * Model API keys the owner pastes under Settings → Subscriptions, for every bot that runs on Hermes (the primary
@@ -45,7 +45,7 @@ export function cleanKey(v: unknown): string {
   return key;
 }
 
-const storeFile = () => process.env.PROVIDER_KEYS_FILE || fileURLToPath(new URL('../../data/provider-keys.json', import.meta.url));
+const storeFile = () => process.env.PROVIDER_KEYS_FILE || profile.paths.providerKeys;
 
 /** The file as stored: a key per provider, or null where the owner removed one here. Throws if it can't be read. */
 function readStore(): Record<string, string | null> {

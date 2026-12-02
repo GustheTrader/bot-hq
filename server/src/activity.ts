@@ -1,16 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { busyBotCount } from './agent/loop.js';
 import { screensBusy } from './desk.js';
 import { backupsRunning } from './github-backup.js';
+import { profile } from './profile.js';
 
 /**
  * What this server is doing right now, written to a small file for scripts/auto-deploy.mjs: it restarts the server
  * only while nothing is working. A file rather than a route, so nothing new is reachable from outside.
  */
 
-const dir = () => fileURLToPath(new URL('../../data/deploy', import.meta.url));
+const dir = () => profile.paths.deploy;
 
 /** The commit this build was made from; the deploy script writes it beside the build. */
 function revision(): string | null {

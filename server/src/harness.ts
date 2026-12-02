@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import { env } from './env.js';
+import { boxPaths } from './profile.js';
 import { displayFor } from './box.js';
 import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
@@ -122,7 +123,8 @@ export async function withTurnSlot<T>(id: HarnessId, signal: AbortSignal, fn: ()
 }
 /** Bots being deleted: no harness may start for them again. */
 const retired = new Set<string>();
-const LIB_ROOT = '/root/grokbot/files';
+/** The bots' Library on this machine (harness turns run here, so only when it is the bots' computer). */
+const LIB_ROOT = boxPaths(env.localBox).files;
 
 function send(a: Agent, msg: object) { a.child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`); }
 

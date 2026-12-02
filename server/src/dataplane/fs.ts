@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import Database from 'better-sqlite3';
+import { profile } from '../profile.js';
 
 /**
  * Data plane, `fs` transport (docs/DATA-PLANE.md, phase 0).
@@ -23,11 +24,11 @@ export function defaultConfig(libraryRoot: string): DataConfig {
   const fromEnv = process.env.DATA_ROOTS;
   const roots: Record<string, string> = fromEnv
     ? Object.fromEntries(fromEnv.split(',').map((p) => p.split('=') as [string, string]).filter(([k, v]) => k && v))
-    : { workspace: '/home/workspace', cloud: '/mnt/cloud', pub: '/mnt/pub' };
+    : { workspace: profile.paths.workspace, cloud: '/mnt/cloud', pub: '/mnt/pub' };
   roots.library = libraryRoot;
   return {
     roots,
-    catalog: process.env.DATA_CATALOG ?? '/home/workspace/Projects/dsh-envopt/bench/catalog.sqlite',
+    catalog: process.env.DATA_CATALOG ?? profile.paths.dataCatalog,
     rg: process.env.RG_BIN ?? 'rg',
   };
 }
@@ -320,7 +321,7 @@ export function dataSearch(cfg: DataConfig, botId: string, a: { query: string; k
   const db = openCatalog(cfg);
   const lists: Ranked[][] = [];
   let catalogAge: number | null = null;
-  const workspace = cfg.roots.workspace ?? '/home/workspace';
+  const workspace = cfg.roots.workspace ?? profile.paths.workspace;
   if (db) {
     try {
       catalogAge = Math.round((Date.now() - fs.statSync(cfg.catalog).mtimeMs) / 1000);

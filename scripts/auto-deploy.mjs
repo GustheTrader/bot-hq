@@ -10,8 +10,10 @@
  *   node scripts/auto-deploy.mjs          run forever (the Zo process service)
  *   node scripts/auto-deploy.mjs --once   one check, then exit
  *
- * Settings (environment): DEPLOY_ROOT, DEPLOY_SERVICE, DEPLOY_SUPERVISOR_CONF, DEPLOY_HEALTH_URL, DEPLOY_INTERVAL_S.
- * State and the last result: data/deploy/state.json.
+ * Settings (environment): DEPLOY_ROOT, DEPLOY_SERVICE, DEPLOY_SUPERVISOR_CONF, DEPLOY_HEALTH_URL, DEPLOY_INTERVAL_S,
+ * DATA_DIR (the server's data folder, see docs/PROFILE.md).
+ * State and the last result: deploy/state.json in DATA_DIR, or data/deploy/state.json in the checkout when it is unset.
+ * The server writes deploy/activity.json in the same folder.
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -27,6 +29,7 @@ export function makeSteps({
   service = process.env.DEPLOY_SERVICE || 'bot-hq',
   conf = process.env.DEPLOY_SUPERVISOR_CONF || '/etc/zo/supervisord-user.conf',
   health = process.env.DEPLOY_HEALTH_URL || 'http://127.0.0.1:8797/api/health',
+  stateDir = process.env.DATA_DIR ? path.join(path.resolve(process.env.DATA_DIR), 'deploy') : path.join(root, 'data', 'deploy'),
 } = {}) {
   const run = (cmd, args, timeout = 600_000) => new Promise((resolve, reject) => {
     execFile(cmd, args, { cwd: root, timeout, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -36,6 +39,7 @@ export function makeSteps({
   });
   return {
     root,
+    stateDir,
     run,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
@@ -112,7 +116,7 @@ async function cameUp(s, activityFile, target) {
 
 /** One check. Returns what happened; never throws for a problem with a commit. */
 export async function tick(s) {
-  const stateDir = path.join(s.root, 'data', 'deploy');
+  const stateDir = s.stateDir ?? path.join(s.root, 'data', 'deploy');
   const stateFile = path.join(stateDir, 'state.json');
   const activityFile = path.join(stateDir, 'activity.json');
   fs.mkdirSync(stateDir, { recursive: true });

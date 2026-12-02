@@ -7,6 +7,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { env } from './env.js';
+import { boxPaths, describeProfile } from './profile.js';
 import { emitBot, getBotRow, listRoutines, listTasks } from './store.js';
 import { computerState, readyScreen, resetBotScreen } from './computer.js';
 import { box } from './box.js';
@@ -285,9 +286,9 @@ configApi.post('/bots/:id/handback', (c) => {
   return c.json({ ok: true });
 });
 
-// ---------- library: files under /root/grokbot/files/<botId> on the bot's computer ----------
+// ---------- library: files under <library>/<botId> on the bot's computer (see profile.boxPaths) ----------
 
-const LIB_ROOT = '/root/grokbot/files';
+const LIB_ROOT = boxPaths(env.localBox).files;
 
 function safeRel(p: string | undefined): string | null {
   const rel = (p ?? '').replace(/^\/+|\/+$/g, '');
@@ -454,6 +455,12 @@ configApi.get('/computer/subscriptions', async (c) => {
   // The sign-in files live on the bots' computer; from anywhere else there is nothing to read.
   if (!box.local) return c.json({ subscriptions: [], local: false });
   return c.json({ subscriptions: await listSubscriptions(), local: true });
+});
+
+/** The runtime profile (mode, data folder, where things live), read-only and for the computer's owner. No secrets. */
+configApi.get('/computer/profile', (c) => {
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer sees its profile.' }, 403);
+  return c.json({ ...describeProfile(), computerProvider: env.computerProvider, localBox: env.localBox, onComputer: boxPaths(env.localBox) });
 });
 
 configApi.get('/computer/details', (c) => {

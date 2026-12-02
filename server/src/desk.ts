@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { box, displayFor } from './box.js';
+import { env } from './env.js';
+import { boxPaths, shellPath, ZO } from './profile.js';
 
 /**
  * The desk: what makes one screen of the shared computer look like one bot's own tidy computer.
@@ -9,15 +11,24 @@ import { box, displayFor } from './box.js';
  * home screen (the bot's avatar, a clock, the computer's apps) as Chrome's new tab page.
  *
  * The work on the computer is done by the scripts in server/box/, which this file installs under
- * /opt/hq and then calls with one short command per action. Only `box.*` is used to reach the
+ * the desk folder (profile.boxPaths: today's Zo folder, or under DATA_DIR when the computer is this machine) and then calls
+ * with one short command per action. Only `box.*` is used to reach the
  * computer, so it works the same through Orgo's API and with HQ_LOCAL=1.
  */
 
 export interface DeskBot { id: string; name: string; label: string; avatarShape: string; avatarColor: string }
 
-const ROOT = '/opt/hq';
-const SCRIPT = `${ROOT}/hq-screen.py`;
-/** Source file under server/box/ -> where it lives under /opt/hq on the computer. */
+const ON_BOX = boxPaths(env.localBox);
+const ROOT = ON_BOX.desk;
+const SCRIPT = shellPath(`${ROOT}/hq-screen.py`);
+/**
+ * Where the box scripts keep things when that is not the default (ZO) layout: installed beside
+ * them as paths.json (hqlib.py reads it). Left out for the default layout, so that bundle stays exactly as it was.
+ */
+const PATHS_JSON = ON_BOX.desk === ZO.desk && ON_BOX.profiles === ZO.profiles && ON_BOX.files === ZO.files && ON_BOX.deskLogs === ZO.deskLogs
+  ? null
+  : JSON.stringify({ root: ON_BOX.desk, profiles: ON_BOX.profiles, files: ON_BOX.files, logs: ON_BOX.deskLogs }, null, 2);
+/** Source file under server/box/ -> where it lives under the desk folder on the computer. */
 const BOX_FILES: Record<string, string> = {
   'hqlib.py': 'hqlib.py',
   'hq-screen.py': 'hq-screen.py',
@@ -52,6 +63,10 @@ function bundle(): Bundle {
     const text = fs.readFileSync(new URL(`../box/${src}`, import.meta.url), 'utf8');
     files[dest] = text;
     h.update(`${dest}\0${sha(text)}\n`);
+  }
+  if (PATHS_JSON) {
+    files['paths.json'] = PATHS_JSON;
+    h.update(`paths.json\0${sha(PATHS_JSON)}\n`);
   }
   bundleCache = { files, hash: h.digest('hex').slice(0, 20) };
   return bundleCache;

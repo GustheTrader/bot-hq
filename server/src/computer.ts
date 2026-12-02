@@ -1,5 +1,6 @@
 import { db, now } from './db.js';
 import { env } from './env.js';
+import { boxPaths, shellPath } from './profile.js';
 import { hub } from './lib/hub.js';
 import { orgo, OrgoError, type OrgoScreen } from './orgo.js';
 import { local } from './local.js';
@@ -327,7 +328,8 @@ export async function markSleepingScreens(isAlive: (screenId: string) => Promise
 /** A deleted bot leaves nothing behind on the computer: its browser profile and its Library folder go. */
 export async function forgetBotFiles(botId: string): Promise<void> {
   if (!/^bot_[\w-]+$/.test(botId)) return;
-  await box.bash(`rm -rf -- /root/grokbot/profiles/${botId} /root/grokbot/files/${botId}`, 60);
+  const on = boxPaths(env.localBox);
+  await box.bash(`rm -rf -- ${shellPath(`${on.profiles}/${botId}`)} ${shellPath(`${on.files}/${botId}`)}`, 60);
 }
 
 /** The shared computer is never suspended from the app (other things live on it). */

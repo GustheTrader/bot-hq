@@ -211,6 +211,30 @@ console.log('RESULT ' + JSON.stringify({ db: env.dbPath, provider: env.computerP
   });
 });
 
+test('legacy: the modules that held Zo paths still use exactly those paths', () => {
+  // DB_PATH only so that importing these modules (projects.ts opens the database) leaves the checkout's data/ alone.
+  const env = { HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', COMPUTER_PROVIDER: 'local', DB_PATH: path.join(tmp(), 'g.db') };
+  const body = `const W = await import(src + 'workspace.ts');
+const C = await import(src + 'code-workspace.ts');
+const F = await import(src + 'dataplane/fs.ts');
+const S = await import(src + 'skill-library.ts');
+const P = await import(src + 'profile.ts');
+const { env } = await import(src + 'env.ts');
+let msg = ''; try { C.resolveProjectFolder('relative'); } catch (e) { msg = e.message; }
+console.log('RESULT ' + JSON.stringify({ projects: W.projectsDir(), roots: C.codeRoots(), data: F.defaultConfig(P.boxPaths(env.localBox).files),
+  skills: S.defaultRoots(), msg, box: P.boxPaths(env.localBox) }));`;
+  const r = probe(env, body);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.out.projects, '/home/workspace/Projects');
+  assert.deepEqual(r.out.roots, ['/home/workspace']);
+  assert.deepEqual(r.out.data.roots, { workspace: '/home/workspace', cloud: '/mnt/cloud', pub: '/mnt/pub', library: '/root/grokbot/files' });
+  assert.equal(r.out.data.catalog, '/home/workspace/Projects/dsh-envopt/bench/catalog.sqlite');
+  assert.equal(r.out.skills.zo, '/home/workspace/Skills');
+  assert.equal(r.out.skills.anthropic, '/home/workspace/Skills-anthropic/skills');
+  assert.equal(r.out.msg, 'The folder must be a full path, like /home/workspace/Projects/pricing.');
+  assert.deepEqual(r.out.box, { files: '/root/grokbot/files', profiles: '/root/grokbot/profiles', desk: '/opt/hq', deskLogs: '/var/log/hq' });
+});
+
 test('an invalid MODE or a broken config.json stops the process with a clear message', () => {
   const d = tmp();
   const body = `await import(src + 'env.ts'); console.log('RESULT {}');`;
@@ -229,6 +253,22 @@ test('the profile loads before the start-up guard, so the guard sees PORT from c
   const r = probe({ DATA_DIR: d, GROK_BRIDGE_PORT: '9911' }, `await import(src + 'grok-guard.ts'); console.log('RESULT {}');`);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /GROK_BRIDGE_PORT must differ from the main PORT/);
+});
+
+test('auto-deploy keeps its state in $DATA_DIR/deploy when DATA_DIR is set', async () => {
+  // @ts-ignore: a plain script, outside the server's TypeScript project
+  const D = await import('../../scripts/auto-deploy.mjs');
+  const root = tmp();
+  const saved = process.env.DATA_DIR;
+  try {
+    delete process.env.DATA_DIR;
+    assert.equal(D.makeSteps({ root }).stateDir, path.join(root, 'data', 'deploy'));
+    const d = tmp();
+    process.env.DATA_DIR = d;
+    assert.equal(D.makeSteps({ root }).stateDir, path.join(d, 'deploy'));
+  } finally {
+    if (saved === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = saved;
+  }
 });
 
 test('with DATA_DIR and no keys, Composio and xAI fail at use time with a clear message, not at import', () => {

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from './env.js';
+import { profile } from './profile.js';
 import { orgo } from './orgo.js';
 
 /**
@@ -19,7 +20,7 @@ export const displayFor = (screenId?: string | null) => (!screenId || screenId =
 function shellEnv(screenId?: string | null): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    HOME: process.env.HOME ?? '/root',
+    HOME: process.env.HOME ?? profile.paths.homeFallback,
     USER: process.env.USER ?? 'root',
     LANG: process.env.LANG ?? 'C.UTF-8',
     DISPLAY: displayFor(screenId),
