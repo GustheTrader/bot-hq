@@ -10,6 +10,9 @@
 #   3. wait for its health check and /api/health/services (every supervised service up); if it is not healthy within HEALTH_TIMEOUT, pin the previous digest again, recreate,
 #      and never try that digest again (the next one on the tag is tried).
 # State and the last result: deploy/updater.json on the data volume (beside activity.json).
+# Only one updater checks at a time (flock on deploy/updater.lock: the always-on service and `deploy.sh update`). Before
+# pinning, deploy/updater.pending records "<target> <previous>"; an updater that starts and finds it (it was stopped
+# mid-deploy) finishes that deploy first: healthy keeps it, otherwise it rolls back as in step 3.
 #
 # Settings: UPDATE_IMAGE, UPDATE_INTERVAL (300), HEALTH_TIMEOUT (240), DEPLOY_DIR (/deploy: compose.yaml, .env, bothq.env), STATE_DIR (/state), UPDATER_ONCE=1 (one
 # check, then exit). It waits for idle as long as it takes, logging every 10 min. Registry sign-in: the docker CLI's own (the deploy folder's .docker/, see deploy.sh).
@@ -29,9 +32,12 @@ PROJECT="${PROJECT:-bothq}"
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [updater] $*"; }
 dc() { docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" -p "$PROJECT" "$@"; }
 pinned() { sed -n 's/^BOTHQ_IMAGE=//p' "$ENVF" 2>/dev/null | tail -1; }
+# .env is bind-mounted on its own (the rest of the deploy folder is read-only here), so it is rewritten in place, not
+# replaced by a rename: that keeps the file, its owner and its mode 600. A copy of the old one stays in the state folder.
 pin() {
-  touch "$ENVF"
-  grep -v '^BOTHQ_IMAGE=' "$ENVF" > "$ENVF.tmp"; echo "BOTHQ_IMAGE=$1" >> "$ENVF.tmp"; mv "$ENVF.tmp" "$ENVF"
+  cp "$ENVF" "$STATE/env.previous" 2>/dev/null
+  { grep -v '^BOTHQ_IMAGE=' "$ENVF" 2>/dev/null; echo "BOTHQ_IMAGE=$1"; } > "$STATE/env.next" && cat "$STATE/env.next" > "$ENVF"
+  rm -f "$STATE/env.next"
 }
 failed() { grep -qx "$1" "$STATE/updater.failed" 2>/dev/null; }
 save() { # result detail
@@ -72,32 +78,72 @@ wait_healthy() { # digest
   return 1
 }
 
-check() {
-  if ! docker pull -q "$IMAGE" >/dev/null 2>"$STATE/updater.pull.err"; then save pull-failed "$(head -c 300 "$STATE/updater.pull.err" | tr '\n"' '  ')"; return; fi
+# The tag's current digest (pulls it), or empty with the reason saved.
+resolve() {
+  if ! docker pull -q "$IMAGE" >/dev/null 2>"$STATE/updater.pull.err"; then save pull-failed "$(head -c 300 "$STATE/updater.pull.err" | tr '\n"' '  ')"; return 1; fi
   target=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" | grep "^$REPO@" | head -1)
-  [ -n "$target" ] || { save error "no digest for $IMAGE"; return; }
+  [ -n "$target" ] || { save error "no digest for $IMAGE"; return 1; }
+}
+
+check() {
+  resolve || return
   PREV=$(pinned)
   [ "$target" = "$PREV" ] && return
   if failed "$target"; then return; fi
   log "new image $target (running ${PREV:-none}); waiting until Bot HQ is idle"
   wait_idle
+  # The wait can be long: deploy what the tag names NOW, not what it named before the wait.
+  was=$target
+  resolve || return
+  if [ "$target" != "$was" ]; then
+    log "the tag moved to $target while waiting"
+    { [ "$target" = "$PREV" ] || failed "$target"; } && return
+  fi
+  echo "$target ${PREV:-}" > "$STATE/updater.pending"
   pin "$target"
   if dc up -d --no-deps --no-build bothq >"$STATE/updater.up.log" 2>&1 && wait_healthy "$target"; then
+    rm -f "$STATE/updater.pending"
     save deployed "$target is healthy"
     return
   fi
+  rollback "$target"
+}
+
+rollback() { # failed-target   (PREV is the digest to go back to)
+  target=$1
   echo "$target" >> "$STATE/updater.failed"
   if [ -z "$PREV" ]; then save failed "$target did not come up healthy; nothing to roll back to"; return; fi
   pin "$PREV"
   dc up -d --no-deps --no-build bothq >>"$STATE/updater.up.log" 2>&1
   if wait_healthy "$PREV"; then save rolled-back "$target did not come up healthy within ${HEALTH_TIMEOUT}s; back on $PREV"
   else save rollback-unhealthy "$target failed and $PREV is not healthy either: look at the server"; fi
+  rm -f "$STATE/updater.pending"
+}
+
+# An updater stopped mid-deploy left updater.pending: finish that deploy (keep it if healthy, else roll back).
+resume() {
+  [ -s "$STATE/updater.pending" ] || return 0
+  read -r target PREV < "$STATE/updater.pending"
+  if [ "$(pinned)" != "$target" ]; then rm -f "$STATE/updater.pending"; return 0; fi   # stopped before pinning: nothing changed
+  log "resuming the interrupted deploy of $target (previous ${PREV:-none})"
+  # Pinned but maybe not recreated yet: up is a no-op when bothq already runs that digest.
+  if dc up -d --no-deps --no-build bothq >"$STATE/updater.up.log" 2>&1 && wait_healthy "$target"; then
+    rm -f "$STATE/updater.pending"
+    save deployed "$target is healthy (deploy resumed after a restart)"
+  else
+    rollback "$target"
+  fi
 }
 
 mkdir -p "$STATE"
+# One updater at a time (the always-on service and `deploy.sh update`): each check, and the resume, runs under an
+# exclusive lock on the state folder, so a second updater waits for the first one's check to finish.
+exec 9>>"$STATE/updater.lock"
+locked() { flock -n 9 || { log "another updater is checking; waiting for it"; flock 9; }; "$@"; flock -u 9; }
 log "following $IMAGE for compose project $PROJECT every ${INTERVAL}s"
+locked resume
 while true; do
-  check
+  locked check
   [ "${UPDATER_ONCE:-0}" = 1 ] && exit 0
   sleep "$INTERVAL"
 done

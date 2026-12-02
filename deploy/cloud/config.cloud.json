@@ -4,7 +4,7 @@
     { "name": "redis", "label": "Redis", "health": { "redis": "redis:6379" } },
     { "name": "buildflow", "label": "Build-flow",
       "cmd": "node", "args": ["dist/server.js"], "cwd": "/app/buildflow/backend",
-      "env": { "PORT": "3320", "HOST": "127.0.0.1", "REDIS_HOST": "redis", "REDIS_PORT": "6379", "CHROMA_HOST": "127.0.0.1",
+      "env": { "PORT": "3320", "HOST": "127.0.0.1", "REDIS_HOST": "redis", "REDIS_PORT": "6379",
                "STORAGE_PATH": "${DATA_DIR}/buildflow/storage",
                "FRONTEND_DIST": "/app/buildflow/web", "FIELD_DIST": "/app/buildflow/field" },
       "envFiles": ["${DATA_DIR}/secrets/buildflow.env"],

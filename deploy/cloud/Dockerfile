@@ -56,9 +56,12 @@ FROM ${NODE_IMAGE} AS homeservice
 WORKDIR /hs
 COPY --from=fetch /src/homeservice/ ./
 # GEMINI_API_KEY is deliberately absent: vite.config.ts would bake it into the public bundle.
+# tsx runs its server (config.cloud.json) and is one of its dependencies, so the prune keeps it; the test fails the
+# build if a new HOMESERVICE_REF ever moves it to devDependencies.
 RUN npm ci --no-audit --no-fund \
  && npx vite build --base /homeservice/ \
  && npm prune --omit=dev --no-audit --no-fund \
+ && test -x node_modules/.bin/tsx \
  && rm -rf .env* api vercel.json bun.lock
 
 # ---------------------------------------------------------------- Code Mode executor (wrangler + workerd stay: they run it)

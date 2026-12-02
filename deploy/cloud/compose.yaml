@@ -4,10 +4,15 @@
 #   docker compose -f deploy/cloud/compose.yaml up -d --build
 #   curl -fsS http://127.0.0.1:${BOTHQ_HTTP_PORT:-8797}/api/health
 #
+# `up --build` is for running from a checkout: it builds and tags BOTHQ_IMAGE (default bothq:local). A server installed
+# with deploy.sh runs published images instead: there BOTHQ_IMAGE is pinned to a repo@sha256:... digest (deploy.sh,
+# updater.sh), which a build cannot be tagged as, so use `deploy.sh update` (or `up -d --no-build`) there, never --build.
+#
 # Host settings (shell or a .env file beside this one): BOTHQ_HTTP_PORT (default 8797), BOTHQ_BIND (default
 # 127.0.0.1: reach it through a tunnel or reverse proxy; set 0.0.0.0 to publish on every interface),
-# BOTHQ_ENV_FILE (default ./bothq.env), BOTHQ_IMAGE (default bothq:local), build args BUILDFLOW_REF,
-# HOMESERVICE_REF, BOTHQ_REVISION, WITH_DESKTOP, WITH_HARNESSES (see Dockerfile).
+# BOTHQ_ENV_FILE (default ./bothq.env), BOTHQ_IMAGE (default bothq:local), BOTHQ_DOMAIN (the caddy profile), build
+# args BUILDFLOW_REF, HOMESERVICE_REF, BOTHQ_REVISION, WITH_DESKTOP, WITH_HARNESSES (see Dockerfile). These are read by
+# compose itself, so they go in the shell or that .env file, NOT in bothq.env (which only the bothq container reads).
 #
 # The volume layout:
 #   /data/grokbot.db, config.json, engines/, files/, profiles/, workspace/, hermes/ ...   Bot HQ (docs/PROFILE.md)
@@ -17,16 +22,18 @@
 #   /data/services/       supervisor logs and state (<name>.log, state.json)
 #   /data/buildflow/, /data/codemode/   Build-flow media, Code Mode state
 #   /data/redis/          Redis AOF + RDB (mounted into the redis container as a sub path, so Redis sees only that)
+#   /data/deploy/         auto-deploy: Bot HQ's activity.json, the updater's state (mounted into the updater as /state)
 
 name: bothq
 
 services:
-  # One-shot: owns the volume's root for the app user and makes the Redis and Hermes sub directories (a sub path must exist
-  # before it can be mounted). Runs as root, then exits.
+  # One-shot: owns the volume's root for the app user and makes the sub directories other services mount (a sub path
+  # must exist before it can be mounted): redis, hermes, caddy, and deploy (the updater's /state; Bot HQ writes its
+  # activity file there, so it belongs to the app user). Runs as root, then exits.
   init-volume:
     image: ${BOTHQ_IMAGE:-bothq:local}
     user: "0:0"
-    entrypoint: ["sh", "-c", "mkdir -p /data/redis /data/hermes /data/caddy && chown 1000:1000 /data /data/hermes && chmod 0700 /data"]
+    entrypoint: ["sh", "-c", "mkdir -p /data/redis /data/hermes /data/caddy /data/deploy && chown 1000:1000 /data /data/hermes /data/deploy && chmod 0700 /data /data/deploy"]
     volumes:
       - data:/data
     restart: "no"
@@ -124,8 +131,14 @@ services:
     restart: unless-stopped
 
   # Optional (profile "autodeploy"): follows UPDATE_IMAGE's tag and moves bothq to each new digest once Bot HQ is
-  # idle, with a health check and a rollback (updater.sh). Talks to the host's Docker. Not Watchtower: it waits for
-  # the bots to finish, recreates only bothq, and rolls back.
+  # idle, with a health check and a rollback (updater.sh). Not Watchtower: it waits for the bots to finish, recreates
+  # only bothq, and rolls back.
+  # TRUST BOUNDARY: it mounts the host's Docker socket, which is root on the host. It needs it (pulling, recreating
+  # bothq), and no mount narrowing changes what the socket allows, so whoever controls this container or the image it
+  # deploys controls the server. Leave the profile off (deploy.sh AUTODEPLOY=0) to update by hand with deploy.sh instead.
+  # What it mounts: the deploy folder READ-ONLY (compose.yaml and updater.sh; bothq.env too, because compose computes
+  # bothq's environment from it on the updater's side and would otherwise recreate bothq without its settings; .docker/
+  # for registry sign-in), and only .env writable (where it pins BOTHQ_IMAGE). .env must exist (deploy.sh writes it).
   updater:
     profiles: ["autodeploy"]
     image: docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
@@ -137,7 +150,12 @@ services:
       DOCKER_CONFIG: /deploy/.docker
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./:/deploy
+      - ./:/deploy:ro
+      - type: bind
+        source: ./.env
+        target: /deploy/.env
+        bind:
+          create_host_path: false
       - type: volume
         source: data
         target: /state

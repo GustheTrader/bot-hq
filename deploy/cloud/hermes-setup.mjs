@@ -10,6 +10,10 @@
  *    (HMAC of the session secret, see engine.ts mcpToken). Everything else in the file is left as it is.
  *
  * Bot HQ reads the same .env for the key (engine.ts primaryKey) because HERMES_HOME_PRIMARY = $DATA_DIR/hermes.
+ *
+ * The session secret and the Hermes home come from the server's own env.js, not from process.env alone: importing it
+ * applies $DATA_DIR/config.json first (profile.ts), so a SESSION_SECRET or HERMES_HOME_PRIMARY set there is honoured
+ * and the bearer token written here is exactly the server's mcpToken('primary').
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -19,27 +23,32 @@ import { createRequire } from 'node:module';
 const require = createRequire('/app/server/package.json');
 const YAML = require('yaml');
 
-const dataDir = process.env.DATA_DIR || '/data';
-const home = process.env.HERMES_HOME_PRIMARY || path.join(dataDir, 'hermes');
+// The server's settings, resolved the way the server resolves them (environment, then config.json, then defaults).
+const { env } = await import(process.env.BOTHQ_ENV_MODULE || '/app/server/dist/env.js');
+const dataDir = env.dataDir || process.env.DATA_DIR || '/data';
+const home = env.hermesHome;
 const secrets = path.join(dataDir, 'secrets');
 const mcpBase = (process.env.HERMES_MCP_BASE_URL || 'http://bothq:8797').replace(/\/+$/, '');
 
-/** Same rule as profile.ts persistentSecret: made once, never overwritten, first writer wins. */
+/** Made once, never overwritten, first writer wins; an EMPTY file (e.g. a failed write) is replaced, never used. */
 function persistentSecret(name) {
   fs.mkdirSync(secrets, { recursive: true, mode: 0o700 });
   const file = path.join(secrets, name);
-  try { const v = fs.readFileSync(file, 'utf8').trim(); if (v) return v; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const read = () => { try { return fs.readFileSync(file, 'utf8').trim(); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+  const have = read();
+  if (have) return have;
   const value = crypto.randomBytes(32).toString('base64url');
-  try { fs.writeFileSync(file, `${value}\n`, { mode: 0o600, flag: 'wx' }); } catch (e) {
-    if (e.code === 'EEXIST') return fs.readFileSync(file, 'utf8').trim();
-    throw e;
+  try { fs.writeFileSync(file, `${value}\n`, { mode: 0o600, flag: fs.existsSync(file) ? 'w' : 'wx' }); } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const won = read();   // another writer got there first
+    if (won) return won;
+    fs.writeFileSync(file, `${value}\n`, { mode: 0o600 });
   }
   return value;
 }
 
-const sessionSecret = process.env.SESSION_SECRET?.trim()
-  || (process.env.SESSION_SECRET_FILE ? fs.readFileSync(process.env.SESSION_SECRET_FILE, 'utf8').trim() : '')
-  || persistentSecret('session_secret');
+const sessionSecret = env.sessionSecret;
+if (!sessionSecret) throw new Error('the server has no session secret (an empty secrets/session_secret?): the MCP token would be forgeable');
 const apiKey = persistentSecret('hermes_api_key');
 const mcpToken = crypto.createHmac('sha256', sessionSecret).update('mcp:primary').digest('hex');
 

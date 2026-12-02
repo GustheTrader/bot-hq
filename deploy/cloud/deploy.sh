@@ -13,7 +13,7 @@
 #   UPDATE_IMAGE     the image tag to run and follow       (ghcr.io/gusthetrader/bot-hq:main)
 #   BOTHQ_HTTP_PORT  host port                             (8797)
 #   BOTHQ_BIND       host address to publish on            (127.0.0.1: put a tunnel or proxy in front)
-#   AUTODEPLOY       1 = run the updater service           (1)
+#   AUTODEPLOY       1 = run the updater service           (1; it holds the host's Docker socket, see compose.yaml)
 #   WITH_HERMES      1 = run the primary bot's Hermes      (0)
 #   BOTHQ_PROJECT    compose project name                  (bothq)
 #   BOTHQ_DOMAIN     with it, Caddy serves hq./buildflow./homeservice.<domain> on 80/443 with TLS (LC-17)
@@ -33,10 +33,14 @@ checks() {
   docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing (the docker-compose-plugin package)."
 }
 
+# The container's own health check (curl inside the image against its /api/health): right whatever BOTHQ_BIND is,
+# and the host needs no curl.
 wait_health() {
-  local port; port="$(envget BOTHQ_HTTP_PORT)"; port="${port:-8797}"
+  local cid st
   for _ in $(seq 1 90); do
-    if curl -fsS -m 5 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then say "Bot HQ is healthy on 127.0.0.1:$port"; return 0; fi
+    cid="$(dc ps -q bothq 2>/dev/null)"
+    st="$([ -n "$cid" ] && docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)"
+    if [ "$st" = healthy ]; then say "Bot HQ is healthy (published on $(envget BOTHQ_BIND):$(envget BOTHQ_HTTP_PORT))"; return 0; fi
     sleep 2
   done
   dc ps; die "Bot HQ did not become healthy within 3 minutes: deploy.sh logs"
@@ -54,7 +58,7 @@ install() {
   DOCKER_CONFIG="$DIR/.docker" docker pull -q "$image" >/dev/null || die "could not pull $image (private package? set GHCR_USER and GHCR_TOKEN)"
   # From here on this script uses the same sign-in as the updater.
   [ -f "$DIR/.docker/config.json" ] && export DOCKER_CONFIG="$DIR/.docker"
-  local digest; digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep "^${image%:*}@" | head -1)"
+  local digest; digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep "^${image%:*}@" | head -1 || true)"
   [ -n "$digest" ] || die "no registry digest for $image"
 
   say "Taking the compose file and the updater from the image"
@@ -63,10 +67,6 @@ install() {
   docker rm -f "$cid" >/dev/null
   chmod 755 "$DIR/updater.sh" "$DIR/deploy.sh"
 
-  if [ ! -f "$DIR/bothq.env" ]; then
-    (umask 077; cp "$DIR/bothq.env.example" "$DIR/bothq.env")
-    say "Wrote $DIR/bothq.env from the template: fill in SERVER_URL/APP_URL and COMPOSIO_API_KEY, then: deploy.sh install"
-  fi
   [ -n "$(envget BOTHQ_IMAGE)" ] || envset BOTHQ_IMAGE "$digest"
   envset UPDATE_IMAGE "$image"
   [ -n "$(envget BOTHQ_HTTP_PORT)" ] || envset BOTHQ_HTTP_PORT "${BOTHQ_HTTP_PORT:-8797}"
@@ -78,6 +78,13 @@ install() {
     envset COMPOSE_PROFILES "$p"
   fi
   chmod 600 "$DIR/.env"
+
+  # First run: the settings above are kept in .env; the app's own settings must be filled in before anything starts.
+  if [ ! -f "$DIR/bothq.env" ]; then
+    (umask 077; cp "$DIR/bothq.env.example" "$DIR/bothq.env")
+    say "Wrote $DIR/bothq.env from the template: fill in SERVER_URL/APP_URL and COMPOSIO_API_KEY, then run: deploy.sh install"
+    exit 0
+  fi
 
   say "Starting"
   dc up -d --no-build

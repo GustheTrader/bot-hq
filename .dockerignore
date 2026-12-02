@@ -4,9 +4,12 @@
 **/dist.*
 **/.wrangler
 **/.dev.vars
-data
-.env
-.env.*
+# Recursive, like .gitignore: server/, web/ and codemode/ are copied whole, and codemode/ ships in the image.
+**/data
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
 **/*.db
 **/*.db-*
 .git
@@ -24,4 +27,4 @@ web/artwork
 web/test
 server/test
 deploy/interserver
-deploy/cloud/bothq.env
+**/bothq.env

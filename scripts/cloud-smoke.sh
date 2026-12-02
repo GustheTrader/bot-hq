@@ -40,7 +40,8 @@ jsonget() { inbox "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{let d
 # SMOKE_CURL_OPTS: extra curl options for every request, e.g. "-k --resolve hq.example.test:443:127.0.0.1" (word-split).
 read -r -a XO <<< "${SMOKE_CURL_OPTS:-}"
 curl() { command curl "${XO[@]}" "$@"; }
-code() { curl -sS -o "$WORK/body" -w '%{http_code}' "$@" 2>/dev/null || echo 000; }
+# -w prints 000 itself when nothing answers, so no fallback (one used to make it 000000).
+code() { curl -sS -o "$WORK/body" -w '%{http_code}' "$@" 2>/dev/null || true; }
 
 echo "Bot HQ cloud smoke test: $URL (compose project $P)"
 
