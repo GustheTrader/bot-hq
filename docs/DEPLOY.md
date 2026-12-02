@@ -23,6 +23,12 @@ reports `blocked` and waits for a person.
 Last result: `data/deploy/state.json` (`$DATA_DIR/deploy/state.json` when the script runs with `DATA_DIR`). Log: the service's log. A rollback restores the build, not the database, so
 database changes must stay readable by the previous build.
 
+With supervised services (`SERVICES`, see [PROFILE.md](PROFILE.md#supervised-services-services)), restarting `bot-hq`
+restarts them too: on SIGTERM the server stops each child (SIGTERM to its process group, SIGKILL after its grace,
+5 s by default) and starts them again with the new build, so Build-flow, Home Service and Code Mode are down for the
+few seconds of the restart. Under supervisord keep `stopwaitsecs` above the longest grace (the default 10 s is
+enough). On Zo today `SERVICES` is unset, each app stays its own Zo service, and a deploy restarts only `bot-hq`.
+
 To retry a commit that failed, remove `failed` from `data/deploy/state.json`.
 To pause automatic deploys, stop the `bothq-deploy` service. One manual check:
 
