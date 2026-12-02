@@ -3,6 +3,9 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import type { HealthKind, ServiceEvent, ServiceState, ServiceStatus } from './types.js';
+
+export type { HealthKind, ServiceEvent, ServiceState, ServiceStatus };
 
 /**
  * Service supervisor (LC-03): starts, watches and restarts the apps Bot HQ sits in front of (Build-flow, Home Service,
@@ -32,8 +35,6 @@ export class ServiceConfigError extends Error {}
 export class SupervisorBusyError extends Error {}
 
 const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
-
-export type HealthKind = 'http' | 'tcp' | 'redis';
 
 export interface HealthDef {
   kind: HealthKind;
@@ -155,7 +156,7 @@ export function parseServices(raw: string | undefined, e: Env = process.env): Se
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ServiceConfigError(`SERVICES[${i}] must be an object`);
     const s = item as Record<string, unknown>;
     const name = s.name;
-    if (typeof name !== 'string' || !NAME.test(name)) throw new ServiceConfigError(`SERVICES[${i}].name must be lowercase letters, digits, - or _ (e.g. "buildflow")`);
+    if (typeof name !== 'string' || !NAME.test(name)) throw new ServiceConfigError(`SERVICES[${i}].name must be lowercase and start with a letter: a-z, then up to 31 of a-z, 0-9, - or _ (e.g. "buildflow")`);
     const at = `"${name}"`;
     for (const k of Object.keys(s)) if (!KEYS.has(k)) throw new ServiceConfigError(`SERVICES ${at}: unknown key "${k}"`);
     if (seen.has(name)) throw new ServiceConfigError(`SERVICES: "${name}" is given twice`);
@@ -187,11 +188,30 @@ export function parseServices(raw: string | undefined, e: Env = process.env): Se
   return out;
 }
 
-/** Set each service's exports (e.g. BUILDFLOW_URL) in `e` where not already set. Returns the names set. */
+/**
+ * SERVICES from `e`, with a relative DATA_DIR made absolute first (as the profile does), so `${DATA_DIR}` in an arg,
+ * env value or env file never resolves against a child's own cwd.
+ */
+export function parseServicesIn(e: Env = process.env): ServiceDef[] {
+  return parseServices(e.SERVICES, { ...e, DATA_DIR: e.DATA_DIR ? path.resolve(e.DATA_DIR) : e.DATA_DIR });
+}
+
+/**
+ * How long Bot HQ waits on SIGTERM for its services to stop before it exits anyway: past the longest stopGraceMs
+ * (plus the SIGKILL that follows it), and never less than 15 s.
+ */
+export function shutdownBackstopMs(defs: Pick<ServiceDef, 'stopGraceMs'>[]): number {
+  return Math.max(15_000, Math.max(0, ...defs.map((d) => d.stopGraceMs)) + 5_000);
+}
+
+/**
+ * Set each service's exports (e.g. BUILDFLOW_URL) in `e` where not already set. A value set to empty on purpose
+ * (BUILDFLOW_URL= turns Build-flow off) counts as set, as with config.json. Returns the names set.
+ */
 export function applyServiceExports(defs: ServiceDef[], e: Env = process.env): string[] {
   const set: string[] = [];
   for (const d of defs) for (const [k, v] of Object.entries(d.exports)) {
-    if (e[k] !== undefined && e[k] !== '') continue;
+    if (e[k] !== undefined) continue;
     e[k] = v;
     set.push(k);
   }
@@ -338,10 +358,13 @@ export function isOurService(pid: number, start: string | null | undefined): boo
   return groupAlive(pid);
 }
 
-/** The watchdog: a separate tiny process. When its parent (Bot HQ) is gone, it stops the groups in state.json. */
+/**
+ * The watchdog: a separate tiny process. When its parent (Bot HQ) is gone, it stops the groups in state.json, each
+ * with its own stopGraceMs (recorded there) between SIGTERM and SIGKILL.
+ */
 const WATCHDOG = String.raw`
 const fs = require('node:fs');
-const [stateFile, grace] = process.argv.slice(1);
+const [stateFile, fallbackGrace] = process.argv.slice(1);
 const parent = process.ppid;
 const hasProc = fs.existsSync('/proc/self/stat');
 const ours = (pid, start) => { try {
@@ -350,47 +373,24 @@ const ours = (pid, start) => { try {
   return Number(f[2]) === pid && !!start && f[19] === start;
 } catch { return false; } };
 const kill = (pid, sig) => { try { process.kill(-pid, sig); } catch {} };
+const groupAlive = (pid) => { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 process.on('SIGTERM', () => process.exit(0));
-setInterval(() => {
+const watch = setInterval(() => {
   if (process.ppid === parent) return;
+  clearInterval(watch);
   let s = {}; try { s = JSON.parse(fs.readFileSync(stateFile, 'utf8')).services || {}; } catch {}
-  const pids = Object.entries(s).filter(([, v]) => v && v.pid && ours(v.pid, v.procStart)).map(([, v]) => v.pid);
-  pids.forEach((p) => kill(p, 'SIGTERM'));
-  setTimeout(() => { pids.forEach((p) => kill(p, 'SIGKILL')); process.exit(0); }, Number(grace) || 5000);
+  const groups = Object.values(s).filter((v) => v && v.pid && ours(v.pid, v.procStart))
+    .map((v) => ({ pid: v.pid, grace: Number(v.stopGraceMs) > 0 ? Number(v.stopGraceMs) : Number(fallbackGrace) || 5000 }));
+  const start = Date.now();
+  groups.forEach((g) => kill(g.pid, 'SIGTERM'));
+  const tick = setInterval(() => {
+    for (const g of groups) if (!g.done && (!groupAlive(g.pid) || Date.now() - start >= g.grace)) { g.done = true; kill(g.pid, 'SIGKILL'); }
+    if (groups.every((g) => g.done)) { clearInterval(tick); process.exit(0); }
+  }, 100);
 }, 1000);
 `;
 
 // ---------------------------------------------------------------- the supervisor
-
-export type ServiceState =
-  | 'starting' // spawned, waiting for its first healthy answer
-  | 'up'
-  | 'unhealthy' // running, but health checks are failing
-  | 'restarting' // waiting to start again (backoff)
-  | 'stopped'
-  | 'down' // watched only: not answering
-  | 'unknown'; // watched only: not checked yet
-
-export interface ServiceEvent { at: number; service: string; label: string; kind: 'started' | 'exited' | 'restarting' | 'unhealthy' | 'up' | 'down' | 'stopped'; detail: string }
-
-export interface ServiceStatus {
-  name: string;
-  label: string;
-  managed: boolean;
-  state: ServiceState;
-  pid: number | null;
-  /** When the current state began. */
-  since: number;
-  /** When the running process started (managed, running). */
-  startedAt: number | null;
-  starts: number;
-  restarts: number;
-  lastExit: { code: number | null; signal: string | null; at: number } | null;
-  lastReason: string | null;
-  nextStartAt: number | null;
-  health: { kind: HealthKind; target: string; ok: boolean | null; at: number | null; error: string | null; failures: number } | null;
-  log: string | null;
-}
 
 export interface SupervisorOptions {
   /** Logs and state.json. */
@@ -514,7 +514,12 @@ export class Supervisor extends EventEmitter {
     const rt = this.rts.get(name);
     if (!rt || !rt.def.cmd || !this.running) return false;
     rt.crashStreak = 0;
-    if (rt.pid) {
+    if (rt.killing) {
+      // Already on its way down (a health restart draining the group): start it at once when that is done, never
+      // alongside it. The kill in flight reads rt.stopping only once every process of the old group is gone.
+      rt.stopping = { reason, restart: true, immediate: true };
+      await rt.killing;
+    } else if (rt.pid) {
       rt.stopping = { reason, restart: true, immediate: true };
       await this.killRt(rt);
     } else {
@@ -787,7 +792,7 @@ export class Supervisor extends EventEmitter {
       const pid = Number(s?.pid);
       if (!isOurService(pid, s?.procStart)) continue;
       this.o.log(`[services] ${name}: stopping pid ${pid} left over from an earlier run`);
-      waits.push(stopGroup(pid, 3000));
+      waits.push(stopGroup(pid, Number(s?.stopGraceMs) > 0 ? Number(s.stopGraceMs) : 3000));
     }
     await Promise.all(waits);
   }
@@ -795,7 +800,8 @@ export class Supervisor extends EventEmitter {
   private save() {
     const services: Record<string, unknown> = {};
     for (const s of this.status()) {
-      services[s.name] = { pid: s.pid, procStart: s.pid ? this.rts.get(s.name)!.procStart : null, state: s.state, since: s.since, starts: s.starts, restarts: s.restarts, lastExit: s.lastExit, lastReason: s.lastReason, health: s.health && { ok: s.health.ok, at: s.health.at, error: s.health.error } };
+      const rt = this.rts.get(s.name)!;
+      services[s.name] = { pid: s.pid, procStart: s.pid ? rt.procStart : null, stopGraceMs: rt.def.stopGraceMs, state: s.state, since: s.since, starts: s.starts, restarts: s.restarts, lastExit: s.lastExit, lastReason: s.lastReason, health: s.health && { ok: s.health.ok, at: s.health.at, error: s.health.error } };
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
