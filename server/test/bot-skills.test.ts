@@ -45,6 +45,7 @@ test('turning skills on and off, per bot, ids with a slash included', () => {
 test('only skills on the computer can be turned on; a bad id is refused', () => {
   assert.throws(() => S.setSkillActive('bot_2', 'anthropic:nope', true, lib), (e: any) => e instanceof SkillError && e.status === 404);
   assert.throws(() => S.setSkillActive('bot_2', '', true, lib), (e: any) => e instanceof SkillError && e.status === 400);
+  assert.throws(() => S.setSkillActive('bot_2', ['zo:web-scraper'], true, lib), (e: any) => e instanceof SkillError && e.status === 400, 'a non-string id is refused, not turned into a string');
   assert.deepEqual(S.setSkillActive('bot_2', 'anthropic:nope', false, lib), [], 'turning off an unknown id is harmless');
 });
 

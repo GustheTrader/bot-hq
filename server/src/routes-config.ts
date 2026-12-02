@@ -72,9 +72,11 @@ configApi.get('/bots/:id/library-skills', (c) => {
 configApi.post('/bots/:id/library-skills', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b || b.kind === 'team') return c.json({ error: 'not found' }, 404);
-  const body = await c.req.json<{ skillId?: unknown; on?: unknown }>().catch(() => ({} as { skillId?: unknown; on?: unknown }));
+  const body: unknown = await c.req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'expected { skillId, on }' }, 400);
+  const { skillId, on } = body as { skillId?: unknown; on?: unknown };
   try {
-    const active = setSkillActive(b.id, String(body.skillId ?? ''), body.on !== false);
+    const active = setSkillActive(b.id, skillId, on !== false);
     return c.json({ active, max: MAX_ACTIVE_SKILLS });
   } catch (e: any) {
     if (e instanceof SkillError) return c.json({ error: e.message }, e.status);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, LibrarySkill } from '@shared/types';
 import { configApi } from '../../lib/configApi';
 import { useStore } from '../../store';
@@ -39,25 +39,34 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
   const [active, setActive] = useState<string[] | null>(null);
   const [max, setMax] = useState(24);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  // The agent on screen now: a reply for an agent the user has moved away from must not redraw this one's switches.
+  const shownBot = useRef<string | null>(null);
+  shownBot.current = botId;
   const loadActive = useCallback((id: string) => {
     setActive(null);
     setError(null);
-    configApi.botLibrarySkills(id).then((r) => { setActive(r.active); setMax(r.max); }).catch((e) => setError(errText(e, 'Could not read this agent’s skills')));
+    setLoadError(null);
+    setBusy(new Set());
+    configApi.botLibrarySkills(id)
+      .then((r) => { if (shownBot.current === id) { setActive(r.active); setMax(r.max); } })
+      .catch((e) => { if (shownBot.current === id) setLoadError(errText(e, 'Could not read this agent’s skills')); });
   }, []);
   useEffect(() => { if (botId) loadActive(botId); }, [botId, loadActive]);
 
   const toggle = async (skillId: string, on: boolean) => {
-    if (!botId) return;
-    setBusy(skillId);
+    const id = botId;
+    if (!id) return;
+    setBusy((b) => new Set(b).add(skillId));
     setError(null);
     try {
-      const r = await configApi.setBotLibrarySkill(botId, skillId, on);
-      setActive(r.active);
+      const r = await configApi.setBotLibrarySkill(id, skillId, on);
+      if (shownBot.current === id) setActive(r.active);
     } catch (e) {
-      setError(errText(e, 'Could not change that skill'));
+      if (shownBot.current === id) setError(errText(e, 'Could not change that skill'));
     } finally {
-      setBusy(null);
+      if (shownBot.current === id) setBusy((b) => { const n = new Set(b); n.delete(skillId); return n; });
     }
   };
 
@@ -71,7 +80,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
   }, [library, query, source]);
 
   const on = new Set(active ?? []);
-  const onSkills = (active ?? []).map((id) => library?.find((s) => s.id === id) ?? ({ id, source: 'zo', name: id, description: '', category: '', missing: true } as LibrarySkill & { missing?: boolean }));
+  const onSkills = (active ?? []).map((id) => library?.find((s) => s.id === id) ?? ({ id, source: 'zo', name: id, description: '', category: '', missing: !!library } as LibrarySkill & { missing?: boolean }));
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const s of library ?? []) c[s.source] = (c[s.source] ?? 0) + 1;
@@ -96,13 +105,23 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
                 <select className="text-input skills-agent__pick" value={botId ?? ''} onChange={(e) => setBotId(e.target.value)} aria-label="Agent">
                   {agents.map((b) => <option key={b.id} value={b.id}>{b.name} · {HARNESS_LABEL[b.harness] ?? b.harness ?? 'Hermes'}</option>)}
                 </select>
-                <div className="cfg-row__sub skills-agent__count">{active ? `${active.length} of ${max} on` : 'Loading…'}</div>
+                <div className="cfg-row__sub skills-agent__count">{active ? `${active.length} of ${max} on` : loadError ? 'Not loaded' : 'Loading…'}</div>
               </>
             )}
           </div>
         </div>
       </section>
 
+      {loadError && (
+        <section className="cfg-section">
+          <div className="cfg-card">
+            <div className="cfg-row" role="alert">
+              <div className="cfg-row__text"><div className="cfg-row__sub">{loadError}</div></div>
+              <button type="button" className="cfg-btn" onClick={() => botId && loadActive(botId)}>Try again</button>
+            </div>
+          </div>
+        </section>
+      )}
       {error && <section className="cfg-section"><div className="cfg-card"><div className="cfg-empty cfg-empty--flat" role="alert">{error}</div></div></section>}
 
       {bot && active && active.length > 0 && (
@@ -110,7 +129,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
           <div className="cfg-section__label">On for {bot.name}</div>
           <div className="cfg-card">
             {onSkills.map((s) => (
-              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} on busy={busy === s.id} onToggle={(v) => toggle(s.id, v)} />
+              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} on busy={busy.has(s.id)} onToggle={(v) => toggle(s.id, v)} />
             ))}
           </div>
         </section>
@@ -134,7 +153,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
             <div className="cfg-empty cfg-empty--flat">{library.length ? 'No skill matches.' : 'No skills on the computer yet.'}</div>
           ) : (
             shown.map((s) => (
-              <SkillRow key={s.id} skill={s} on={on.has(s.id)} busy={busy === s.id} disabled={!bot || !active || (!on.has(s.id) && active.length >= max)} onToggle={(v) => toggle(s.id, v)} />
+              <SkillRow key={s.id} skill={s} on={on.has(s.id)} busy={busy.has(s.id)} disabled={!bot || !active || (!on.has(s.id) && active.length >= max)} onToggle={(v) => toggle(s.id, v)} />
             ))
           )}
         </div>

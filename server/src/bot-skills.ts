@@ -31,13 +31,13 @@ export function activeSkillsFor(botId: string, library: LibrarySkill[] = listLib
 }
 
 /** Turn a library skill on or off for a bot. Only ids that exist in the library can be turned on. */
-export function setSkillActive(botId: string, skillId: string, on: boolean, library: LibrarySkill[] = listLibrarySkills()): string[] {
+export function setSkillActive(botId: string, skillId: unknown, on: boolean, library?: LibrarySkill[]): string[] {
   if (typeof skillId !== 'string' || !skillId || skillId.length > 300) throw new SkillError('skill id required', 400);
   if (!on) {
     db.prepare('DELETE FROM bot_library_skills WHERE bot_id=? AND skill_id=?').run(botId, skillId);
     return activeSkillIds(botId);
   }
-  if (!library.some((s) => s.id === skillId)) throw new SkillError('no such skill on this computer', 404);
+  if (!(library ?? listLibrarySkills()).some((s) => s.id === skillId)) throw new SkillError('no such skill on this computer', 404);
   const current = activeSkillIds(botId);
   if (current.includes(skillId)) return current;
   if (current.length >= MAX_ACTIVE_SKILLS) throw new SkillError(`Up to ${MAX_ACTIVE_SKILLS} skills can be on for one bot. Turn one off first.`, 409);
