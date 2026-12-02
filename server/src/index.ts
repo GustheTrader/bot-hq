@@ -41,6 +41,7 @@ import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
 import { proxyHomeservice } from './homeservice.js';
+import { appHostFor, appHostForPath, handleAppHost, redirectToAppHost } from './app-hosts.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
 import { startLeadsMirrorRetryLive } from './leads-crm.js';
@@ -60,6 +61,14 @@ const app = new Hono();
 app.use('*', async (c, next) => {
   const tool = appForHost(c.req.header('x-forwarded-host'), c.req.header('host'));
   return tool ? handleCodeApp(c, tool) : next();
+});
+// Build-flow and Home Service on origins of their own (BUILDFLOW_ORIGIN, HOMESERVICE_ORIGIN; see app-hosts.ts):
+// their hosts reach only those apps, and the old paths on this address send the browser there.
+app.use('*', async (c, next) => {
+  const own = appHostFor(c.req.header('x-forwarded-host'), c.req.header('host'));
+  if (own) return handleAppHost(c, own);
+  const moved = appHostForPath(new URL(c.req.url).pathname);
+  return moved ? redirectToAppHost(c, moved) : next();
 });
 app.get('/api/health', (c) => c.json({ ok: true, engine: 'hermes' }));
 // Every supervised service at once (LC-04): 200 when all are up (or none are supervised), 503 otherwise.

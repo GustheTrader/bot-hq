@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { userFromCookieHeader } from './lib/auth.js';
-import { forwardTo } from './buildflow.js';
+import { forwardTo, type ProxyVia } from './buildflow.js';
 
 /**
  * Home Service Team: the Sierra Home Pros operations app (GustheTrader/SierraHomePro) running on this computer
@@ -19,7 +19,7 @@ const SIGN_IN_FIRST = '<!doctype html><meta charset="utf-8"><meta name="viewport
 const PUBLIC_ALWAYS = /^\/(assets\/|api\/client-preview\/view\/[^/]+$|favicon)/;
 const DROP_REQ = new Set(['host', 'cookie', 'authorization', 'x-api-key', 'x-actor', 'connection', 'content-length', 'accept-encoding']);
 
-export async function proxyHomeservice(c: Context): Promise<Response> {
+export async function proxyHomeservice(c: Context, via?: ProxyVia): Promise<Response> {
   if (!homeserviceEnabled()) return c.json({ error: 'Home Service Team is not connected.' }, 404);
   const url = new URL(c.req.url);
   const path = url.pathname.replace(/^\/homeservice/, '') || '/';
@@ -28,10 +28,11 @@ export async function proxyHomeservice(c: Context): Promise<Response> {
   // Public paths are for reading only; any write needs a session.
   const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
   const preview = reading && (path === '/' || path === '/index.html') && url.searchParams.has('clientPreview');
-  if (!((reading && PUBLIC_ALWAYS.test(path)) || preview) && !userFromCookieHeader(c.req.header('cookie'))) {
-    return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(SIGN_IN_FIRST, 401);
+  const signedIn = via ? !!via.user : !!userFromCookieHeader(c.req.header('cookie'));
+  if (!((reading && PUBLIC_ALWAYS.test(path)) || preview) && !signedIn) {
+    return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(via ? SIGN_IN_FIRST.replace('href="/"', `href="${via.home}"`) : SIGN_IN_FIRST, 401);
   }
   const headers = new Headers();
   c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
-  return forwardTo(c, homeserviceUrl(), path, headers, '/homeservice', 'Home Service Team');
+  return forwardTo(c, homeserviceUrl(), path, headers, '/homeservice', 'Home Service Team', via ? { frameAncestors: via.frameAncestors } : {});
 }

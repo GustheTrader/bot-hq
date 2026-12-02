@@ -7,7 +7,7 @@
 #
 # Settings (environment): SMOKE_COMPOSE_FILE (deploy/cloud/compose.yaml), SMOKE_PROJECT (bothq), SMOKE_URL
 # (http://127.0.0.1:${BOTHQ_HTTP_PORT:-8797}), SMOKE_EMAIL (smoke@bothq.test; must be in ALLOWED_EMAILS when that is
-# set), SMOKE_TURN_TIMEOUT (180 s).
+# set), SMOKE_TURN_TIMEOUT (180 s), SMOKE_CURL_OPTS (extra curl options, e.g. -k and --resolve for test hosts).
 #
 # Sign-in: Google via Composio cannot be scripted, so the script uses the owner key (POST /api/auth/owner,
 # lib/auth.ts isOwnerKey), an HMAC of the session secret that it computes INSIDE the bothq container (the secret
@@ -37,6 +37,9 @@ dc() { docker compose -f "$F" -p "$P" "$@"; }
 inbox() { dc exec -T bothq node -e "$1"; }
 # jsonget '<js expression over d>' < json
 jsonget() { inbox "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{let d;try{d=JSON.parse(s)}catch{process.exit(3)};const v=($1);process.stdout.write(v===undefined||v===null?'':typeof v==='object'?JSON.stringify(v):String(v))})"; }
+# SMOKE_CURL_OPTS: extra curl options for every request, e.g. "-k --resolve hq.example.test:443:127.0.0.1" (word-split).
+read -r -a XO <<< "${SMOKE_CURL_OPTS:-}"
+curl() { command curl "${XO[@]}" "$@"; }
 code() { curl -sS -o "$WORK/body" -w '%{http_code}' "$@" 2>/dev/null || echo 000; }
 
 echo "Bot HQ cloud smoke test: $URL (compose project $P)"
@@ -119,18 +122,32 @@ else
 fi
 
 # ---------- 6. embedded apps, signed in ----------
-c=$(code -b "$JAR" "$URL/buildflow/"); a=$(grep -o 'src="/buildflow/assets/[^"]*' "$WORK/body" | head -1 | cut -d'"' -f2)
-[ "$c" = 200 ] && [ -n "$a" ] && [ "$(code -b "$JAR" "$URL$a")" = 200 ] && green "Build-flow: /buildflow/ loads with its assets" || red "Build-flow: /buildflow/ answered $c"
-c=$(code -b "$JAR" "$URL/buildflow/api/v1/projects")
-[ "$c" = 200 ] && green "Build-flow: API through Bot HQ ($(jsonget 'd.count' < "$WORK/body") jobs)" || red "Build-flow: API answered $c $(head -c 120 "$WORK/body")"
-c=$(code "$URL/buildflow/"); [ "$c" = 401 ] && green "Build-flow: signed out gets 401" || red "Build-flow: signed out got $c"
-c=$(code "$URL/field/"); [ "$c" = 200 ] && green "Build-flow: crew app /field/ is public" || red "Build-flow: /field/ answered $c"
-c=$(code -b "$JAR" "$URL/homeservice/"); a=$(grep -o 'src="/homeservice/assets/[^"]*' "$WORK/body" | head -1 | cut -d'"' -f2)
-[ "$c" = 200 ] && [ -n "$a" ] && [ "$(code -b "$JAR" "$URL$a")" = 200 ] && green "Home Service: /homeservice/ loads with its assets" || red "Home Service: /homeservice/ answered $c"
-c=$(code -b "$JAR" "$URL/homeservice/api/crm/overview")
-[ "$c" = 200 ] && green "Home Service: API through Bot HQ" || red "Home Service: API answered $c"
+# Either under Bot HQ's address (/buildflow/, /homeservice/), or on origins of their own (BUILDFLOW_ORIGIN,
+# HOMESERVICE_ORIGIN, LC-17), where Bot HQ's paths redirect a signed-in browser with a one-use ticket. In that case the
+# script follows the ticket like a browser; the app's host must resolve from here (see SMOKE_CURL_OPTS).
+APPJAR="$WORK/apps"; cp "$JAR" "$APPJAR"
+acode() { code "$@"; }
+check_app() { # label prefix api-path
+  local label=$1 pre=$2 api=$3 to origin c a
+  to=$(curl -sS -o /dev/null -w '%{redirect_url}' -b "$JAR" "$URL$pre/" 2>/dev/null)
+  if [ -n "$to" ] && [ "${to#"$URL"}" = "$to" ]; then
+    origin=$(printf '%s' "$to" | sed -E 's#^(https?://[^/]+).*#\1#')
+    c=$(acode -L -b "$APPJAR" -c "$APPJAR" "$URL$pre/"); a=$(grep -o "src=\"$pre/assets/[^\"]*" "$WORK/body" | head -1 | cut -d'"' -f2)
+    [ "$c" = 200 ] && [ -n "$a" ] && [ "$(acode -b "$APPJAR" "$origin$a")" = 200 ] && green "$label: on its own origin $origin, signed in through the ticket, loads with its assets" || red "$label: own origin $origin answered $c"
+    c=$(acode -b "$APPJAR" "$origin$pre$api"); [ "$c" = 200 ] && green "$label: API on $origin" || red "$label: API on $origin answered $c"
+    c=$(acode "$origin$pre/"); [ "$c" = 401 ] && green "$label: $origin signed out gets 401 (Bot HQ's cookie is not valid there)" || red "$label: $origin signed out got $c"
+    c=$(code -X POST -b "$JAR" -H 'content-type: application/json' "$URL$pre$api" -d '{}'); [ "$c" = 404 ] && green "$label: nothing of it is served from Bot HQ's address any more" || red "$label: a write on Bot HQ's address answered $c"
+  else
+    c=$(code -b "$JAR" "$URL$pre/"); a=$(grep -o "src=\"$pre/assets/[^\"]*" "$WORK/body" | head -1 | cut -d'"' -f2)
+    [ "$c" = 200 ] && [ -n "$a" ] && [ "$(code -b "$JAR" "$URL$a")" = 200 ] && green "$label: $pre/ loads with its assets" || red "$label: $pre/ answered $c"
+    c=$(code -b "$JAR" "$URL$pre$api"); [ "$c" = 200 ] && green "$label: API through Bot HQ" || red "$label: API answered $c $(head -c 120 "$WORK/body")"
+    c=$(code "$URL$pre/"); [ "$c" = 401 ] && green "$label: signed out gets 401" || red "$label: signed out got $c"
+  fi
+}
+check_app Build-flow /buildflow /api/v1/projects
+c=$(acode -L "$URL/field/"); [ "$c" = 200 ] && green "Build-flow: crew app /field/ is public" || red "Build-flow: /field/ answered $c"
+check_app "Home Service" /homeservice /api/crm/overview
 if [ -z "$(dc exec -T bothq printenv SUPABASE_URL 2>/dev/null)" ]; then yellow "Home Service: SUPABASE_URL is not set: it serves its built-in sample records and saves nothing"; fi
-c=$(code "$URL/homeservice/"); [ "$c" = 401 ] && green "Home Service: signed out gets 401" || red "Home Service: signed out got $c"
 
 # ---------- 7. supervised services (LC-03) ----------
 c=$(code "$URL/api/health/services")

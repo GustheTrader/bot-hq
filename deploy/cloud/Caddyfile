@@ -1,0 +1,17 @@
+# TLS for Bot HQ and the two apps' own origins (LC-17). Caddy only terminates TLS and passes the Host header on:
+# Bot HQ routes buildflow.* and homeservice.* itself (server/src/app-hosts.ts), with its own sign-in.
+#
+# BOTHQ_DOMAIN=example.com serves hq.example.com, buildflow.example.com and homeservice.example.com; point all three
+# DNS names at the server. Certificates come from Let's Encrypt automatically.
+# CADDY_GLOBAL adds global options, e.g. "email you@example.com" (expiry notices), or "local_certs" for Caddy's own CA
+# (tests, private networks).
+# Set in bothq.env: APP_URL=SERVER_URL=https://hq.<domain>, BUILDFLOW_ORIGIN=https://buildflow.<domain>,
+# HOMESERVICE_ORIGIN=https://homeservice.<domain>.
+{
+	{$CADDY_GLOBAL}
+}
+
+hq.{$BOTHQ_DOMAIN}, buildflow.{$BOTHQ_DOMAIN}, homeservice.{$BOTHQ_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy bothq:8797
+}

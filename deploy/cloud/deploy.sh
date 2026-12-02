@@ -16,6 +16,7 @@
 #   AUTODEPLOY       1 = run the updater service           (1)
 #   WITH_HERMES      1 = run the primary bot's Hermes      (0)
 #   BOTHQ_PROJECT    compose project name                  (bothq)
+#   BOTHQ_DOMAIN     with it, Caddy serves hq./buildflow./homeservice.<domain> on 80/443 with TLS (LC-17)
 #   GHCR_USER / GHCR_TOKEN   registry sign-in when the package is private (a token with read:packages)
 set -euo pipefail
 
@@ -58,7 +59,7 @@ install() {
 
   say "Taking the compose file and the updater from the image"
   local cid; cid="$(docker create "$digest")"
-  for f in compose.yaml updater.sh bothq.env.example deploy.sh; do docker cp -q "$cid:/app/deploy/$f" "$DIR/$f"; done
+  for f in compose.yaml updater.sh bothq.env.example deploy.sh Caddyfile; do docker cp -q "$cid:/app/deploy/$f" "$DIR/$f"; done
   docker rm -f "$cid" >/dev/null
   chmod 755 "$DIR/updater.sh" "$DIR/deploy.sh"
 
@@ -73,6 +74,7 @@ install() {
   [ -n "${BOTHQ_PROJECT:-}" ] && envset COMPOSE_PROJECT_NAME "$BOTHQ_PROJECT"
   if [ -z "$(envget COMPOSE_PROFILES)" ]; then
     local p=""; [ "${AUTODEPLOY:-1}" = 1 ] && p="autodeploy"; [ "${WITH_HERMES:-0}" = 1 ] && p="${p:+$p,}hermes"
+    [ -n "${BOTHQ_DOMAIN:-}" ] && p="${p:+$p,}caddy" && envset BOTHQ_DOMAIN "$BOTHQ_DOMAIN"
     envset COMPOSE_PROFILES "$p"
   fi
   chmod 600 "$DIR/.env"
