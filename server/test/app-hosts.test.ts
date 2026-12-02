@@ -29,8 +29,8 @@ process.env.BUILDFLOW_ORIGIN = 'https://buildflow.example.com';
 process.env.HOMESERVICE_ORIGIN = 'https://homeservice.example.com';
 
 const { db, now } = await import('../src/db.js');
-const { createSession } = await import('../src/lib/auth.js');
-const { appHostFor, appHostForPath, handleAppHost, redirectToAppHost, appCookieValue } = await import('../src/app-hosts.js');
+const { createSession, sessionRef } = await import('../src/lib/auth.js');
+const { appHosts, appHostFor, appHostForPath, handleAppHost, redirectToAppHost, appCookieValue } = await import('../src/app-hosts.js');
 const app = new Hono();
 app.use('*', async (c, next) => {
   const own = appHostFor(c.req.header('x-forwarded-host'), c.req.header('host'));
@@ -44,6 +44,7 @@ db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('
 const signIn = new Hono();
 signIn.get('/', (c) => { createSession(c, 'u-ah'); return c.text('ok'); });
 const hqCookie = (await signIn.request('/')).headers.get('set-cookie')!.split(';')[0];
+const sess = sessionRef(decodeURIComponent(hqCookie.slice(hqCookie.indexOf('=') + 1)));
 const on = (host: string, path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
   app.request(`http://${host}${path}`, { ...init, headers: { host, ...(init.headers ?? {}) } });
 
@@ -95,11 +96,11 @@ test('the ticket signs the browser in on the app’s host, once, and the app see
 test('on the app’s host: no cookie, a forged one, or the other app’s one is signed out', async () => {
   const before = seen.length;
   assert.equal((await on('buildflow.example.com', '/buildflow/api/v1/projects')).status, 401);
-  const forged = appCookieValue('u-ah', 'buildflow').replace(/\.[^.]+$/, '.AAAA');
+  const forged = appCookieValue('u-ah', 'buildflow', sess).replace(/\.[^.]+$/, '.AAAA');
   assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: `bhq_app=${forged}` } })).status, 401);
-  const otherApp = appCookieValue('u-ah', 'homeservice');
+  const otherApp = appCookieValue('u-ah', 'homeservice', sess);
   assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: `bhq_app=${otherApp}` } })).status, 401);
-  const expired = appCookieValue('u-ah', 'buildflow', -1);
+  const expired = appCookieValue('u-ah', 'buildflow', sess, -1);
   assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: `bhq_app=${expired}` } })).status, 401);
   const r = await on('buildflow.example.com', '/buildflow/');
   assert.match(await r.text(), /href="https:\/\/hq\.example\.com\/"/, 'the sign-in-first page links back to Bot HQ');
@@ -109,7 +110,7 @@ test('on the app’s host: no cookie, a forged one, or the other app’s one is 
 });
 
 test('an app’s host reaches only that app', async () => {
-  const cookie = `bhq_app=${appCookieValue('u-ah', 'homeservice')}`;
+  const cookie = `bhq_app=${appCookieValue('u-ah', 'homeservice', sess)}`;
   assert.equal((await on('homeservice.example.com', '/homeservice/', { headers: { cookie } })).status, 200);
   assert.equal(seen.at(-1)!.app, 'homeservice');
   assert.equal((await on('homeservice.example.com', '/buildflow/', { headers: { cookie } })).status, 404);
@@ -126,4 +127,57 @@ test('next stays on the app: other paths and other hosts fall back to the app’
     const e = await on('buildflow.example.com', `/__bothq/enter?t=${t}&next=${encodeURIComponent(next)}`);
     assert.equal(e.headers.get('location'), '/buildflow/', next);
   }
+});
+
+test('a ticket is bound to its app: a Build-flow ticket redeemed on Home Service’s host signs nothing in', async () => {
+  const r = await on('hq.example.com', '/buildflow/', { headers: { cookie: hqCookie } });
+  const t = new URL(r.headers.get('location')!).searchParams.get('t')!;
+  const e = await on('homeservice.example.com', `/__bothq/enter?t=${t}&next=${encodeURIComponent('/homeservice/')}`);
+  assert.equal(e.status, 302);
+  assert.equal(e.headers.get('set-cookie'), null, 'no cookie for the other app');
+  assert.equal(e.headers.get('location'), '/homeservice/');
+  // ...and it is spent: it no longer works on its own app either.
+  const back = await on('buildflow.example.com', `/__bothq/enter?t=${t}`);
+  assert.equal(back.headers.get('set-cookie'), null);
+});
+
+test('signing out of Bot HQ signs the app’s host out too', async () => {
+  const signIn2 = new Hono();
+  signIn2.get('/', (c) => { createSession(c, 'u-ah'); return c.text('ok'); });
+  const cookie2 = (await signIn2.request('/')).headers.get('set-cookie')!.split(';')[0];
+  const r = await on('hq.example.com', '/buildflow/', { headers: { cookie: cookie2 } });
+  const enter = new URL(r.headers.get('location')!);
+  const app = (await on('buildflow.example.com', `${enter.pathname}${enter.search}`)).headers.get('set-cookie')!.split(';')[0];
+  assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: app } })).status, 200);
+  db.prepare('DELETE FROM auth_sessions WHERE token=?').run(decodeURIComponent(cookie2.slice(cookie2.indexOf('=') + 1)));
+  assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: app } })).status, 401, 'the session is gone');
+  // A cookie that names no session (or another account's) is refused as well.
+  assert.equal((await on('buildflow.example.com', '/buildflow/', { headers: { cookie: `bhq_app=${appCookieValue('u-ah', 'buildflow', 'no-such-session')}` } })).status, 401);
+});
+
+test('an origin that cannot work is not used, and the server says why', () => {
+  const saved = { b: process.env.BUILDFLOW_ORIGIN, h: process.env.HOMESERVICE_ORIGIN };
+  const warn = console.warn; const said: string[] = [];
+  console.warn = (...a: unknown[]) => { said.push(a.join(' ')); };
+  try {
+    const ids = () => appHosts().map((a) => a.id).join(',');
+    process.env.BUILDFLOW_ORIGIN = 'buildflow.example.com'; // no scheme
+    assert.equal(ids(), 'homeservice');
+    process.env.BUILDFLOW_ORIGIN = 'https://buildflow.example.com/app';
+    assert.equal(ids(), 'homeservice');
+    process.env.BUILDFLOW_ORIGIN = 'https://apps.example.com'; process.env.HOMESERVICE_ORIGIN = 'https://apps.example.com';
+    assert.equal(ids(), 'buildflow', 'the second app on the same host is refused');
+    process.env.BUILDFLOW_ORIGIN = 'http://buildflow.example.com'; // Bot HQ is https: the frame and its cookie cannot work
+    process.env.HOMESERVICE_ORIGIN = saved.h;
+    assert.equal(ids(), 'homeservice');
+    ids(); ids();
+    assert.equal(said.length, 4, 'one warning per bad value, not one per request');
+    assert.match(said[0], /BUILDFLOW_ORIGIN=buildflow\.example\.com is not used/);
+    assert.match(said[2], /HOMESERVICE_ORIGIN=https:\/\/apps\.example\.com .*Build-flow already has that host/);
+    assert.match(said[3], /https/);
+  } finally {
+    console.warn = warn;
+    process.env.BUILDFLOW_ORIGIN = saved.b; process.env.HOMESERVICE_ORIGIN = saved.h;
+  }
+  assert.equal(appHosts().length, 2);
 });
