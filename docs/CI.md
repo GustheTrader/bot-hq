@@ -8,7 +8,7 @@ merge only after a repository admin adds the ruleset below. Each of the three re
 
 | Repository | Workflow | Check (job) name | What it runs |
 | --- | --- | --- | --- |
-| bot-hq | `.github/workflows/ci.yml` | `typecheck` | `npm ci`; server and web `tsc`; Code Mode Worker `tsc -p codemode/tsconfig.json` and a `wrangler deploy --dry-run` bundle (nothing is deployed) |
+| bot-hq | `.github/workflows/ci.yml` | `typecheck` | `npm ci`; server and web `tsc`; Code Mode Worker `npm ci` and `tsc` (TypeScript pinned in `codemode/package.json`) and a `wrangler deploy --dry-run` bundle (nothing is deployed) |
 | bot-hq | `.github/workflows/ci.yml` | `server tests (node 22)`, `server tests (node 24)` | `npm ci`, ripgrep from apt, then `tsx --test --test-timeout=300000 test/*.test.ts` in `server/` (about 400 tests) |
 | bot-hq | `.github/workflows/ci.yml` | `web tests and build` | web tests, then `npm run build` (web, then server) |
 | bot-hq | `.github/workflows/a2ui-durable.yml` | `a2ui-durable` | Rust agent `cargo test`, relay test, crash E2E. **Path-filtered**: read the note below |
@@ -17,8 +17,12 @@ merge only after a repository admin adds the ruleset below. Each of the three re
 | SierraHomePro | `.github/workflows/ci.yml` | `typecheck` | `npm ci`, `npm run lint` (`tsc --noEmit`) |
 | SierraHomePro | `.github/workflows/ci.yml` | `build` | `npm ci`, `npm run build` |
 
-`--test-timeout` applies to each test and to each test file. A hang turns red within 5 minutes instead of
-running until the job times out (20 minutes).
+`--test-timeout` applies to each test and to each test file, but it only catches async hangs: a test still
+awaiting something (a promise, a socket, a timer) after 5 minutes fails instead of running until the job
+times out. A test stuck in synchronous code (a loop that never yields) blocks the event loop, so the timeout
+never fires. Every job has a `timeout-minutes` limit (15 minutes, 20 for the server tests), and when it is
+reached GitHub cancels the job and the check goes red, so a synchronous hang still blocks the merge. It just
+takes the full job limit.
 
 **`a2ui-durable` is path-filtered.** It runs only when a pull request touches the paths listed in
 `a2ui-durable.yml`. A required check that never runs stays "Expected" and blocks the merge for good. Do one
@@ -111,5 +115,15 @@ deliberate type error. The check goes red and the merge button stays disabled.
 - **SierraHomePro PR #2.** Pull request runs use the workflow from the merge with the base branch. #2 gets
   checks only after `ci.yml` is on `main` and a new commit is pushed to #2 (or it is closed and reopened).
   Under the ruleset it cannot merge until then. Its branch already passes `typecheck` and `build`.
-- **Run it locally:** `npm ci && npm run typecheck && (cd server && npx tsx --test --test-timeout=300000
-  test/*.test.ts) && (cd web && npx tsx --test test/*.test.ts) && npm run build`.
+- **Run it locally.** These are the commands from `ci.yml`, job by job, from the repo root (the server tests
+  need `rg` on your PATH, and CI runs them on Node 22 and on Node 24):
+
+  ```sh
+  # typecheck
+  npm ci && npm ci --prefix codemode && npm run typecheck && npm run typecheck --prefix codemode \
+    && (cd codemode && npx --no-install wrangler deploy --dry-run --outdir "$(mktemp -d)")
+  # server tests (node 22 / node 24)
+  (cd server && npx --no-install tsx --test --test-timeout=300000 test/*.test.ts)
+  # web tests and build
+  (cd web && npx --no-install tsx --test --test-timeout=120000 test/*.test.ts) && npm run build
+  ```
