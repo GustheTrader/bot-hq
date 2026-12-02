@@ -1,0 +1,15 @@
+{
+  // Type check only (CI: `npx tsc -p codemode/tsconfig.json` from the repo root, which has TypeScript installed).
+  // Wrangler bundles src/index.ts itself; this file does not change the deployed Worker.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true
+  },
+  "include": ["src"]
+}
