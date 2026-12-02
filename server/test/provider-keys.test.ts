@@ -51,6 +51,17 @@ db.prepare('INSERT INTO bots(id,user_id,name,label,description,instructions,avat
   .run('bot-keys', user, 'Gus', '', '', '', 'blob', 'blue', 'personal', 1, now(), now());
 db.prepare("UPDATE bots SET engine='primary' WHERE id='bot-keys'").run();
 
+// Every top-level await sits above the first test(). An await between tests lets the runner treat the file as
+// finished and run after() (which deletes tmp) before the later tests exist; that broke this file on Node 22.
+const { createSession } = await import('../src/lib/auth.js');
+for (const id of ['u-member', 'u-stranger']) db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, `${id}@example.com`, id, now());
+db.prepare('INSERT INTO workspace_members(user_id, workspace_id, added_at) VALUES (?,?,?)').run('u-member', user, now());
+const signIn = new Hono();
+signIn.get('/:id', (c) => { createSession(c, c.req.param('id')); return c.text('ok'); });
+const cookies: Record<string, string> = {};
+for (const id of [user, 'u-member', 'u-stranger']) cookies[id] = (await signIn.request(`/${id}`)).headers.get('set-cookie')!.split(';')[0];
+const as = (id: string, url: string, init: RequestInit = {}) => configApi.request(url, { ...init, headers: { cookie: cookies[id] } });
+
 test('a key must be one plain token', () => {
   assert.equal(K.cleanKey('  sk-abc_123.XYZ  '), 'sk-abc_123.XYZ');
   for (const bad of ['', 'short', 'two words here', 'abc\nEVIL=1234567', 'abc"def"ghijk', 'abc$HOME12345', 'abc#12345678', 'x'.repeat(600), 7, null]) assert.throws(() => K.cleanKey(bad), K.KeyError, String(bad));
@@ -91,14 +102,6 @@ test('writing keys backs up the primary agent’s files once and changes only ou
   assert.equal(fs.readFileSync(path.join(home, 'config.yaml'), 'utf8'), '# hand written\nmodel:\n  default: grok\n');
 });
 
-const { createSession } = await import('../src/lib/auth.js');
-for (const id of ['u-member', 'u-stranger']) db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, `${id}@example.com`, id, now());
-db.prepare('INSERT INTO workspace_members(user_id, workspace_id, added_at) VALUES (?,?,?)').run('u-member', user, now());
-const signIn = new Hono();
-signIn.get('/:id', (c) => { createSession(c, c.req.param('id')); return c.text('ok'); });
-const cookies: Record<string, string> = {};
-for (const id of [user, 'u-member', 'u-stranger']) cookies[id] = (await signIn.request(`/${id}`)).headers.get('set-cookie')!.split(';')[0];
-const as = (id: string, url: string, init: RequestInit = {}) => configApi.request(url, { ...init, headers: { cookie: cookies[id] } });
 
 test('only the computer’s owner manages keys, and a saved key never comes back', async () => {
   for (const other of ['u-member', 'u-stranger']) {
