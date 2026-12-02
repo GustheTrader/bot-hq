@@ -18,7 +18,8 @@ import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComp
 import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
-import { HARNESSES, harnessInstalled, retireHarness } from './harness.js';
+import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
+import { cancelSignIn, finishClaude, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
 import { orgo } from './orgo.js';
 import { catalog, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
@@ -316,7 +317,7 @@ function createFromTemplate(userId: string, body: any) {
   const bot = createBot(userId, { ...plan.bot, name, avatarShape: body.avatarShape, avatarImage: body.avatarImage ?? plan.bot.avatarImage, mode: body.mode, spaceId });
 
   const def = HARNESSES.find((h) => h.id === plan.harness);
-  if (def && def.id !== 'hermes' && outside) {
+  if (def && def.id !== 'hermes' && outside && harnessRefusalFor(userId, def.id)) {
     appendRow(bot.id, 'notice', { type: 'notice', tone: 'info', text: `This Bot runs on Hermes with your free open-weight model and Code Mode (${def.name} would use the computer owner’s subscription). It works in GitHub with your own account.` });
   } else if (def && def.id !== 'hermes' && box.local && harnessInstalled(def)) {
     db.prepare('UPDATE bots SET harness=?, harness_model=NULL, updated_at=? WHERE id=?').run(def.id, now(), bot.id);
@@ -514,6 +515,51 @@ api.post('/bots/:id/cards/:seq/dismiss', (c) => {
 api.get('/bots/:id/routines', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   return b ? c.json({ routines: listRoutines(b.id) }) : c.json({ error: 'not found' }, 404);
+});
+
+// ---------- an account's own model sign-ins (Settings → Subscriptions, for an account that does not own the computer) ----------
+
+/** `computer: true` = this workspace uses the computer's own sign-ins (the owner and team members), so there is nothing per account. */
+api.get('/me/models', (c) => {
+  const id = c.get('user').id;
+  return ownsComputer(id) ? c.json({ computer: true, models: [] }) : c.json({ computer: false, models: modelSignIns(id) });
+});
+
+const modelRefusal = (id: string) => (ownsComputer(id) ? 'This workspace uses the computer’s own sign-ins.' : !box.local ? 'Sign-in runs on the computer. It works once the app runs on that computer.' : null);
+
+/** Starts a sign-in: the link to open, and the code to enter there (Claude shows its code after, for /finish). */
+api.post('/me/models/:provider/start', async (c) => {
+  const id = c.get('user').id, p = c.req.param('provider');
+  if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
+  const no = modelRefusal(id);
+  if (no) return c.json({ error: no }, 409);
+  try { return c.json({ pending: await startSignIn(id, p) }); }
+  catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
+});
+
+api.post('/me/models/claude/finish', async (c) => {
+  const id = c.get('user').id;
+  const no = modelRefusal(id);
+  if (no) return c.json({ error: no }, 409);
+  const { code } = ((await c.req.json().catch(() => null)) ?? {}) as { code?: string };
+  try { await finishClaude(id, String(code ?? '')); return c.json({ models: modelSignIns(id) }); }
+  catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 400); }
+});
+
+api.delete('/me/models/:provider/start', (c) => {
+  const p = c.req.param('provider');
+  if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
+  cancelSignIn(c.get('user').id, p);
+  return c.json({ ok: true });
+});
+
+/** Signs this account out of a provider; every bot of the account loses it at once. */
+api.delete('/me/models/:provider', (c) => {
+  const id = c.get('user').id, p = c.req.param('provider');
+  if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
+  if (ownsComputer(id)) return c.json({ error: 'This workspace uses the computer’s own sign-ins.' }, 409);
+  signOut(id, p);
+  return c.json({ models: modelSignIns(id) });
 });
 
 /** Every routine of this account's bots, for the project board. */

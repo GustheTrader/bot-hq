@@ -8,6 +8,7 @@ import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
 import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
+import { linkHarnessSignIns, signedIn } from './user-models.js';
 
 /**
  * Harnesses: the agent program that runs a bot's turns. Hermes is the built-in one (agent/loop.ts
@@ -50,7 +51,12 @@ export function harnessSwitchRefusal(current: string, next: HarnessId): string |
  */
 export function harnessRefusalFor(userId: string, next: HarnessId): string | null {
   if (next === 'hermes' || ownsComputer(userId)) return null;
-  return `${HARNESSES.find((h) => h.id === next)!.name} runs on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.`;
+  // With its own Claude or ChatGPT sign-in (Settings → Subscriptions), an account's bots may run on that program,
+  // but only with homes per bot: in shared mode (BH_BOT_HOME=shared) every harness reads the owner's sign-ins.
+  if (BOT_HOME_MODE !== 'shared' && next === 'claude-code' && signedIn(userId, 'claude')) return null;
+  if (BOT_HOME_MODE !== 'shared' && next === 'codex' && signedIn(userId, 'codex')) return null;
+  const own = next === 'claude-code' ? ' Sign in to your own Claude under Settings → Subscriptions to use it.' : next === 'codex' ? ' Sign in to your own ChatGPT under Settings → Subscriptions to use it.' : '';
+  return `${HARNESSES.find((h) => h.id === next)!.name} would run on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.${own}`;
 }
 
 /** The account a bot belongs to, when that account does not own the computer. */
@@ -262,7 +268,7 @@ export function botEnvDirs(botId: string): Record<string, string> {
       if (fs.existsSync(to) || !fs.existsSync(from)) continue;
       fs.symlinkSync(from, to);
     }
-    if (outside) useAccountGithub(dirs.HOME, outside);
+    if (outside) { useAccountGithub(dirs.HOME, outside); linkHarnessSignIns(dirs, outside); }
   } catch { /* a missing link costs a sign-in, not the turn */ }
   return dirs;
 }

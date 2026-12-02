@@ -94,6 +94,12 @@ export interface RouterInfo {
 }
 export interface RouterTest { ok: boolean; detail: string }
 
+/** An account's own model sign-in (server/src/user-models.ts). */
+export type ModelSignIn = {
+  provider: 'claude' | 'codex' | 'grok'; name: string; signedIn: boolean; plan: string | null;
+  pending: { state: 'waiting'; url: string; code: string | null; needsCode: boolean; startedAt: number } | { state: 'error'; error: string } | null;
+};
+
 /** Settings → Backups (server/src/github-backup.ts). */
 export type BackupConfig = { repo: string; schedule: 'off' | 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: { memory: boolean; hindsight: boolean; threads: boolean; skills: boolean; trace: boolean } };
 export type BackupStatus = {
@@ -215,7 +221,13 @@ export const configApi = {
   removeRouterKey: (id: string) => req<{ ok: true }>('DELETE', `/computer/models-router/keys/${encodeURIComponent(id)}`),
   setRouterFeature: (feature: RouterFeature, on: boolean) => req<{ ok: true }>('PATCH', '/computer/models-router/features', { feature, on }),
   testRouterModel: (model: string) => req<RouterTest>('POST', '/computer/models-router/test', { model }),
-  subscriptions: () => req<{ subscriptions: Subscription[]; local: boolean }>('GET', '/computer/subscriptions'),
+  subscriptions: () => req<{ subscriptions: Subscription[]; local: boolean; own?: boolean }>('GET', '/computer/subscriptions'),
+  /** This account's own Claude, ChatGPT and Grok sign-ins (an account that does not own the computer). */
+  myModels: () => req<{ computer: boolean; models: ModelSignIn[] }>('GET', '/me/models'),
+  startMyModel: (p: ModelSignIn['provider']) => req<{ pending: ModelSignIn['pending'] }>('POST', `/me/models/${p}/start`),
+  finishClaude: (code: string) => req<{ models: ModelSignIn[] }>('POST', '/me/models/claude/finish', { code }),
+  cancelMyModel: (p: ModelSignIn['provider']) => req<{ ok: true }>('DELETE', `/me/models/${p}/start`),
+  signOutMyModel: (p: ModelSignIn['provider']) => req<{ models: ModelSignIn[] }>('DELETE', `/me/models/${p}`),
   wake: () => req<{ computer: ComputerState }>('POST', '/computer/ensure'),
   sleep: () => req<{ computer: ComputerState }>('POST', '/computer/suspend'),
   resetScreen: (botId: string) => req<{ ok: true }>('POST', `/bots/${botId}/screen/reset`),

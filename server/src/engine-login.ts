@@ -26,6 +26,9 @@ const stop = (p: Pending) => {
   try { p.child.kill('SIGTERM'); } catch { /* already gone */ }
 };
 
+/** Whether a sign-in under this key is still waiting for its code (it ends on finish, cancel or the 10-minute timeout). */
+export const claudeLoginPending = (botId: string) => pending.has(botId);
+
 /** Stop this bot's sign-in, if one is under way. Also called when the bot is deleted. */
 export function cancelClaudeLogin(botId: string): void {
   const p = pending.get(botId);
@@ -34,8 +37,12 @@ export function cancelClaudeLogin(botId: string): void {
   stop(p);
 }
 
-/** Start Claude Code's own sign-in, which Hermes adopts. Returns the link to open. */
-export async function startClaudeLogin(botId: string, home: string): Promise<string> {
+/**
+ * Start Claude Code's own sign-in, which Hermes adopts. Returns the link to open. `configDir` signs in to a folder of
+ * its own (CLAUDE_CONFIG_DIR: one account's Claude, user-models.ts) instead of the computer's ~/.claude; `botId` is
+ * then any key that names the sign-in.
+ */
+export async function startClaudeLogin(botId: string, home: string, configDir?: string): Promise<string> {
   cancelClaudeLogin(botId);
   let text = '';
   const child = spawn('claude', ['auth', 'login', '--claudeai'], {
@@ -49,6 +56,7 @@ export async function startClaudeLogin(botId: string, home: string): Promise<str
       USER: process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       BROWSER: '/bin/true',
+      ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
     },
   });
   child.stdout?.on('data', (d: Buffer) => { text = (text + d.toString('utf8')).slice(-8000); });
