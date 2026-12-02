@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../lib/api';
-import { serviceLine, servicesApi, servicesSummary, serviceTone, STATE_LABEL, type ServicesView } from '../lib/services';
+import { serviceLine, servicesApi, servicesSummary, serviceTone, STATE_LABEL, viewNow, type ServicesView } from '../lib/services';
 import { relativeShort } from '../lib/time';
 
 /**
@@ -15,19 +15,27 @@ export function ServicesPanel() {
 
   const load = useCallback(() => {
     servicesApi.list().then(
-      (v) => { setView(v); setNow(Date.now()); },
+      (v) => { setView(v); setNow(viewNow(v)); },
       (e) => { if (e instanceof ApiError && (e.status === 403 || e.status === 404)) setView(null); },
     );
   }, []);
 
   useEffect(() => {
     load();
-    // Every change arrives as a 'services' event; the timer keeps uptimes and countdowns current.
+    // Every change arrives as a 'services' event (sent to the owner only).
     const onEvent = (e: Event) => { if ((e as CustomEvent).detail?.type === 'services') load(); };
     window.addEventListener('grokbot:event', onEvent);
-    const t = setInterval(load, 15_000);
-    return () => { window.removeEventListener('grokbot:event', onEvent); clearInterval(t); };
+    return () => window.removeEventListener('grokbot:event', onEvent);
   }, [load]);
+
+  // The timer keeps uptimes and countdowns current, only while there is something to show: never for someone who is
+  // not the owner, nor where nothing is supervised.
+  const enabled = !!view?.enabled;
+  useEffect(() => {
+    if (!enabled) return;
+    const t = setInterval(load, 15_000);
+    return () => clearInterval(t);
+  }, [enabled, load]);
 
   if (!view?.enabled) return null;
 
@@ -57,7 +65,7 @@ export function ServicesPanel() {
                 <span className="hq-services__line">{serviceLine(s, now)}</span>
               </span>
               {s.managed && (
-                <button type="button" className="hq-services__restart" disabled={busy === s.name || s.state === 'restarting'} onClick={() => void restart(s.name)}>
+                <button type="button" className="hq-services__restart" aria-label={`${busy === s.name ? 'Restarting' : 'Restart'} ${s.label}`} disabled={busy === s.name || s.state === 'restarting'} onClick={() => void restart(s.name)}>
                   {busy === s.name ? 'Restarting…' : 'Restart'}
                 </button>
               )}
