@@ -1,0 +1,28 @@
+{
+  "MODE": "cloud",
+  "SERVICES": [
+    { "name": "redis", "label": "Redis", "health": { "redis": "redis:6379" } },
+    { "name": "buildflow", "label": "Build-flow",
+      "cmd": "node", "args": ["dist/server.js"], "cwd": "/app/buildflow/backend",
+      "env": { "PORT": "3320", "HOST": "127.0.0.1", "REDIS_HOST": "redis", "REDIS_PORT": "6379", "CHROMA_HOST": "127.0.0.1",
+               "STORAGE_PATH": "${DATA_DIR}/buildflow/storage",
+               "FRONTEND_DIST": "/app/buildflow/web", "FIELD_DIST": "/app/buildflow/field" },
+      "envFiles": ["${DATA_DIR}/secrets/buildflow.env"],
+      "health": { "http": "http://127.0.0.1:3320/health" },
+      "exports": { "BUILDFLOW_URL": "http://127.0.0.1:3320" } },
+    { "name": "homeservice", "label": "Home Service",
+      "cmd": "/app/homeservice/node_modules/.bin/tsx", "args": ["server.ts"], "cwd": "/app/homeservice",
+      "env": { "PORT": "3410", "HOST": "127.0.0.1" },
+      "envFiles": ["${DATA_DIR}/secrets/homeservice.env"],
+      "health": { "http": "http://127.0.0.1:3410/" },
+      "exports": { "HOMESERVICE_URL": "http://127.0.0.1:3410" } },
+    { "name": "codemode", "label": "Code Mode",
+      "cmd": "/app/codemode/node_modules/.bin/wrangler",
+      "args": ["dev", "--ip", "127.0.0.1", "--port", "8792", "--var", "HQ_URL:http://127.0.0.1:${PORT}",
+               "--persist-to", "${DATA_DIR}/codemode/state", "--show-interactive-dev-session=false"],
+      "cwd": "/app/codemode",
+      "env": { "WRANGLER_SEND_METRICS": "false", "CI": "1" },
+      "health": { "http": "http://127.0.0.1:8792/health" },
+      "exports": { "CODEMODE_URL": "http://127.0.0.1:8792" } }
+  ]
+}

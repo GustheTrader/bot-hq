@@ -7,7 +7,7 @@
 #      every 3 s ({at, busy}); three readings in a row 5 s apart must say busy 0. A file older than 15 s says nothing,
 #      and then a server that is not healthy counts as idle (nothing to interrupt).
 #   2. pin the new digest in .env and recreate bothq only (docker compose up -d --no-deps bothq);
-#   3. wait for its health check; if it is not healthy within HEALTH_TIMEOUT, pin the previous digest again, recreate,
+#   3. wait for its health check and /api/health/services (every supervised service up); if it is not healthy within HEALTH_TIMEOUT, pin the previous digest again, recreate,
 #      and never try that digest again (the next one on the tag is tried).
 # State and the last result: deploy/updater.json on the data volume (beside activity.json).
 #
@@ -64,7 +64,8 @@ wait_healthy() { # digest
     if [ -n "$cid" ]; then
       img=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null)
       st=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)
-      [ "$img" = "$1" ] && [ "$st" = healthy ] && return 0
+      # Healthy container AND every supervised service up (Build-flow, Home Service, Code Mode, Redis).
+      [ "$img" = "$1" ] && [ "$st" = healthy ] && wget -q -T 5 -O /dev/null "http://bothq:8797/api/health/services" 2>/dev/null && return 0
     fi
     sleep 5; t=$((t + 5))
   done

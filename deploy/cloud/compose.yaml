@@ -13,7 +13,9 @@
 #   /data/grokbot.db, config.json, engines/, files/, profiles/, workspace/, hermes/ ...   Bot HQ (docs/PROFILE.md)
 #   /data/home/           HOME of the app user (the agent CLIs' own sign-ins)
 #   /data/secrets/        generated secrets (session, Build-flow key + JWT, Code Mode) and any *_FILE you add
-#   /data/services/       Build-flow media, Code Mode state
+#   /data/config.json     settings incl. SERVICES (the supervised apps); written from config.cloud.json on first start
+#   /data/services/       supervisor logs and state (<name>.log, state.json)
+#   /data/buildflow/, /data/codemode/   Build-flow media, Code Mode state
 #   /data/redis/          Redis AOF + RDB (mounted into the redis container as a sub path, so Redis sees only that)
 
 name: bothq

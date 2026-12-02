@@ -5,7 +5,8 @@
 #   - Build-flow backend + office web app + crew app   127.0.0.1:3320   (GustheTrader/Build-flow @ BUILDFLOW_REF)
 #   - Home Service Team (Sierra Home Pros)             127.0.0.1:3410   (GustheTrader/SierraHomePro @ HOMESERVICE_REF)
 #   - Code Mode executor (wrangler dev / workerd)      127.0.0.1:8792
-# Redis runs in its own container (see compose.yaml). All state lives under DATA_DIR=/data (one named volume).
+# Bot HQ's supervisor starts and watches the three apps (SERVICES in /data/config.json, default config.cloud.json).
+# Redis runs in its own container (see compose.yaml), watched only. All state lives under DATA_DIR=/data (one volume).
 #
 # Build from the repo root:
 #   docker build -f deploy/cloud/Dockerfile -t bothq:dev .
@@ -124,17 +125,17 @@ COPY --from=codemode  /codemode                                     codemode
 COPY deploy/cloud/entrypoint.sh /usr/local/bin/bothq-entrypoint
 COPY deploy/cloud/hermes-setup.mjs /app/deploy/hermes-setup.mjs
 # What deploy.sh copies out of the image onto a server: the compose file, the updater and the settings template.
-COPY deploy/cloud/compose.yaml deploy/cloud/updater.sh deploy/cloud/bothq.env.example deploy/cloud/deploy.sh /app/deploy/
+COPY deploy/cloud/compose.yaml deploy/cloud/updater.sh deploy/cloud/bothq.env.example deploy/cloud/deploy.sh deploy/cloud/config.cloud.json /app/deploy/
 
 ARG BOTHQ_REVISION=
 # Everything the server keeps follows DATA_DIR (runtime profile, docs/PROFILE.md). HOME is on the volume too, so the
 # agent CLIs' own sign-ins (~/.codex, ~/.claude, ~/.config/gh, wrangler's config) survive a new container.
-# Code Mode's local state and miniflare's cache live under /data/services/codemode.
+# Code Mode's local state and miniflare's cache live under /data/codemode.
 RUN set -eu; \
     if [ -n "$BOTHQ_REVISION" ]; then echo "$BOTHQ_REVISION" > server/dist/REVISION; fi; \
-    ln -s /data/services/codemode/dev.vars codemode/.dev.vars; \
-    ln -s /data/services/codemode/wrangler codemode/.wrangler; \
-    ln -s /data/services/codemode/mf codemode/node_modules/.mf; \
+    ln -s /data/codemode/dev.vars codemode/.dev.vars; \
+    ln -s /data/codemode/wrangler codemode/.wrangler; \
+    ln -s /data/codemode/mf codemode/node_modules/.mf; \
     install -d -o node -g node -m 0700 /data; \
     chmod 0755 /usr/local/bin/bothq-entrypoint
 

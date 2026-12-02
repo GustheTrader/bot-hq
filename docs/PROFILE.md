@@ -98,6 +98,10 @@ where each app is its own Zo service reached by `BUILDFLOW_URL` / `HOMESERVICE_U
 `SERVICES` is a list (or an object keyed by name). In `config.json` it is plain JSON; in the environment it is the
 same JSON as a string. A mistake in it stops the server with a message that says what is wrong.
 
+The cloud image ships this as `deploy/cloud/config.cloud.json` and copies it to `/data/config.json` on first start
+(Home Service runs under `tsx`: its `server.ts` imports `./server/*.js`, which plain `node` type stripping cannot
+resolve to the `.ts` files). Shortened:
+
 ```json
 {
   "MODE": "cloud",
@@ -106,11 +110,12 @@ same JSON as a string. A mistake in it stops the server with a message that says
     { "name": "buildflow", "label": "Build-flow",
       "cmd": "node", "args": ["dist/server.js"], "cwd": "/app/buildflow/backend",
       "env": { "PORT": 3320, "REDIS_HOST": "redis", "REDIS_PORT": 6379, "STORAGE_PATH": "${DATA_DIR}/buildflow",
-               "FRONTEND_DIST": "/app/buildflow/frontend/dist", "FIELD_DIST": "/app/buildflow/field/dist" },
+               "FRONTEND_DIST": "/app/buildflow/web", "FIELD_DIST": "/app/buildflow/field" },
       "envFiles": ["${DATA_DIR}/secrets/buildflow.env"],
       "health": { "http": "http://127.0.0.1:3320/health" },
       "exports": { "BUILDFLOW_URL": "http://127.0.0.1:3320" } },
-    { "name": "homeservice", "label": "Home Service", "cmd": "node", "args": ["server.ts"], "cwd": "/app/homeservice",
+    { "name": "homeservice", "label": "Home Service", "cmd": "/app/homeservice/node_modules/.bin/tsx", "args": ["server.ts"],
+      "cwd": "/app/homeservice",
       "envFiles": ["${DATA_DIR}/secrets/homeservice.env"], "env": { "PORT": 3410 },
       "health": { "http": "http://127.0.0.1:3410/" }, "exports": { "HOMESERVICE_URL": "http://127.0.0.1:3410" } },
     { "name": "codemode", "label": "Code Mode", "cmd": "/app/codemode/node_modules/.bin/wrangler",

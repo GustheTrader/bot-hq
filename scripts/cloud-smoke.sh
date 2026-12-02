@@ -132,21 +132,17 @@ c=$(code -b "$JAR" "$URL/homeservice/api/crm/overview")
 if [ -z "$(dc exec -T bothq printenv SUPABASE_URL 2>/dev/null)" ]; then yellow "Home Service: SUPABASE_URL is not set: it serves its built-in sample records and saves nothing"; fi
 c=$(code "$URL/homeservice/"); [ "$c" = 401 ] && green "Home Service: signed out gets 401" || red "Home Service: signed out got $c"
 
-# ---------- 7. services inside the container ----------
-# Placeholder until LC-03: today the entrypoint starts them, so check their processes and ports directly.
-# With the supervisor this becomes its status (HQ activity).
-svc=$(dc exec -T bothq sh -c '
-  ps -eo args | grep -q "[n]ode dist/server.js" && echo "buildflow:proc"
-  ps -eo args | grep -q "[t]sx/dist/preflight" && echo "homeservice:proc"
-  ps -eo args | grep -q "[w]orkerd serve" && echo "codemode:proc"
-  curl -fsS -m 5 http://127.0.0.1:3320/health | grep -q "\"redis\":true" && echo "buildflow:health"
-  curl -fsS -m 5 -o /dev/null http://127.0.0.1:3410/ && echo "homeservice:http"
-  [ "$(curl -sS -m 5 -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8792/types -d "{}")" = 401 ] && echo "codemode:http"
-' 2>/dev/null)
-for s in buildflow homeservice codemode; do
-  case "$svc" in *"$s:proc"*) ;; *) red "services: $s process is not running"; continue;; esac
-  echo "$svc" | grep -q "^$s:\(health\|http\)$" && green "services: $s running and answering (entrypoint; LC-03 supervisor pending)" || red "services: $s runs but does not answer"
-done
+# ---------- 7. supervised services (LC-03) ----------
+c=$(code "$URL/api/health/services")
+if [ "$c" = 200 ] && [ "$(jsonget 'd.supervised' < "$WORK/body")" = true ]; then
+  green "services: /api/health/services 200 ($(jsonget "d.services.map(s=>s.name+' '+s.state).join(', ')" < "$WORK/body"))"
+elif [ "$c" = 200 ]; then red "services: nothing is supervised (SERVICES missing from /data/config.json)"
+else red "services: /api/health/services answered $c: $(jsonget "d.services.filter(s=>!s.ok).map(s=>s.name+' '+s.state).join(', ')" < "$WORK/body")"; fi
+c=$(code -b "$JAR" "$URL/api/services")
+if [ "$c" = 200 ]; then
+  green "services: owner view $(jsonget "(d.services||d).map(s=>s.name+' restarts '+(s.restarts??0)).join(', ')" < "$WORK/body")"
+elif [ "$c" = 403 ]; then yellow "services: $EMAIL is not the computer's owner, so the owner-only /api/services was not read"
+else red "services: /api/services answered $c"; fi
 [ "$(dc exec -T redis redis-cli ping 2>/dev/null | tr -d '\r')" = PONG ] && green "services: redis PONG ($(dc exec -T redis redis-cli config get appendonly | tr -d '\r' | tail -1 | sed 's/^/appendonly /'))" || red "services: redis not answering"
 if dc ps --services --status running 2>/dev/null | grep -qx hermes; then
   dc exec -T bothq curl -fsS -m 5 http://hermes:8642/health >/dev/null 2>&1 && green "services: hermes gateway healthy" || red "services: hermes is running but not healthy"
