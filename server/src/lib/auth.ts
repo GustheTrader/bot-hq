@@ -35,14 +35,29 @@ export function userFromToken(t: string | undefined): User | null {
   return { id: r.workspace_id ?? r.id, email: r.email, name: r.name, avatarUrl: r.avatar_url, actorId: r.id, workspaceOwner: r.workspace_id ? r.owner_name : null };
 }
 
-export function userFromCookieHeader(cookieHeader: string | undefined): User | null {
+/** The session token a Cookie header carries, or null (missing or malformed). */
+export function sessionTokenFromCookieHeader(cookieHeader: string | undefined): string | null {
   const m = cookieHeader?.split(/;\s*/).find((p) => p.startsWith(`${COOKIE}=`));
-  if (!m) return userFromToken(undefined);
+  if (!m) return null;
   // A malformed value (e.g. "grokbot_session=%") makes decodeURIComponent throw; in the VNC upgrade
   // listener that was an uncaught exception that took the whole server down. Treat it as signed out.
-  let token: string;
-  try { token = decodeURIComponent(m.slice(COOKIE.length + 1)); } catch { return null; }
-  return userFromToken(token);
+  try { return decodeURIComponent(m.slice(COOKIE.length + 1)) || null; } catch { return null; }
+}
+
+export function userFromCookieHeader(cookieHeader: string | undefined): User | null {
+  return userFromToken(sessionTokenFromCookieHeader(cookieHeader) ?? undefined);
+}
+
+/**
+ * A stable, non-secret name for a session: lets another host's cookie (app-hosts.ts) say which Bot HQ session it came
+ * from, so signing out there ends it too, without ever carrying the session token itself.
+ */
+export const sessionRef = (token: string) => crypto.createHash('sha256').update(`session-ref:${token}`).digest('base64url').slice(0, 32);
+
+/** Whether the session `ref` names is still signed in for that account (not signed out, not expired). */
+export function sessionRefAlive(userId: string, ref: string): boolean {
+  const rows = db.prepare('SELECT token FROM auth_sessions WHERE user_id=? AND expires_at>?').all(userId, now()) as { token: string }[];
+  return rows.some((r) => sessionRef(r.token) === ref);
 }
 
 export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {

@@ -68,16 +68,18 @@ stay in the server user's home, as each CLI expects; a container that wants them
 
 ### Paths on the bots' computer
 
-The Library, Chrome profiles and desk scripts are on the bots' computer. With `COMPUTER_PROVIDER=orgo` (and no
-`HQ_LOCAL=1`) that is a remote Orgo machine reached through its API, which knows nothing of this server's `DATA_DIR`,
-so these stay `/root/grokbot/files`, `/root/grokbot/profiles` and `/opt/hq` there. Only when the computer is this
-machine (`COMPUTER_PROVIDER=local` or `HQ_LOCAL=1`) do they follow `DATA_DIR` (`profile.boxPaths(env.localBox)`).
-Then `desk.ts` installs a `paths.json` beside the desk scripts and `hqlib.py` reads it; in the default layout no
-`paths.json` is installed.
+The Library, Chrome profiles and desk scripts are on the bots' computer. When that is a remote machine reached
+through an API (`COMPUTER_PROVIDER=orgo` without `HQ_LOCAL=1`, or `agent37`), it knows nothing of this server's
+`DATA_DIR`: the Library and profiles are under the box root (`env.boxRoot`: `/root/grokbot`, Agent37's persistent
+volume `$AGENT37_HOME/grokbot`, or `BOX_ROOT`) and the desk stays at `/opt/hq`. Only when the computer is this
+machine (`COMPUTER_PROVIDER=local` or `HQ_LOCAL=1`) and `DATA_DIR` is set do they follow `DATA_DIR`. Every caller
+reads `env.onBox` (computed once by `profile.boxPaths`). Then `desk.ts` installs a `paths.json` beside the desk
+scripts and `hqlib.py` reads it; in the default layout no `paths.json` is installed.
 
-ACP harness turns (Codex, Claude Code, Pi) run on this server, not on the bots' computer, so their working folders
-(`<files>/<botId>`, homes in `<files>/.homes`) always follow this server's profile: `$DATA_DIR/files` with
-`DATA_DIR`, even when the bots' computer is a remote Orgo machine.
+ACP harness turns (Codex, Claude Code, Pi) run on this server, not on the bots' computer. When this machine is the
+bots' computer their working folders (`<files>/<botId>`, homes in `<files>/.homes`) are the bots' Library
+(`env.onBox.files`). Otherwise they are on this server's disk: `$DATA_DIR/files` with `DATA_DIR`, else
+`~/grokbot/files` in this server's own home.
 
 ## What changes with DATA_DIR
 
@@ -92,9 +94,10 @@ starts with nothing else:
 - `XAI_API_KEY`, `COMPOSIO_API_KEY`: optional (also as `NAME_FILE`). Without xAI, `x_search` answers that it is not
   set up and voice uses OpenAI when `OPENAI_API_KEY` is set. Without Composio, connected apps, Google sign-in and
   event routines answer "Connected apps are not set up on this server: COMPOSIO_API_KEY is missing."
-- `COMPUTER_PROVIDER`: defaults to `local` (this machine), because Orgo needs a key. `orgo` must be chosen
-  explicitly, and then still requires `ORGO_API_KEY`. Any value other than `local` or `orgo` (in any case) stops
-  the server, so a typo never runs the bots' commands on this machine by accident.
+- `COMPUTER_PROVIDER`: defaults to `local` (this machine), because Orgo needs a key. `orgo` or `agent37` must be
+  chosen explicitly, and then still require `ORGO_API_KEY` or `AGENT37_API_KEY`. Any other value (in any case)
+  stops the server, so a typo never runs the bots' commands on this machine by accident. Without `DATA_DIR` the
+  value is read in any case too: `local`, `agent37`, anything else Orgo.
 
 ## Moving an existing install
 
@@ -122,6 +125,10 @@ where each app is its own Zo service reached by `BUILDFLOW_URL` / `HOMESERVICE_U
 `SERVICES` is a list (or an object keyed by name). In `config.json` it is plain JSON; in the environment it is the
 same JSON as a string. A mistake in it stops the server with a message that says what is wrong.
 
+The cloud image ships this as `deploy/cloud/config.cloud.json` and copies it to `/data/config.json` on first start
+(Home Service runs under `tsx`: its `server.ts` imports `./server/*.js`, which plain `node` type stripping cannot
+resolve to the `.ts` files). Shortened:
+
 ```json
 {
   "MODE": "cloud",
@@ -130,11 +137,12 @@ same JSON as a string. A mistake in it stops the server with a message that says
     { "name": "buildflow", "label": "Build-flow",
       "cmd": "node", "args": ["dist/server.js"], "cwd": "/app/buildflow/backend",
       "env": { "PORT": 3320, "REDIS_HOST": "redis", "REDIS_PORT": 6379, "STORAGE_PATH": "${DATA_DIR}/buildflow",
-               "FRONTEND_DIST": "/app/buildflow/frontend/dist", "FIELD_DIST": "/app/buildflow/field/dist" },
+               "FRONTEND_DIST": "/app/buildflow/web", "FIELD_DIST": "/app/buildflow/field" },
       "envFiles": ["${DATA_DIR}/secrets/buildflow.env"],
       "health": { "http": "http://127.0.0.1:3320/health" },
       "exports": { "BUILDFLOW_URL": "http://127.0.0.1:3320" } },
-    { "name": "homeservice", "label": "Home Service", "cmd": "node", "args": ["server.ts"], "cwd": "/app/homeservice",
+    { "name": "homeservice", "label": "Home Service", "cmd": "/app/homeservice/node_modules/.bin/tsx", "args": ["server.ts"],
+      "cwd": "/app/homeservice",
       "envFiles": ["${DATA_DIR}/secrets/homeservice.env"], "env": { "PORT": 3410 },
       "health": { "http": "http://127.0.0.1:3410/" }, "exports": { "HOMESERVICE_URL": "http://127.0.0.1:3410" } },
     { "name": "codemode", "label": "Code Mode", "cmd": "/app/codemode/node_modules/.bin/wrangler",

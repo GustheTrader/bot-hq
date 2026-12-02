@@ -81,8 +81,11 @@ const PUBLIC = /^\/(assets\/|portal\/|api\/v1\/portal\/|media\/|favicon|use\.txt
 const DROP_REQ = new Set(['host', 'cookie', 'authorization', 'x-api-key', 'x-actor', 'connection', 'content-length', 'accept-encoding']);
 const DROP_RES = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie']);
 
+/** How an app on its own origin (app-hosts.ts) may be framed: only by Bot HQ's page. */
+export interface ForwardOpts { frameAncestors?: string }
+
 /** Sends the request on to an app on this computer as `path` and returns its answer (cookies stay behind; redirects are passed on as they are). */
-export async function forwardTo(c: Context, base: string, path: string, headers: Headers, prefix: string, name: string): Promise<Response> {
+export async function forwardTo(c: Context, base: string, path: string, headers: Headers, prefix: string, name: string, opts: ForwardOpts = {}): Promise<Response> {
   const url = new URL(c.req.url);
   const method = c.req.method;
   let r: Response;
@@ -99,24 +102,33 @@ export async function forwardTo(c: Context, base: string, path: string, headers:
   r.headers.forEach((v, k) => { if (!DROP_RES.has(k.toLowerCase())) out.set(k, v); });
   const loc = out.get('location');
   if (prefix && loc?.startsWith('/')) out.set('location', `${prefix}${loc}`);
+  if (opts.frameAncestors) {
+    // On its own origin the app is framed by Bot HQ's page: allow exactly that origin, nothing else.
+    out.delete('x-frame-options');
+    const csp = (out.get('content-security-policy') ?? '').split(';').map((d) => d.trim()).filter((d) => d && !/^frame-ancestors\b/i.test(d));
+    out.set('content-security-policy', [...csp, `frame-ancestors ${opts.frameAncestors}`].join('; '));
+  }
   return new Response(r.body, { status: r.status, headers: out });
 }
 
-export async function proxyBuildflow(c: Context): Promise<Response> {
+/** Who is asking, when the request did not come through Bot HQ's own address (see app-hosts.ts). */
+export interface ProxyVia { user: { name: string; email: string } | null; home: string; frameAncestors: string }
+
+export async function proxyBuildflow(c: Context, via?: ProxyVia): Promise<Response> {
   if (!buildflowEnabled()) return c.json({ error: 'Build-flow is not connected.' }, 404);
   const url = new URL(c.req.url);
   const path = url.pathname.replace(/^\/buildflow/, '') || '/';
   const headers = new Headers();
   c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
   if (!PUBLIC.test(path)) {
-    const user = userFromCookieHeader(c.req.header('cookie'));
+    const user = via ? via.user : userFromCookieHeader(c.req.header('cookie'));
     // No redirect: behind Vercel's rewrite a relative Location comes back as Zo's address. A page with a link
     // back to Bot HQ (relative, so it stays on whichever address the person used) works everywhere.
-    if (!user) return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(SIGN_IN_FIRST, 401);
+    if (!user) return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(via ? SIGN_IN_FIRST.replace('href="/"', `href="${via.home}"`) : SIGN_IN_FIRST, 401);
     headers.set('x-api-key', serviceKey());
     headers.set('x-actor', `${user.name} <${user.email}>`.slice(0, 120));
   }
-  return forwardTo(c, buildflowUrl(), path, headers, '/buildflow', 'Build-flow');
+  return forwardTo(c, buildflowUrl(), path, headers, '/buildflow', 'Build-flow', via ? { frameAncestors: via.frameAncestors } : {});
 }
 
 // ---------- /field/* : the crew's phone app ----------
