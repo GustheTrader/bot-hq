@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { env } from './env.js';
+import { movedDataNotice } from './profile.js';
 import { startActivityFile } from './activity.js';
 import { api } from './routes.js';
 import { attachVncRelay } from './vnc.js';
@@ -99,6 +100,11 @@ const webDist = path.resolve(new URL('.', import.meta.url).pathname, '../../web/
 if (fs.existsSync(webDist)) {
   app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDist) }));
   app.get('*', (c) => c.html(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8')));
+}
+
+{
+  const notice = movedDataNotice(env.localBox);
+  if (notice) console.warn(`[profile] ${notice}`);
 }
 
 const server = serve({ fetch: app.fetch, port: env.port, hostname: process.env.HOST || undefined }, (info) => console.log(`[grokbot] server on http://localhost:${info.port}`));
