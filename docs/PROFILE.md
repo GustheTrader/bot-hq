@@ -131,18 +131,19 @@ Local mode, where Bot HQ starts Redis itself:
 
 | Key | Meaning |
 | --- | --- |
-| `name` | Lowercase id (`a-z0-9_-`), unique. Its log is `$DATA_DIR/services/<name>.log`. |
+| `name` | Lowercase id: a letter, then up to 31 of `a-z0-9_-` (so at most 32 characters, never a leading digit, `-` or `_`). Unique. Its log is `$DATA_DIR/services/<name>.log`. |
 | `label` | Shown in HQ activity. Default: the name. |
 | `cmd`, `args`, `cwd` | What to run. Without `cmd` the service is **watched only** (something else runs it, e.g. Redis in its own compose container). |
 | `env` | The child's environment. It starts from `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `NODE_ENV`, `TMPDIR`, `SHELL` only, so none of Bot HQ's own secrets reach it; `"inheritEnv": true` passes Bot HQ's whole environment instead. |
 | `envFiles` | dotenv files read at every start (keys for the child, kept out of `config.json`); `env` wins over them. |
 | `health` | Exactly one of `http` (URL, any 2xx), `tcp` (`host:port` accepts a connection) or `redis` (`host:port` answers `PING` with `+PONG`, or `-NOAUTH` when a password is set). Optional: `everyMs` (5000), `timeoutMs` (3000), `failures` (3), `startupMs` (60000). |
-| `exports` | Variables Bot HQ reads to reach the service (`BUILDFLOW_URL`, `HOMESERVICE_URL`, `CODEMODE_URL`). Set when the profile loads, only where not already set. |
-| `stopGraceMs` | Time between SIGTERM and SIGKILL when stopping (5000). |
+| `exports` | Variables Bot HQ reads to reach the service (`BUILDFLOW_URL`, `HOMESERVICE_URL`, `CODEMODE_URL`). Set when the profile loads, only where not already set; a variable set to empty on purpose (`BUILDFLOW_URL=` turns Build-flow off) counts as set. |
+| `stopGraceMs` | Time between SIGTERM and SIGKILL when stopping (5000). Also kept in `state.json`, so the watchdog and the next start give a leftover the same time. On SIGTERM Bot HQ waits at least 15 s, and 5 s past the longest `stopGraceMs`, before it exits regardless. |
 | `enabled` | `false` keeps an entry in the file without running it. |
 
 `${NAME}` in any string is taken from the environment (after `config.json` is applied), e.g. `${DATA_DIR}`; an unset
-name is an error, never an empty string.
+name is an error, never an empty string. A relative `DATA_DIR` is made absolute first, so a child never resolves it
+from its own `cwd`.
 
 What the supervisor does:
 
@@ -171,8 +172,10 @@ Where to see it:
   restarting / down, uptime, restarts and the reason for the last one, a Restart button for the ones Bot HQ runs,
   and the latest restarts and failures. It updates on the server's `services` event.
 - `GET /api/services`: the same as JSON, owner only (403 for anyone else, including team members in the owner's
-  workspace). `POST /api/services/<name>/restart` restarts one, owner only.
-- `GET /api/health/services` (public, names and states only, LC-04): `200 {"ok":true,...}` when every service is up
+  workspace). `POST /api/services/<name>/restart` restarts one, owner only; it answers once the old process is
+  stopped (up to its `stopGraceMs`). A restart asked for while a health restart is still stopping the service waits
+  for that stop and then starts it once.
+- `GET /api/health/services` (public, names and states only, never error text, LC-04): `200 {"ok":true,...}` when every service is up
   or none are supervised, `503` otherwise. For a container health check or a monitor.
 
 ## Running with a data folder
