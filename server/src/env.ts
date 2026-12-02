@@ -98,6 +98,16 @@ export const env = {
   /** The files endpoints (`/v1/files/...`) ship on agent templates, not on `agent37-base`. Off = read over exec. */
   agent37FilesApi: process.env.AGENT37_FILES_API === '1',
   /**
+   * Per-account boxes: every account (client) works on an Agent37 sandbox of its own (boxes.ts). With
+   * AGENT37_PROVISION=1 an account that has none gets one created in this server's Agent37 workspace the first time
+   * it needs it; otherwise the computer's owner assigns one. AGENT37_COMPUTER_ID stays the owner's own box.
+   */
+  agent37Provision: process.env.AGENT37_PROVISION === '1',
+  /** What a new account box is made from (an Agent37 template name). */
+  agent37Template: process.env.AGENT37_TEMPLATE || 'agent37-base',
+  /** New account boxes sleep after this many idle seconds (any command wakes them); 0 = never sleep. */
+  agent37IdleSeconds: (() => { const raw = (process.env.AGENT37_IDLE_SECONDS ?? '').trim(); const n = Number(raw || 900); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 900; })(),
+  /**
    * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
    * persistent volume, or every bot's files vanish when the instance stops.
    */
