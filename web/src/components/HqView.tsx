@@ -9,6 +9,7 @@ import { api } from '../lib/api';
 import { LiveSignal } from './LiveSignal';
 import { ProjectBoard } from './gnoesis/ProjectBoard';
 import { BoardRoutines } from './gnoesis/BoardRoutines';
+import { ServicesPanel } from './ServicesPanel';
 
 export type Tier = 'needs' | 'working' | 'idle';
 
@@ -95,7 +96,7 @@ export function ActiveCard({ bot, live, tier }: { bot: Bot; live: LiveState; tie
 /**
  * HQ activity board: every bot at a glance. Bots that need the person come first, then bots that are
  * working (with their live reasoning line and timer), then a quiet list of the idle ones. Click a card to
- * open that bot's chat. The project board (kanban) sits below the lists.
+ * open that bot's chat. For the computer's owner, the supervised services follow. The project board (kanban) sits below.
  */
 export function HqView() {
   const bots = useStore((s) => s.bots);
@@ -161,6 +162,8 @@ export function HqView() {
               </div>
             </section>
           )}
+          {/* The apps this server runs or watches: owner only, and only when SERVICES is set. */}
+          <ServicesPanel />
         </div>
         {/* The project board, under the bots: what they are doing now, then the work queued, in progress and waiting for review. */}
         <section className="hq-board" aria-label="Project board">

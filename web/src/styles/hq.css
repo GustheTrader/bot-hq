@@ -77,3 +77,25 @@
 .hq-idle__row:hover { background: var(--color-bg-hover); }
 .hq-idle__name { flex: 1 1 0; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hq-idle__when { font-size: 12px; color: var(--color-text-tertiary); white-space: nowrap; }
+
+/* Services (supervised children: Build-flow, Home Service, Code Mode, Redis), owner only. */
+.hq-services__pill { padding: 0 8px; border-radius: 999px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--color-text-secondary); background: var(--color-bg-hover); }
+.hq-services__pill.is-ok { color: var(--color-success-text); background: var(--color-success-bg); }
+.hq-services__pill.is-bad { color: var(--color-danger-text); background: var(--color-danger-bg); }
+.hq-services__pill.is-busy { color: var(--color-warn-text); background: var(--color-warn-bg); }
+.hq-services__row { display: flex; align-items: center; gap: 10px; padding: 8px 14px; color: var(--color-text-primary); }
+.hq-services__row + .hq-services__row { border-top: 0.5px solid var(--color-border-tertiary); }
+.hq-services__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-tertiary); }
+.hq-services__dot.is-ok { background: var(--color-success); }
+.hq-services__dot.is-busy { background: var(--color-warn); }
+.hq-services__dot.is-bad { background: var(--color-danger); }
+.hq-services__body { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
+.hq-services__name { font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hq-services__line { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hq-services__restart { flex: none; padding: 2px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; color: var(--color-text-secondary); border: 0.5px solid var(--color-border-tertiary); cursor: pointer; }
+.hq-services__restart:hover:not(:disabled) { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.hq-services__restart:disabled { opacity: 0.5; cursor: default; }
+.hq-services__error { margin: 0 0 8px; padding: 0 12px; font-size: 12px; color: var(--color-danger-text); }
+.hq-services__events { margin: 8px 0 0; padding: 0 12px; list-style: none; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
+.hq-services__when { display: inline-block; min-width: 32px; }
+.hq-services { margin-top: 20px; }
