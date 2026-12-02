@@ -140,6 +140,9 @@ test('paths on a remote (Orgo) computer stay today\'s; only a local box follows 
   assert.deepEqual(P.boxPaths(false, legacy), zo);
   assert.deepEqual(P.boxPaths(true, legacy), zo, 'legacy + local box (Zo today)');
   assert.deepEqual(P.boxPaths(false, data), zo, 'the remote computer does not know this server\'s DATA_DIR');
+  const a37 = { ...zo, files: '/home/node/grokbot/files', profiles: '/home/node/grokbot/profiles' };
+  assert.deepEqual(P.boxPaths(false, legacy, '/home/node/grokbot'), a37, 'Agent37: the box root, desk unchanged');
+  assert.deepEqual(P.boxPaths(false, data, '/home/node/grokbot'), a37, 'Agent37 ignores the DATA_DIR of this server');
   assert.deepEqual(P.boxPaths(true, data), { files: path.join(d, 'files'), profiles: path.join(d, 'profiles'), desk: path.join(d, 'desk'), deskLogs: path.join(d, 'desk', 'logs') });
 });
 
@@ -379,17 +382,17 @@ test('.env.example leaves SESSION_SECRET and COMPUTER_PROVIDER unset', () => {
   assert.doesNotMatch(text, /^COMPUTER_PROVIDER=/m);
 });
 
-test('COMPUTER_PROVIDER: legacy exactly as before; with DATA_DIR an unknown value refuses to start', () => {
-  for (const [v, want] of [[undefined, 'orgo'], ['local', 'local'], ['orgo', 'orgo'], ['Local', 'orgo'], ['anything', 'orgo']] as const) {
+test('COMPUTER_PROVIDER: legacy as on main (any case, agent37); with DATA_DIR an unknown value refuses to start', () => {
+  for (const [v, want] of [[undefined, 'orgo'], ['local', 'local'], ['orgo', 'orgo'], ['Local', 'local'], [' agent37 ', 'agent37'], ['anything', 'orgo']] as const) {
     assert.equal(P.parseComputerProvider(v, true), want, `legacy ${v}`);
   }
-  for (const [v, want] of [[undefined, 'local'], ['', 'local'], ['local', 'local'], ['orgo', 'orgo'], [' Orgo ', 'orgo'], ['LOCAL', 'local']] as const) {
+  for (const [v, want] of [[undefined, 'local'], ['', 'local'], ['local', 'local'], ['orgo', 'orgo'], [' Orgo ', 'orgo'], ['LOCAL', 'local'], ['Agent37', 'agent37']] as const) {
     assert.equal(P.parseComputerProvider(v, false), want, `data dir ${v}`);
   }
-  assert.throws(() => P.parseComputerProvider('orgoo', false), /COMPUTER_PROVIDER must be "local" or "orgo", not "orgoo"/);
+  assert.throws(() => P.parseComputerProvider('orgoo', false), /COMPUTER_PROVIDER must be "local", "orgo" or "agent37", not "orgoo"/);
   const r = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPUTER_PROVIDER: 'lokal' }, `await import(src + 'env.ts'); console.log('RESULT {}');`);
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /COMPUTER_PROVIDER must be "local" or "orgo", not "lokal"/);
+  assert.match(r.stderr, /COMPUTER_PROVIDER must be "local", "orgo" or "agent37", not "lokal"/);
 });
 
 test('/computer/profile reports the paths in use, overrides included', () => {
@@ -425,9 +428,13 @@ console.log('RESULT ' + JSON.stringify({ root: H.LIB_ROOT, localBox: env.localBo
   const remote = probe({ DATA_DIR: d, HOME: tmp(), COMPUTER_PROVIDER: 'orgo', ORGO_API_KEY: 'k' }, body);
   assert.equal(remote.status, 0, remote.stderr);
   assert.deepEqual(remote.out, { root: path.join(d, 'files'), localBox: false });
-  const legacy = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', ORGO_API_KEY: 'k', DB_PATH: path.join(tmp(), 'g.db') }, body);
+  const home = tmp();
+  const legacy = probe({ HOME: home, XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', ORGO_API_KEY: 'k', DB_PATH: path.join(tmp(), 'g.db') }, body);
   assert.equal(legacy.status, 0, legacy.stderr);
-  assert.deepEqual(legacy.out, { root: '/root/grokbot/files', localBox: false }, 'without DATA_DIR exactly as before');
+  assert.deepEqual(legacy.out, { root: path.join(home, 'grokbot/files'), localBox: false }, 'without DATA_DIR as on main: the home folder of this server');
+  const local = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', COMPUTER_PROVIDER: 'local', DB_PATH: path.join(tmp(), 'g.db') }, body);
+  assert.equal(local.status, 0, local.stderr);
+  assert.deepEqual(local.out, { root: '/root/grokbot/files', localBox: true }, 'Zo today: the Library on the local box');
 });
 
 test('without COMPOSIO_API_KEY the prompt offers no Composio tools; with it the text is unchanged', async () => {

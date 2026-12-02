@@ -1,0 +1,19 @@
+{
+  // Type check only: `npm run typecheck` here (CI runs the same `tsc -p codemode/tsconfig.json` with the TypeScript
+  // pinned in this package's devDependencies, not whichever one the root install hoists).
+  // Wrangler bundles src/index.ts itself; this file does not change the deployed Worker.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM"],
+    // No automatic @types: without this, the repo root's @types/node leaks in and Node globals such as
+    // `process` type-check here. Add a Workers type package here if the Worker ever needs one.
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true
+  },
+  "include": ["src"]
+}

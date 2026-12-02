@@ -8,11 +8,12 @@ import { displayFor } from './box.js';
 import { cdpUrlFor, screenFor } from './computer.js';
 import { db } from './db.js';
 import { env } from './env.js';
-import { boxPaths, profile } from './profile.js';
+import { profile } from './profile.js';
 import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
+import { linkEngineSignIns, onSignInChange } from './user-models.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -168,7 +169,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     }
   }
 
-  const cwd = env.localBox ? `${boxPaths(true).files}/${botId}` : path.join(home, 'workspace');
+  const cwd = env.localBox ? `${env.onBox.files}/${botId}` : path.join(home, 'workspace');
   fs.mkdirSync(cwd, { recursive: true });
 
   // A bot of an account that does not own the computer starts clean: the free open-weight model only, and none of
@@ -364,7 +365,7 @@ async function startGateway(botId: string): Promise<void> {
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
   const ownHome = ownsComputer(b.user_id) ? null : path.join(home, 'home');
-  if (ownHome) useAccountGithub(ownHome, b.user_id);
+  if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
   const log = fs.openSync(path.join(home, 'logs', 'gateway.out.log'), 'a');
   const child = spawn(env.hermesBin, ['gateway', 'run', '--no-supervise'], {
     cwd: home,
@@ -478,6 +479,21 @@ export function stopOwnScreen(botId: string): Promise<void> {
 export function provisionEngine(botId: string) {
   if (engineKind(botId) === 'managed') ensureManaged(botId).catch(() => {});
 }
+
+/**
+ * An account's own sign-ins changed (user-models.ts): restart each of its managed engines so writeHome links the new
+ * ones (Hermes reads them as it starts). The restart takes its place in the bot's own queue, so a turn already
+ * running finishes first and one queued after it waits for the restart: no turn is ever cut off.
+ */
+async function refreshAccountEngines(userId: string) {
+  const { runInBotQueue } = await import('./agent/loop.js');
+  const ids = (db.prepare('SELECT id FROM bots WHERE user_id=?').all(userId) as { id: string }[]).map((b) => b.id)
+    .filter((id) => engineKind(id) === 'managed' && fs.existsSync(homeFor(id)));
+  for (const id of ids) {
+    runInBotQueue(id, () => restartEngine(id)).catch((e) => console.warn('[engine] restart after a sign-in change failed', id, e?.message ?? e));
+  }
+}
+onSignInChange((userId) => { void refreshAccountEngines(userId); });
 
 export async function restartEngine(botId: string): Promise<void> {
   if (engineKind(botId) !== 'managed') return;

@@ -1,5 +1,5 @@
 // First: fills process.env from config.json before anything below reads it (see profile.ts).
-import { EXAMPLE_SESSION_SECRET, parseComputerProvider, persistentSecret, profile } from './profile.js';
+import { EXAMPLE_SESSION_SECRET, ZO_BOX_ROOT, boxPaths, parseComputerProvider, persistentSecret, profile } from './profile.js';
 import fs from 'node:fs';
 
 function req(name: string): string {
@@ -33,11 +33,22 @@ function optionalSecret(name: string): string {
 const legacy = profile.legacy;
 
 /**
- * Where the bots' screens come from: an Orgo cloud computer, or this machine itself. Legacy: local only when
- * COMPUTER_PROVIDER=local. DATA_DIR: this machine unless COMPUTER_PROVIDER=orgo (Orgo needs a key, so it is never
- * the silent default of a fresh data folder).
+ * Where the bot's box comes from: an Orgo cloud computer, this machine itself, or an Agent37 sandbox (see
+ * parseComputerProvider). Agent37 boxes have no desktop, so `screens` is false there and the screen routes are off.
  */
 const computerProvider = parseComputerProvider(process.env.COMPUTER_PROVIDER, legacy);
+/** Agent37's persistent volume is mounted at the box's home, never at /root. */
+const agent37Home = process.env.AGENT37_HOME ?? '/home/node';
+/**
+ * This server runs on the bots' computer, so shell commands run locally instead of through a remote API.
+ * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
+ */
+const localBox = computerProvider === 'local' || (process.env.HQ_LOCAL === '1' && computerProvider !== 'agent37');
+/**
+ * Where the bots' Library folders and Hermes homes live on the box (BOX_ROOT). On Agent37 this must sit on the
+ * persistent volume, or every bot's files vanish when the instance stops. A local box with DATA_DIR uses DATA_DIR.
+ */
+const boxRoot = process.env.BOX_ROOT || (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : ZO_BOX_ROOT);
 
 /** DATA_DIR mode: SESSION_SECRET when given (not the .env.example placeholder), else the generated one. */
 function dataDirSessionSecret(): string {
@@ -72,7 +83,27 @@ export const env = {
   voiceProvider: (process.env.VOICE_PROVIDER ?? 'auto').toLowerCase(),
   composioKey: legacy ? req('COMPOSIO_API_KEY') : optionalSecret('COMPOSIO_API_KEY'),
   computerProvider,
+  /** One screen per bot. Agent37's `agent37-base` is a headless box: no X display, no VNC, no screen viewer. */
+  screens: computerProvider !== 'agent37',
   orgoKey: computerProvider === 'orgo' ? secret('ORGO_API_KEY') : (process.env.ORGO_API_KEY ?? ''),
+  /** Agent37: the one instance every bot shares, and how its sandbox API is reached. */
+  agent37Key: computerProvider === 'agent37' ? secret('AGENT37_API_KEY') : (process.env.AGENT37_API_KEY ?? ''),
+  agent37ComputerId: process.env.AGENT37_COMPUTER_ID ?? '',
+  /**
+   * The unix user exec runs as. Agent37 accepts only `root` or no user at all (the image's default,
+   * `node`, which owns the persistent volume). Empty = omit it, which is the safe choice.
+   */
+  agent37User: process.env.AGENT37_USER ?? '',
+  agent37Home,
+  /** The files endpoints (`/v1/files/...`) ship on agent templates, not on `agent37-base`. Off = read over exec. */
+  agent37FilesApi: process.env.AGENT37_FILES_API === '1',
+  /**
+   * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
+   * persistent volume, or every bot's files vanish when the instance stops.
+   */
+  boxRoot,
+  /** The bots' paths on their computer: Library, Chrome profiles, desk scripts (profile.boxPaths). */
+  onBox: boxPaths(localBox, profile, boxRoot),
   sessionSecret: legacy ? req('SESSION_SECRET') : dataDirSessionSecret(),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? profile.paths.db,
@@ -118,8 +149,11 @@ export const env = {
   // ---- the one shared computer ----
   /** The Orgo computer every bot works on (one screen each). Empty = legacy one-box-per-user mode is not supported. */
   orgoComputerId: process.env.ORGO_COMPUTER_ID || (computerProvider === 'local' ? 'local' : ''),
-  /** This server runs on that computer, so shell commands run locally instead of through Orgo's API. */
-  localBox: process.env.HQ_LOCAL === '1' || computerProvider === 'local',
+  /**
+   * This server runs on that computer, so shell commands run locally instead of through Orgo's API.
+   * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
+   */
+  localBox,
   /** COMPUTER_PROVIDER=local: where the screens keep their VNC password and logs, and their size. */
   localScreensDir: process.env.LOCAL_SCREENS_DIR ?? profile.paths.localScreens,
   localScreenSize: /^\d+x\d+$/.test(process.env.LOCAL_SCREEN_SIZE ?? '') ? process.env.LOCAL_SCREEN_SIZE! : '1440x900',
@@ -129,7 +163,7 @@ export const env = {
    */
   primaryCdpUrl: process.env.PRIMARY_CDP_URL ?? '',
   /** Bot and screen capacity. Orgo limits a Linux computer to four screens. */
-  maxBots: computerProvider === 'local' ? configuredMaxBots : Math.min(configuredMaxBots, 4),
+  maxBots: computerProvider === 'local' ? configuredMaxBots : computerProvider === 'agent37' ? 1 : Math.min(configuredMaxBots, 4),
   /** The free open-weight model a bot of an account that does not own the computer starts on (see computer-owner.ts). */
   freeProvider: (process.env.FREE_PROVIDER ?? 'modal-deepseek').trim(),
   freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash').trim(),

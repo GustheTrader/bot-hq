@@ -16,6 +16,7 @@ import { WikiSection } from './WikiSection';
 import { ModelsSection } from './ModelsSection';
 import { BackupsSection } from './BackupsSection';
 import { GrokPanelSection } from './GrokPanelSection';
+import { MySignIns } from './MySignIns';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -274,14 +275,15 @@ function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
 }
 
 function SubscriptionsSection() {
-  const [data, setData] = useState<{ subscriptions: Subscription[]; local: boolean } | null>(null);
+  const [data, setData] = useState<{ subscriptions: Subscription[]; local: boolean; own?: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => { setFailed(false); configApi.subscriptions().then(setData).catch(() => setFailed(true)); }, []);
   useEffect(() => { load(); }, [load]);
 
   return (
     <>
-      <PageHead title="Subscriptions" sub="The model plans and keys on your Bots’ computer, and which agent programs use each one." />
+      <PageHead title="Subscriptions" sub={data?.own ? 'Your own model plans: sign in to Claude, ChatGPT or Grok for your Bots.' : 'The model plans and keys on your Bots’ computer, and which agent programs use each one.'} />
+      {data?.own ? <MySignIns /> : <>
       <ApiKeysSection onChanged={load} />
       <section className="cfg-section">
         <div className="cfg-card">
@@ -313,6 +315,7 @@ function SubscriptionsSection() {
         </div>
         <div className="cfg-field__hint">Hermes here means your main Bot’s agent; other Bots keep their own sign-ins. To sign in or switch accounts, use a Bot’s Engine panel. Plans are read from each program’s own sign-in on the computer; tokens never leave it.</div>
       </section>
+      </>}
     </>
   );
 }
