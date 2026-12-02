@@ -80,7 +80,8 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
   }, [library, query, source]);
 
   const on = new Set(active ?? []);
-  const onSkills = (active ?? []).map((id) => library?.find((s) => s.id === id) ?? ({ id, source: 'zo', name: id, description: '', category: '', missing: !!library } as LibrarySkill & { missing?: boolean }));
+  // Until the library loads, a skill is only its id: no source or description is claimed for it.
+  const onSkills = (active ?? []).map((id) => library?.find((s) => s.id === id) ?? ({ id, source: 'zo', name: id, description: '', category: '', missing: !!library, unknown: !library } as LibrarySkill & { missing?: boolean; unknown?: boolean }));
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const s of library ?? []) c[s.source] = (c[s.source] ?? 0) + 1;
@@ -129,7 +130,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
           <div className="cfg-section__label">On for {bot.name}</div>
           <div className="cfg-card">
             {onSkills.map((s) => (
-              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} on busy={busy.has(s.id)} onToggle={(v) => toggle(s.id, v)} />
+              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} unknown={(s as { unknown?: boolean }).unknown} on busy={busy.has(s.id)} onToggle={(v) => toggle(s.id, v)} />
             ))}
           </div>
         </section>
@@ -162,15 +163,15 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
   );
 }
 
-function SkillRow({ skill, on, busy, disabled, missing, onToggle }: { skill: LibrarySkill; on: boolean; busy?: boolean; disabled?: boolean; missing?: boolean; onToggle: (v: boolean) => void }) {
+function SkillRow({ skill, on, busy, disabled, missing, unknown, onToggle }: { skill: LibrarySkill; on: boolean; busy?: boolean; disabled?: boolean; missing?: boolean; unknown?: boolean; onToggle: (v: boolean) => void }) {
   return (
     <div className="cfg-row">
       <div className="cfg-row__text">
         <div className="cfg-row__title">{skill.name}</div>
         <div className="cfg-row__sub skills-desc" title={skill.description || undefined}>
-          {missing ? 'No longer on the computer. Turn it off to remove it.' : skill.description || 'No description.'}
+          {missing ? 'No longer on the computer. Turn it off to remove it.' : unknown ? 'Details show once the library loads.' : skill.description || 'No description.'}
         </div>
-        {!missing && <div className="skills-meta">{SOURCE_LABEL[skill.source]}{skill.category ? ` · ${skill.category}` : ''}</div>}
+        {!missing && !unknown && <div className="skills-meta">{SOURCE_LABEL[skill.source]}{skill.category ? ` · ${skill.category}` : ''}</div>}
       </div>
       <Switch on={on} onChange={onToggle} disabled={busy || disabled} label={`${on ? 'Turn off' : 'Turn on'} ${skill.name}`} />
     </div>

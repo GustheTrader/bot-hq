@@ -348,10 +348,11 @@ function LibrarySkillsOn({ bot }: { bot: Bot }) {
     let alive = true;
     setNames(null);
     setFailed(false);
+    // Both requests at once; names come from the library, and without it the ids still say what is on.
+    const library = configApi.skillLibrary().catch(() => null);
     configApi.botLibrarySkills(bot.id)
       .then(async (a) => {
-        // Names come from the library; without it, the ids still say what is on.
-        const lib = await configApi.skillLibrary().catch(() => null);
+        const lib = await library;
         if (alive) setNames(a.active.map((id) => lib?.skills.find((s) => s.id === id)?.name ?? id));
       })
       .catch(() => { if (alive) setFailed(true); });

@@ -75,8 +75,9 @@ configApi.post('/bots/:id/library-skills', async (c) => {
   const body: unknown = await c.req.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'expected { skillId, on }' }, 400);
   const { skillId, on } = body as { skillId?: unknown; on?: unknown };
+  if (typeof on !== 'boolean') return c.json({ error: 'on must be true or false' }, 400);
   try {
-    const active = setSkillActive(b.id, skillId, on !== false);
+    const active = setSkillActive(b.id, skillId, on);
     return c.json({ active, max: MAX_ACTIVE_SKILLS });
   } catch (e: any) {
     if (e instanceof SkillError) return c.json({ error: e.message }, e.status);
