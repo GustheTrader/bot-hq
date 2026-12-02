@@ -44,7 +44,7 @@ Evaluation of [agent37.com](https://www.agent37.com/docs) as the box behind Bot 
 | Credential | Header | Does |
 |---|---|---|
 | workspace key `sk_live_…` | `Authorization: Bearer` | every `/v1` control call |
-| workspace key `sk_live_…` (`AGENT37_API_KEY`) | `X-Agent37-Key` | data plane: `sandbox.agent37.app` exec and `{id}.agent37.app` instance URLs. Bot HQ sends this key in both headers |
+| workspace key `sk_live_…` (`AGENT37_API_KEY`) | `X-Agent37-Key` | data plane: `sandbox.agent37.app` exec and `{id}.agent37.app` instance URLs. Bot HQ sends it as both `X-Agent37-Key` and `Bearer` on exec and control calls; files API calls send only `X-Agent37-Key` |
 | per-instance `AGENT37_MANAGED_TOKEN` | `X-Agent37-Key` / `Bearer` | managed services from inside the box (e.g. the model router); Bot HQ does not use it |
 
 **Three URL shapes, all derivable from the id:**

@@ -104,10 +104,12 @@ export const box = {
         catch (e) { if (e instanceof Agent37Error && e.status === 404) return null; throw e; }
       }
       // Over exec the output is capped: a cut-off base64 would decode to a short file with no error, so refuse it.
-      const r = await agent37.exec(env.agent37ComputerId, `[ -f ${q(file)} ] && base64 -w0 ${q(file)} || echo __missing__`, { timeoutSec: 60 });
+      // Missing is its own answer; an empty file is empty output; a failed read (e.g. permission denied) is an error.
+      const r = await agent37.exec(env.agent37ComputerId, `if [ -f ${q(file)} ]; then base64 -w0 ${q(file)}; else echo __missing__; fi`, { timeoutSec: 60 });
       if (r.truncated) throw new Error(`${file} is too large to read over exec; on an agent template set AGENT37_FILES_API=1`);
       const out = r.output.trim();
-      if (!out || out.endsWith('__missing__')) return null;
+      if (r.exit_code === 0 && out === '__missing__') return null;
+      if (r.exit_code !== 0) throw new Error(`could not read ${file}: ${out.slice(0, 200)}`);
       return Buffer.from(out, 'base64');
     }
     const r = await box.bash(`[ -f ${q(file)} ] && base64 -w0 ${q(file)} || echo __missing__`, 60);

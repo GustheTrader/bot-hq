@@ -359,10 +359,12 @@ configApi.get('/bots/:id/files/raw', async (c) => {
   if (!rel) return c.json({ error: 'bad path' }, 400);
   const root = `${LIB_ROOT}/${b.id}`;
   if (remote) {
+    try {
     // Follow links on the box too, so a link inside the library cannot point outside it.
     const q = box.quote;
     const where = await box.bash(`f=$(realpath -e -- ${q(`${root}/${rel}`)}) && r=$(realpath -e -- ${q(root)}) && case "$f" in "$r"/*) [ -f "$f" ] && printf %s "$f";; esac`, 30);
-    const real = where.exit_code === 0 ? where.output.trim() : '';
+    // printf %s prints the path exactly: no trim, so names with leading or trailing spaces still match.
+    const real = where.exit_code === 0 ? where.output : '';
     const buf = real ? await box.readFile(real) : null;
     if (!buf) return c.json({ error: 'not found' }, 404);
     return new Response(new Uint8Array(buf), { headers: {
@@ -371,6 +373,10 @@ configApi.get('/bots/:id/files/raw', async (c) => {
       'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(rel.split('/').pop()!)}`,
       'x-content-type-options': 'nosniff',
     } });
+    } catch (e: any) {
+      // Too large for exec, or Agent37 unreachable: say so, rather than a bare 500.
+      return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+    }
   }
   let file: string;
   try {

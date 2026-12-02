@@ -41,7 +41,7 @@ after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { 
 
 const { box } = await import('../src/box.js');
 const { agent37 } = await import('../src/agent37.js');
-const { screenFor, refreshComputer } = await import('../src/computer.js');
+const { screenFor, refreshComputer, ensureComputer } = await import('../src/computer.js');
 const { env } = await import('../src/env.js');
 
 const last = () => calls[calls.length - 1];
@@ -168,4 +168,36 @@ test('the box status is read from Agent37 even with no ORGO_COMPUTER_ID', async 
   const s = await refreshComputer('usr_status');
   assert.equal(s.status, 'running');
   assert.doesNotMatch(String((s as any).error ?? ''), /ORGO_COMPUTER_ID/);
+});
+
+test('an empty file reads as empty, a failed read throws, and missing is null', async () => {
+  reply = () => ({ status: 200, body: { exit_code: 0, stdout: '' } });
+  assert.equal((await box.readFile('/home/node/x/empty.txt'))?.length, 0);
+  reply = () => ({ status: 200, body: { exit_code: 1, stdout: '', stderr: 'base64: Permission denied' } });
+  await assert.rejects(() => box.readFile('/home/node/x/secret.txt'), /could not read/);
+  reply = () => ({ status: 200, body: { exit_code: 0, stdout: '__missing__\n' } });
+  assert.equal(await box.readFile('/home/node/x/gone.txt'), null);
+});
+
+test('a stopped box is started, and only marked running once Agent37 says so', async () => {
+  calls.length = 0;
+  let polls = 0;
+  reply = ({ url, init }) => {
+    if (url.endsWith('/start')) return { status: 200, body: { id: 'testbox', status: 'starting' } };
+    if ((init.method ?? 'GET') === 'GET') return { status: 200, body: { id: 'testbox', status: polls++ === 0 ? 'stopped' : 'running' } };
+    return { status: 200, body: {} };
+  };
+  assert.equal(await ensureComputer('usr_status'), 'testbox');
+  assert.ok(calls.some((c) => c.url === 'https://api.agent37.com/v1/instances/testbox/start' && c.init.method === 'POST'), 'start was sent');
+  assert.ok(polls >= 2, 'it polled until running');
+  assert.equal((await refreshComputer('usr_status')).status, 'running');
+});
+
+test('HQ_LOCAL=1 never makes an Agent37 box this server\'s own shell', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '-e', "import('./src/env.ts').then((m) => console.log(JSON.stringify([m.env.computerProvider, m.env.localBox])))"], {
+    env: { ...process.env, COMPUTER_PROVIDER: 'agent37', HQ_LOCAL: '1', AGENT37_API_KEY: 'k' },
+    encoding: 'utf8',
+  });
+  assert.deepEqual(JSON.parse(out.trim().split('\n').pop()!), ['agent37', false]);
 });
