@@ -73,6 +73,24 @@ export interface TemplatePlan {
 export class TemplateError extends Error {}
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * owner/name from what people paste: owner/name itself, or a GitHub link (https://github.com/owner/name, with or
+ * without .git, a trailing slash, a /tree/... path or a query), or git@github.com:owner/name.git. Null when it is none.
+ */
+export function repoName(input: string): string | null {
+  const s = String(input ?? '').trim().replace(/^git@github\.com:/i, '').replace(/^(https?:\/\/)?(www\.)?github\.com\//i, '').replace(/[?#].*$/, '');
+  const [owner, name = ''] = s.split('/');
+  const out = `${owner}/${name.replace(/\.git$/i, '')}`;
+  return REPO.test(out) ? out : null;
+}
+
+/** Checks the repository answer and stores it as owner/name, whatever form it was pasted in. */
+function checkRepo(v: Record<string, string>) {
+  const r = repoName(v.repo);
+  if (!r) throw new TemplateError('Repository must be owner/name, or the repository’s github.com link.');
+  v.repo = r;
+}
 const LABEL = 'software-factory';
 
 const softwareFactory: BotTemplate = {
@@ -86,7 +104,7 @@ const softwareFactory: BotTemplate = {
   defaults: { name: 'Software Factory', label: 'Engineering', avatarColor: 'orange' },
   portrait: 'Android Composer',
   inputs: [
-    { key: 'repo', label: 'Repository', placeholder: 'owner/name', required: true, help: 'The GitHub repository it works in.' },
+    { key: 'repo', label: 'Repository', placeholder: 'owner/name', required: true, help: 'The GitHub repository it works in: owner/name, or paste its github.com link.' },
     { key: 'area', label: 'Product area', placeholder: 'e.g. the checkout flow, or web/src/components/revopt', required: true, help: 'Where it looks for work. A feature, a folder, or both.' },
     { key: 'maxOpen', label: 'Most open pull requests at once', default: '5', help: 'It stops opening new ones while this many are waiting for review.' },
     { key: 'schedule', label: 'When it runs', default: '0 9 * * 1-5', help: 'Cron: minute hour day month weekday. Default is weekdays at 9:00.' },
@@ -122,7 +140,7 @@ At the end of each run, reply with a short list: pull requests opened (with link
     prompt: `Run the software factory for ${v.repo} (area: ${v.area}). First learn from your merged and closed pull requests, then, if fewer than ${v.maxOpen} of yours are open, find the most valuable small improvements and open one pull request for each, with proof. Finish with the short summary.`,
   }),
   validate: (v) => {
-    if (!REPO.test(v.repo)) throw new TemplateError('Repository must look like owner/name.');
+    checkRepo(v);
     const n = Number(v.maxOpen);
     if (!Number.isInteger(n) || n < 1 || n > 20) throw new TemplateError('Most open pull requests must be a whole number from 1 to 20.');
     v.maxOpen = String(n);
@@ -132,7 +150,7 @@ At the end of each run, reply with a short list: pull requests opened (with link
 // ---------- Technical: software roles that work in one GitHub repository through git and gh ----------
 
 const ENG_INPUTS: TemplateInput[] = [
-  { key: 'repo', label: 'Repository', placeholder: 'owner/name', required: true, help: 'The GitHub repository it works in.' },
+  { key: 'repo', label: 'Repository', placeholder: 'owner/name', required: true, help: 'The GitHub repository it works in: owner/name, or paste its github.com link.' },
 ];
 
 const engBase = (v: Record<string, string>, role: string, label: string) => `You are the ${role} for the repository ${v.repo}.
@@ -152,7 +170,7 @@ type EngSpec = Omit<BotTemplate, 'kind' | 'harness' | 'inputs' | 'worksWith' | '
 
 const engTemplate = ({ extraInputs = [], worksWith = ['GitHub'], ...rest }: EngSpec): BotTemplate => ({
   ...rest, kind: 'technical', harness: 'claude-code', worksWith, inputs: [...ENG_INPUTS, ...extraInputs],
-  validate: (v) => { if (!REPO.test(v.repo)) throw new TemplateError('Repository must look like owner/name.'); },
+  validate: checkRepo,
 });
 
 const scheduleInput = (def: string, what: string): TemplateInput => ({ key: 'schedule', label: 'When it runs', default: def, help: `Cron: minute hour day month weekday. Default is ${what}.` });

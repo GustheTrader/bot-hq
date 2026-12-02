@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TEMPLATES, TemplateError, planFromTemplate, publicTemplates } from '../src/bot-templates.js';
+import { TEMPLATES, TemplateError, planFromTemplate, publicTemplates, repoName } from '../src/bot-templates.js';
 
 const answers = { repo: 'acme/shop', area: 'the checkout flow' };
 
@@ -88,4 +88,21 @@ test('a template that needs Build-flow is refused, and shown as missing it, unti
   assert.deepEqual(publicTemplates(BF.available).find((t) => t.id === 'home-dispatch-lead')!.missing, []);
   assert.deepEqual(publicTemplates().find((t) => t.id === 'software-factory')!.missing, []);
   assert.match(planFromTemplate('software-factory', { repo: 'acme/shop', area: 'x' }).bot.instructions, /bot\/software-factory\//);
+});
+
+test('the repository can be pasted as a GitHub link; it is stored as owner/name', () => {
+  for (const pasted of [
+    'pranay123-stack/jeff-grok-bot',
+    'https://github.com/pranay123-stack/jeff-grok-bot',
+    'https://github.com/pranay123-stack/jeff-grok-bot/',
+    'https://github.com/pranay123-stack/jeff-grok-bot.git',
+    'github.com/pranay123-stack/jeff-grok-bot/tree/main/server',
+    'https://www.github.com/pranay123-stack/jeff-grok-bot?tab=readme',
+    'git@github.com:pranay123-stack/jeff-grok-bot.git',
+    '  pranay123-stack/jeff-grok-bot  ',
+  ]) assert.equal(repoName(pasted), 'pranay123-stack/jeff-grok-bot', pasted);
+  for (const bad of ['', 'not a repo', 'https://github.com/only-owner', 'https://gitlab.com/a/b']) assert.equal(repoName(bad), null, bad);
+  const plan = planFromTemplate('software-factory', { repo: 'https://github.com/acme/shop.git', area: 'checkout' });
+  assert.match(plan.bot.instructions, /repository acme\/shop\./);
+  assert.match(planFromTemplate('product-engineer', { repo: 'https://github.com/acme/shop' }).bot.description, /acme\/shop/);
 });
