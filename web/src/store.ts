@@ -197,7 +197,8 @@ export const useStore = create<State>((set, get) => ({
       case 'tasks':
       case 'board':
       case 'memories':
-        // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings).
+      case 'services':
+        // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings) and HQ activity's Services.
         window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));
         return;
       case 'connections':
