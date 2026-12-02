@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyServiceExports, parseServices, ServiceConfigError } from './supervisor.js';
 
 /**
  * The runtime profile: which mode this server runs in and where everything it keeps lives.
@@ -230,6 +231,12 @@ export function resolveProfile(e: Env = process.env, configFile: string | null =
 /** Load the config file into `e`, then resolve. Also creates DATA_DIR and its secrets folder (0700). */
 export function loadProfile(e: Env = process.env): Profile {
   const { file, applied } = applyConfig(e);
+  // Supervised services (SERVICES, off when unset) say where Bot HQ reaches them, e.g. BUILDFLOW_URL: set those
+  // now, before env.ts reads them. A bad SERVICES value refuses to start, like a bad config file.
+  try { applyServiceExports(parseServices(e.SERVICES, { ...e, DATA_DIR: e.DATA_DIR ? path.resolve(e.DATA_DIR) : undefined }), e); } catch (err) {
+    if (err instanceof ServiceConfigError) throw new ProfileError(err.message);
+    throw err;
+  }
   const p = resolveProfile(e, file, applied);
   if (p.dataDir) {
     ensureDir(p.dataDir);
