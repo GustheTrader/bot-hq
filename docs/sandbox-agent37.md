@@ -12,8 +12,8 @@ Evaluation of [agent37.com](https://www.agent37.com/docs) as the box behind Bot 
 1. **Agent37 fits the `box` seam, not the `computer` seam.** It is a container with `exec`, a file API, SSH, and persistent `/home/node`. It is **not** a screen: `agent37-base` serves only a ttyd shell on `7681`. Bot HQ's per-bot VNC viewer needs `agent37-ubuntu` with `"type": "vm"` (XFCE + Firefox on `6080`, plus Docker) or a custom noVNC image.
 2. **Everything Bot HQ's server needs to survive was measured working:** HTTP through the edge, WebSocket echo, SSE, a child process spawned with its own `HOME`, a real model completion through the managed router, an ACP harness handshake, and a stop/start that re-ran the boot hook and lost nothing.
 3. **No inbound networking problem, unlike Orgo.** Every port gets an HTTPS URL with no registration: `https://{id}-{port}.agent37.app`. This is materially better than Orgo, where the VM has no inbound hostname and services must dial out.
-4. **There is no systemd.** Persistence is a `~/.agent37/hooks/post-restart.sh` hook the platform runs on every boot — the same role supervisord's `[program:bot-hq]` plays on this box, and it survived a stop/start.
-5. **Price: $9.34/mo** for 4 vCPU / 8 GB, always on ($0.0011 vCPU-hr + $0.00096 GB-hr). A full day of testing cost **$0.0007** in model spend.
+4. **There is no systemd.** Persistence is a `~/.agent37/hooks/post-restart.sh` hook the platform runs on every boot — the same role supervisord's `[program:bot-hq]` plays on Zo (`hq-app` on an Orgo install), and it survived a stop/start.
+5. **Price: about $8.82/mo** for 4 vCPU / 8 GB, always on ($0.0011 vCPU-hr + $0.00096 GB-hr, 730 h), before disk. A full day of testing cost **$0.0007** in model spend.
 6. **Biggest unknown left:** whether a *real* harness turn (Claude Code / Codex / dsh) completes. The ACP adapter boots, but that path needs a credential, and shipping Bot HQ's shared sign-ins to a third-party box is the user's call, not a technical question.
 
 ---
@@ -44,7 +44,8 @@ Evaluation of [agent37.com](https://www.agent37.com/docs) as the box behind Bot 
 | Credential | Header | Does |
 |---|---|---|
 | workspace key `sk_live_…` | `Authorization: Bearer` | every `/v1` control call |
-| per-instance `AGENT37_MANAGED_TOKEN` | `X-Agent37-Key` / `Bearer` | data plane + managed services |
+| workspace key `sk_live_…` (`AGENT37_API_KEY`) | `X-Agent37-Key` | data plane: `sandbox.agent37.app` exec and `{id}.agent37.app` instance URLs. Bot HQ sends this key in both headers |
+| per-instance `AGENT37_MANAGED_TOKEN` | `X-Agent37-Key` / `Bearer` | managed services from inside the box (e.g. the model router); Bot HQ does not use it |
 
 **Three URL shapes, all derivable from the id:**
 
@@ -111,7 +112,7 @@ Do **not** move Bot HQ's own server into an instance until the secret-handling q
 | non-zero exit | preserved (3) |
 | `screenFor` on a headless box | `This box has no screens: COMPUTER_PROVIDER=agent37 gives bots a shell and a disk, not a desktop.` |
 | `npm run typecheck` | clean (server + web + tests) |
-| `npm test -w server` | 428 pass, 0 fail |
+| `npm test -w server` | 428 pass, 0 fail (this branch on the author's machine, Dec 2 2026, before merging `main`) |
 | `npm run build` | clean |
 
 Three defects were fixed on the way in, all caught by the new `test/agent37-box.test.ts`:

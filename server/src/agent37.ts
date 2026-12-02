@@ -64,8 +64,8 @@ async function call<T = any>(
 
 const instanceBase = (id: string) => `https://${id}.agent37.app`;
 
-/** The files API works on bytes, not JSON: same auth, raw body in or out. */
-async function raw(id: string, path: string, init: { method?: string; body?: BodyInit; timeoutMs?: number } = {}): Promise<Response> {
+/** The files API works on bytes, not JSON: same auth, raw body in or out. Returns the response body. */
+async function raw(id: string, path: string, init: { method?: string; body?: BodyInit; timeoutMs?: number } = {}): Promise<Uint8Array> {
   const key = env.agent37Key;
   if (!key) throw new Agent37Error(401, 'missing_key', 'AGENT37_API_KEY is not set');
   const ctrl = new AbortController();
@@ -81,7 +81,8 @@ async function raw(id: string, path: string, init: { method?: string; body?: Bod
       const text = await res.text().catch(() => '');
       throw new Agent37Error(res.status, undefined, `Agent37 ${init.method ?? 'GET'} ${path}: ${res.status} ${text.slice(0, 200)}`);
     }
-    return res;
+    // Read the body before the timer is cleared, so a download that stalls halfway is still cut off.
+    return new Uint8Array(await res.arrayBuffer());
   } finally {
     clearTimeout(timer);
   }
@@ -116,7 +117,10 @@ export interface Agent37Instance {
 const inst = (id: string) => `/v1/instances/${encodeURIComponent(id)}`;
 
 export const agent37 = {
-  /** Run one command. stdout and stderr come back interleaved in `output`, as Orgo's bash does. */
+  /**
+   * Run one command. stdout and stderr come back interleaved in `output`, as Orgo's bash does: Agent37 returns
+   * them as two fields, so the command's stderr is sent into stdout on the box (`2>&1`), which keeps their order.
+   */
   async exec(id: string, command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     const timeoutSec = Math.min(Math.max(1, opts.timeoutSec ?? 60), EXEC_MAX_SECONDS);
     const r = await call<{ exit_code?: number; stdout?: string; stderr?: string; truncated?: boolean; pid?: number }>(
@@ -124,7 +128,7 @@ export const agent37 = {
       'POST',
       `${inst(id)}/exec`,
       {
-        command,
+        command: `{ ${command}\n} 2>&1`,
         ...((opts.user ?? env.agent37User) ? { user: opts.user ?? env.agent37User } : {}),
         timeout_seconds: timeoutSec,
         ...(opts.background ? { background: true } : {}),
@@ -151,8 +155,7 @@ export const agent37 = {
 
   /** Read a file's bytes. No 512 KB exec cap, so this is the path for anything large. */
   async fileContent(id: string, file: string): Promise<Uint8Array> {
-    const res = await raw(id, `/v1/files/content?path=${encodeURIComponent(file)}`);
-    return new Uint8Array(await res.arrayBuffer());
+    return raw(id, `/v1/files/content?path=${encodeURIComponent(file)}`);
   },
 
   /** Write a file's exact bytes (create or overwrite). Parent directories are created for you. */

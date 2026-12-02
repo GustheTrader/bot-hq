@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { agent37 } from './agent37.js';
+import { agent37, Agent37Error } from './agent37.js';
 import { env } from './env.js';
 import { orgo } from './orgo.js';
 
@@ -73,7 +73,8 @@ export const box = {
     if (env.computerProvider === 'agent37' && agent37.hasFilesApi()) {
       if (!env.agent37ComputerId) throw new Error('AGENT37_COMPUTER_ID is not set');
       await agent37.putFileContent(env.agent37ComputerId, file, buf);
-      await box.bash(`chmod ${mode} ${q(file)}`, 30);
+      const m = await box.bash(`chmod ${mode} ${q(file)}`, 30);
+      if (m.exit_code !== 0) throw new Error(`could not set the mode of ${file}: ${m.output.slice(0, 200)}`);
       return;
     }
     // Orgo drops very long commands, so the file goes over in base64 pieces.
@@ -98,8 +99,16 @@ export const box = {
     if (env.computerProvider === 'agent37') {
       if (!env.agent37ComputerId) throw new Error('AGENT37_COMPUTER_ID is not set');
       if (agent37.hasFilesApi()) {
-        try { return Buffer.from(await agent37.fileContent(env.agent37ComputerId, file)); } catch { return null; }
+        try { return Buffer.from(await agent37.fileContent(env.agent37ComputerId, file)); }
+        // Only "not there" is a missing file: an outage, a bad key or a timeout must not read as one.
+        catch (e) { if (e instanceof Agent37Error && e.status === 404) return null; throw e; }
       }
+      // Over exec the output is capped: a cut-off base64 would decode to a short file with no error, so refuse it.
+      const r = await agent37.exec(env.agent37ComputerId, `[ -f ${q(file)} ] && base64 -w0 ${q(file)} || echo __missing__`, { timeoutSec: 60 });
+      if (r.truncated) throw new Error(`${file} is too large to read over exec; on an agent template set AGENT37_FILES_API=1`);
+      const out = r.output.trim();
+      if (!out || out.endsWith('__missing__')) return null;
+      return Buffer.from(out, 'base64');
     }
     const r = await box.bash(`[ -f ${q(file)} ] && base64 -w0 ${q(file)} || echo __missing__`, 60);
     const out = r.output.trim();

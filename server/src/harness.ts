@@ -128,7 +128,8 @@ export async function withTurnSlot<T>(id: HarnessId, signal: AbortSignal, fn: ()
 }
 /** Bots being deleted: no harness may start for them again. */
 const retired = new Set<string>();
-const LIB_ROOT = `${env.boxRoot}/files`;
+// Harnesses run on this server, not on the box: off the box (Orgo, Agent37) their folder stays on this server's disk.
+const LIB_ROOT = env.localBox ? `${env.boxRoot}/files` : '/root/grokbot/files';
 
 function send(a: Agent, msg: object) { a.child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`); }
 

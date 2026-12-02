@@ -84,6 +84,16 @@ async function waitRunning(id: string, timeoutMs = 240_000) {
   throw new Error('Timed out waiting for the computer to start');
 }
 
+/** Agent37 answers `start` before the box is up: wait until it says running, so the first exec never meets a booting box. */
+async function waitAgent37Running(id: string, timeoutMs = 240_000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if ((await agent37.getInstance(id)).status === 'running') return;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error('Timed out waiting for the Agent37 box to start');
+}
+
 let checkedAt = 0;
 let inflight: Promise<string> | null = null;
 
@@ -97,11 +107,12 @@ export function ensureComputer(userId: string): Promise<string> {
       try {
         const i = await agent37.getInstance(id);
         if (i.status !== 'running') {
+          setStatus(userId, 'starting');
           if (i.status !== 'starting') {
             console.log(`[computer] starting agent37 box ${id} (was ${i.status})`);
             await agent37.start(id);
           }
-          setStatus(userId, 'starting');
+          await waitAgent37Running(id);
         }
         if (rowFor(userId).status !== 'running') setStatus(userId, 'running');
         checkedAt = Date.now();
@@ -371,8 +382,8 @@ export async function suspendComputer(_userId: string, _reason = 'manual'): Prom
 
 /** Refresh status and screen sizes from Orgo (cheap; used when the UI opens). */
 export async function refreshComputer(userId: string): Promise<ComputerState> {
-  if (!env.orgoComputerId) {
-    setStatus(userId, 'error', 'ORGO_COMPUTER_ID is not set.');
+  if (!boxId()) {
+    setStatus(userId, 'error', env.computerProvider === 'agent37' ? 'AGENT37_COMPUTER_ID is not set.' : 'ORGO_COMPUTER_ID is not set.');
     return computerState(userId);
   }
   if (env.computerProvider === 'agent37') {

@@ -66,7 +66,7 @@ export const env = {
    * Where the bots' Library folders and Hermes homes live on the box. On Agent37 this must sit on the
    * persistent volume, or every bot's files vanish when the instance stops.
    */
-  boxRoot: process.env.BOX_ROOT ?? (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : '/root/grokbot'),
+  boxRoot: process.env.BOX_ROOT || (computerProvider === 'agent37' ? `${agent37Home}/grokbot` : '/root/grokbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
@@ -112,8 +112,11 @@ export const env = {
   // ---- the one shared computer ----
   /** The Orgo computer every bot works on (one screen each). Empty = legacy one-box-per-user mode is not supported. */
   orgoComputerId: process.env.ORGO_COMPUTER_ID || (computerProvider === 'local' ? 'local' : ''),
-  /** This server runs on that computer, so shell commands run locally instead of through Orgo's API. */
-  localBox: process.env.HQ_LOCAL === '1' || computerProvider === 'local',
+  /**
+   * This server runs on that computer, so shell commands run locally instead of through Orgo's API.
+   * Never with Agent37: its box is the sandbox, so HQ_LOCAL=1 must not send commands to this server's own shell.
+   */
+  localBox: computerProvider === 'local' || (process.env.HQ_LOCAL === '1' && computerProvider !== 'agent37'),
   /** COMPUTER_PROVIDER=local: where the screens keep their VNC password and logs, and their size. */
   localScreensDir: process.env.LOCAL_SCREENS_DIR ?? '/root/grokbot/local-screens',
   localScreenSize: /^\d+x\d+$/.test(process.env.LOCAL_SCREEN_SIZE ?? '') ? process.env.LOCAL_SCREEN_SIZE! : '1440x900',

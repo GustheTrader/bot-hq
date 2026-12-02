@@ -21,25 +21,27 @@ process.env.SESSION_SECRET = 'test';
 process.env.COMPUTER_PROVIDER = 'agent37';
 process.env.AGENT37_API_KEY = 'sk_test_key';
 process.env.AGENT37_COMPUTER_ID = 'testbox';
-delete process.env.HQ_LOCAL;
-delete process.env.AGENT37_FILES_API;
+// Anything a developer's shell exports would change the defaults these tests pin.
+for (const k of ['HQ_LOCAL', 'AGENT37_FILES_API', 'AGENT37_USER', 'AGENT37_HOME', 'BOX_ROOT', 'ORGO_COMPUTER_ID']) delete process.env[k];
 
 type Captured = { url: string; init: any; body: any };
 const calls: Captured[] = [];
-let reply: (call: Captured) => { status?: number; body?: unknown } = () => ({ status: 200, body: { exit_code: 0, stdout: '', stderr: '' } });
+let reply: (call: Captured) => { status?: number; body?: unknown; raw?: string } = () => ({ status: 200, body: { exit_code: 0, stdout: '', stderr: '' } });
 
 globalThis.fetch = (async (input: any, init: any = {}) => {
-  const call: Captured = { url: String(input), init, body: init?.body ? JSON.parse(String(init.body)) : undefined };
+  let body: any;
+  try { body = init?.body ? JSON.parse(String(init.body)) : undefined; } catch { body = init.body; } // the files API sends bytes
+  const call: Captured = { url: String(input), init, body };
   calls.push(call);
   const r = reply(call);
-  return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
+  return new Response(r.raw ?? JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
 }) as unknown as typeof fetch;
 
 after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ } });
 
 const { box } = await import('../src/box.js');
 const { agent37 } = await import('../src/agent37.js');
-const { screenFor } = await import('../src/computer.js');
+const { screenFor, refreshComputer } = await import('../src/computer.js');
 const { env } = await import('../src/env.js');
 
 const last = () => calls[calls.length - 1];
@@ -58,7 +60,7 @@ test('bash goes to the sandbox exec endpoint with the key header', async () => {
   assert.deepEqual(r, { output: 'hello\n', exit_code: 0 });
   assert.equal(last().url, 'https://sandbox.agent37.app/v1/instances/testbox/exec');
   assert.equal(last().init.headers['X-Agent37-Key'], 'sk_test_key');
-  assert.equal(last().body.command, 'echo hello');
+  assert.equal(last().body.command, '{ echo hello\n} 2>&1', 'stderr joins stdout on the box, so their order is kept');
   assert.equal('user' in last().body, false, 'unset AGENT37_USER sends no user field, so Agent37 applies its own default');
   assert.equal(last().body.timeout_seconds, 45);
 });
@@ -126,4 +128,44 @@ test('lifecycle calls use the control plane without a doubled /v1', async () => 
 
 test('a screen request on a headless box fails with the reason, not an Orgo error', async () => {
   await assert.rejects(() => screenFor('usr', 'bot_x'), /no screens/i);
+});
+
+test('a read that hit the exec output cap fails instead of returning a short file', async () => {
+  reply = () => ({ status: 200, body: { exit_code: 0, stdout: 'QUJD', truncated: true } });
+  await assert.rejects(() => box.readFile('/home/node/x/big.bin'), /too large to read over exec/);
+});
+
+test('with AGENT37_FILES_API=1, files go over the files API: only a 404 is a missing file', async () => {
+  env.agent37FilesApi = true;
+  try {
+    calls.length = 0;
+    reply = ({ init }) => (init.method === 'PUT' ? { status: 200, raw: '' } : { status: 200, body: { exit_code: 0, stdout: '' } });
+    await box.writeFile('/home/node/grokbot/files/bot_x/a.md', 'bytes\n', '0644');
+    assert.equal(calls[0].url, 'https://testbox.agent37.app/v1/files/content?path=%2Fhome%2Fnode%2Fgrokbot%2Ffiles%2Fbot_x%2Fa.md');
+    assert.equal(calls[0].init.method, 'PUT');
+    assert.equal(Buffer.from(calls[0].init.body).toString(), 'bytes\n');
+    assert.match(String(calls[1].body.command), /chmod 0644/);
+
+    reply = ({ init }) => (init.method === 'PUT' ? { status: 200, raw: '' } : { status: 200, body: { exit_code: 1, stdout: 'chmod: denied' } });
+    await assert.rejects(() => box.writeFile('/home/node/grokbot/files/bot_x/a.md', 'x', '0644'), /could not set the mode/);
+
+    reply = () => ({ status: 200, raw: 'file body' });
+    assert.equal((await box.readFile('/home/node/grokbot/files/bot_x/a.md'))?.toString(), 'file body');
+    assert.equal(last().init.method, 'GET');
+    reply = () => ({ status: 404, raw: 'nope' });
+    assert.equal(await box.readFile('/home/node/grokbot/files/bot_x/gone.md'), null);
+    reply = () => ({ status: 503, raw: 'down' });
+    await assert.rejects(() => box.readFile('/home/node/grokbot/files/bot_x/a.md'), /503/, 'an outage is not a missing file');
+  } finally {
+    env.agent37FilesApi = false;
+  }
+});
+
+test('the box status is read from Agent37 even with no ORGO_COMPUTER_ID', async () => {
+  const { db, now } = await import('../src/db.js');
+  db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_status', 'status@example.com', 'status', now());
+  reply = () => ({ status: 200, body: { id: 'testbox', status: 'running' } });
+  const s = await refreshComputer('usr_status');
+  assert.equal(s.status, 'running');
+  assert.doesNotMatch(String((s as any).error ?? ''), /ORGO_COMPUTER_ID/);
 });
