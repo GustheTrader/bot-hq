@@ -6,14 +6,15 @@ the server keeps lives. It loads before anything else reads the environment.
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `MODE` | `local`, `cloud` | `cloud` | Local install or hosted workspace. Anything else refuses to start. Zo is today's cloud workspace. |
-| `DATA_DIR` | a folder | unset | The one data folder. Unset = the legacy (Zo) layout, exactly as before the profile existed. Relative paths are taken from the working directory. |
+| `DATA_DIR` | a folder | unset | The one data folder. Unset = the legacy (Zo) layout, exactly as before the profile existed. Relative paths are taken from the working directory; use an absolute one with auto-deploy, which refuses a relative one. |
 | `CONFIG_FILE` | a JSON file | `$DATA_DIR/config.json` | Settings file. When named it must exist; `$DATA_DIR/config.json` is optional. |
 
 ## Where settings come from
 
 First one wins:
 
-1. the environment (including `.env` through `node --env-file`);
+1. the environment (including `.env` through `node --env-file`). An empty value (a blank `KEY=` line) counts as
+   not set, so the config file's value for that name still applies;
 2. the config file;
 3. the defaults.
 
@@ -52,7 +53,7 @@ Keys can sit in the file, but a key file (`NAME_FILE`, see `.env.example`) keeps
 | Data plane workspace root, catalog | `/home/workspace`, `.../Projects/dsh-envopt/bench/catalog.sqlite` | same under `$DATA_DIR/workspace` | `DATA_ROOTS`, `DATA_CATALOG` |
 | Desk scripts (`server/box/`), their logs | `/opt/hq`, `/var/log/hq` | `$DATA_DIR/desk`, `$DATA_DIR/desk/logs` | |
 | Primary bot's Hermes home | `~/.hermes` | `$DATA_DIR/hermes` | `HERMES_HOME_PRIMARY` |
-| Generated secrets (0700) | | `$DATA_DIR/secrets` | |
+| Generated secrets (0700) | `<repo>/data/secrets` (unused: secrets come from `.env`) | `$DATA_DIR/secrets` | |
 | Supervised services' logs and state (see below) | `<repo>/data/services` | `$DATA_DIR/services` | |
 | T3 Code install | `/root/.t3/runtime/versions` | `~/.t3/runtime/versions` | `T3_BIN` |
 | `HOME` for child processes when the server has none | `/root` | the server user's home | |
@@ -74,6 +75,10 @@ machine (`COMPUTER_PROVIDER=local` or `HQ_LOCAL=1`) do they follow `DATA_DIR` (`
 Then `desk.ts` installs a `paths.json` beside the desk scripts and `hqlib.py` reads it; in the default layout no
 `paths.json` is installed.
 
+ACP harness turns (Codex, Claude Code, Pi) run on this server, not on the bots' computer, so their working folders
+(`<files>/<botId>`, homes in `<files>/.homes`) always follow this server's profile: `$DATA_DIR/files` with
+`DATA_DIR`, even when the bots' computer is a remote Orgo machine.
+
 ## What changes with DATA_DIR
 
 With `DATA_DIR` unset the server behaves exactly as before: `XAI_API_KEY`, `COMPOSIO_API_KEY` and `SESSION_SECRET`
@@ -81,12 +86,27 @@ are required, `COMPUTER_PROVIDER` defaults to `orgo` (which requires `ORGO_API_K
 starts with nothing else:
 
 - `SESSION_SECRET`: when not given, made once and kept in `$DATA_DIR/secrets/session_secret` (0600), so sign-ins and
-  the bots' MCP tokens survive restarts. Deleting the file signs everyone out and re-keys the bots.
+  the bots' MCP tokens survive restarts. Deleting the file signs everyone out and re-keys the bots. The file is
+  written whole or not at all, so servers starting together agree on one secret; an empty file stops the server.
+  The `.env.example` placeholder (`change-me-to-a-long-random-string`) is publicly known and is ignored here.
 - `XAI_API_KEY`, `COMPOSIO_API_KEY`: optional (also as `NAME_FILE`). Without xAI, `x_search` answers that it is not
   set up and voice uses OpenAI when `OPENAI_API_KEY` is set. Without Composio, connected apps, Google sign-in and
   event routines answer "Connected apps are not set up on this server: COMPOSIO_API_KEY is missing."
 - `COMPUTER_PROVIDER`: defaults to `local` (this machine), because Orgo needs a key. `orgo` must be chosen
-  explicitly, and then still requires `ORGO_API_KEY`.
+  explicitly, and then still requires `ORGO_API_KEY`. Any value other than `local` or `orgo` (in any case) stops
+  the server, so a typo never runs the bots' commands on this machine by accident.
+
+## Moving an existing install
+
+Turning on `DATA_DIR` moves nothing. When the bots' computer is this machine, the Library and Chrome profiles are
+read from `$DATA_DIR/files` and `$DATA_DIR/profiles` from then on, so move the old folders there once (with the
+server stopped):
+
+    mv /root/grokbot/files    "$DATA_DIR/files"
+    mv /root/grokbot/profiles "$DATA_DIR/profiles"
+
+The server warns at start while an old folder is still there and the new one does not exist yet. The same goes for
+the database and the other `<repo>/data` entries in the table above (or point `DB_PATH` and the rest at them).
 
 ## Supervised services (SERVICES)
 
@@ -136,18 +156,19 @@ Local mode, where Bot HQ starts Redis itself:
 
 | Key | Meaning |
 | --- | --- |
-| `name` | Lowercase id (`a-z0-9_-`), unique. Its log is `$DATA_DIR/services/<name>.log`. |
+| `name` | Lowercase id: a letter, then up to 31 of `a-z0-9_-` (so at most 32 characters, never a leading digit, `-` or `_`). Unique. Its log is `$DATA_DIR/services/<name>.log`. |
 | `label` | Shown in HQ activity. Default: the name. |
 | `cmd`, `args`, `cwd` | What to run. Without `cmd` the service is **watched only** (something else runs it, e.g. Redis in its own compose container). |
 | `env` | The child's environment. It starts from `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `NODE_ENV`, `TMPDIR`, `SHELL` only, so none of Bot HQ's own secrets reach it; `"inheritEnv": true` passes Bot HQ's whole environment instead. |
 | `envFiles` | dotenv files read at every start (keys for the child, kept out of `config.json`); `env` wins over them. |
 | `health` | Exactly one of `http` (URL, any 2xx), `tcp` (`host:port` accepts a connection) or `redis` (`host:port` answers `PING` with `+PONG`, or `-NOAUTH` when a password is set). Optional: `everyMs` (5000), `timeoutMs` (3000), `failures` (3), `startupMs` (60000). |
-| `exports` | Variables Bot HQ reads to reach the service (`BUILDFLOW_URL`, `HOMESERVICE_URL`, `CODEMODE_URL`). Set when the profile loads, only where not already set. |
-| `stopGraceMs` | Time between SIGTERM and SIGKILL when stopping (5000). |
+| `exports` | Variables Bot HQ reads to reach the service (`BUILDFLOW_URL`, `HOMESERVICE_URL`, `CODEMODE_URL`). Set when the profile loads, only where not already set; a variable set to empty on purpose (`BUILDFLOW_URL=` turns Build-flow off) counts as set. |
+| `stopGraceMs` | Time between SIGTERM and SIGKILL when stopping (5000). Also kept in `state.json`, so the watchdog and the next start give a leftover the same time. On SIGTERM Bot HQ waits at least 15 s, and 5 s past the longest `stopGraceMs`, before it exits regardless. |
 | `enabled` | `false` keeps an entry in the file without running it. |
 
 `${NAME}` in any string is taken from the environment (after `config.json` is applied), e.g. `${DATA_DIR}`; an unset
-name is an error, never an empty string.
+name is an error, never an empty string. A relative `DATA_DIR` is made absolute first, so a child never resolves it
+from its own `cwd`.
 
 What the supervisor does:
 
@@ -176,8 +197,10 @@ Where to see it:
   restarting / down, uptime, restarts and the reason for the last one, a Restart button for the ones Bot HQ runs,
   and the latest restarts and failures. It updates on the server's `services` event.
 - `GET /api/services`: the same as JSON, owner only (403 for anyone else, including team members in the owner's
-  workspace). `POST /api/services/<name>/restart` restarts one, owner only.
-- `GET /api/health/services` (public, names and states only, LC-04): `200 {"ok":true,...}` when every service is up
+  workspace). `POST /api/services/<name>/restart` restarts one, owner only; it answers once the old process is
+  stopped (up to its `stopGraceMs`). A restart asked for while a health restart is still stopping the service waits
+  for that stop and then starts it once.
+- `GET /api/health/services` (public, names and states only, never error text, LC-04): `200 {"ok":true,...}` when every service is up
   or none are supervised, `503` otherwise. For a container health check or a monitor.
 
 ## Running with a data folder
@@ -188,4 +211,5 @@ Where to see it:
 `npm start -w server` also loads `../.env` (Node refuses to start when that file is missing).
 `scripts/auto-deploy.mjs` keeps its state in `$DATA_DIR/deploy` when it runs with the same `DATA_DIR`.
 
-The computer's owner can read the resolved profile (no secrets) at `GET /api/computer/profile`.
+The computer's owner can read the resolved profile (no secrets) at `GET /api/computer/profile`: `paths` are the
+paths in use (environment overrides applied), `defaults` the profile's own, `onComputer` those on the bots' computer.

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  applyServiceExports, checkHealth, groupAlive, parseServices, procIdentity, ServiceConfigError, ServiceLog, Supervisor, SupervisorBusyError,
+  applyServiceExports, checkHealth, groupAlive, parseServices, parseServicesIn, procIdentity, ServiceConfigError, ServiceLog, shutdownBackstopMs, Supervisor, SupervisorBusyError,
   type ServiceDef, type ServiceEvent, type ServiceStatus,
 } from '../src/supervisor.js';
 
@@ -107,13 +107,35 @@ test('SERVICES: list or object form, ${VAR} expansion, defaults, exports only fi
   assert.deepEqual(applyServiceExports(defs, e), ['HOMESERVICE_URL']);
   assert.equal(e.BUILDFLOW_URL, 'http://already', 'a value already set wins');
   assert.equal(e.HOMESERVICE_URL, 'http://127.0.0.1:3410');
+  // Set to empty on purpose (BUILDFLOW_URL= turns Build-flow off): the environment still wins, as with config.json.
+  const off: Record<string, string | undefined> = { BUILDFLOW_URL: '' };
+  assert.deepEqual(applyServiceExports(defs, off), ['HOMESERVICE_URL']);
+  assert.equal(off.BUILDFLOW_URL, '');
+});
+
+test('SERVICES: a relative DATA_DIR is made absolute before ${DATA_DIR} is expanded, so a child never resolves it from its own cwd', () => {
+  const defs = parseServicesIn({ DATA_DIR: 'rel-data', SERVICES: JSON.stringify([{ name: 'r', cmd: 'redis-server', args: ['--dir', '${DATA_DIR}/redis'],
+    env: { LOGS: '${DATA_DIR}/logs' }, envFiles: ['${DATA_DIR}/r.env'], exports: { R_DIR: '${DATA_DIR}/redis' } }]) });
+  const abs = path.resolve('rel-data');
+  assert.deepEqual(defs[0].args, ['--dir', `${abs}/redis`]);
+  assert.equal(defs[0].env.LOGS, `${abs}/logs`);
+  assert.deepEqual(defs[0].envFiles, [`${abs}/r.env`]);
+  assert.equal(defs[0].exports.R_DIR, `${abs}/redis`);
+  assert.deepEqual(parseServicesIn({}), []);
+});
+
+test('the exit backstop on SIGTERM waits longer than the longest stopGraceMs', () => {
+  assert.equal(shutdownBackstopMs([]), 15_000);
+  assert.equal(shutdownBackstopMs([def({ name: 'a', cmd: 'x', stopGraceMs: 5000 })]), 15_000);
+  assert.ok(shutdownBackstopMs([def({ name: 'a', cmd: 'x', stopGraceMs: 5000 }), def({ name: 'b', cmd: 'y', stopGraceMs: 30_000 })]) > 30_000);
 });
 
 test('SERVICES: mistakes are refused with a message that says what is wrong', () => {
   const bad = (v: unknown, re: RegExp) => assert.throws(() => parseServices(typeof v === 'string' ? v : JSON.stringify(v), {}), (err: any) => err instanceof ServiceConfigError && re.test(err.message));
   bad('[', /not valid JSON/);
   bad('"x"', /must be a list/);
-  bad([{ name: 'Bad Name', cmd: 'x' }], /name must be lowercase/);
+  bad([{ name: 'Bad Name', cmd: 'x' }], /name must be lowercase and start with a letter/);
+  bad([{ name: '1st', cmd: 'x' }], /name must be lowercase and start with a letter/);
   bad([{ name: 'a', cmd: 'x' }, { name: 'a', cmd: 'y' }], /"a" is given twice/);
   bad([{ name: 'a' }], /give a cmd to run it, a health check to watch it/);
   bad([{ name: 'a', cmd: 'x', bogus: 1 }], /unknown key "bogus"/);
@@ -282,6 +304,31 @@ test('the owner restart starts it again at once and resets the crash count', asy
   await s.stop();
 });
 
+test('an owner restart while a health restart is still stopping the old group starts one new process, not two', async () => {
+  const dir = tmp();
+  const port = await freePort();
+  const failFile = path.join(dir, 'fail');
+  const kidFile = path.join(dir, 'kid.pid');
+  // The grandchild ignores SIGTERM: after the leader is gone the group takes the whole grace period to stop.
+  const s = new Supervisor([httpService('web', dir, port, { env: { FAIL_FILE: failFile, KID_FILE: kidFile }, stopGraceMs: 1500 })], { dir, restartMinMs: 100, log: quiet });
+  const started: number[] = [];
+  s.on('event', (e: ServiceEvent) => { if (e.kind === 'started') started.push(Number(/pid (\d+)/.exec(e.detail)![1])); });
+  try {
+    await s.start();
+    await until('up', () => one(s, 'web').state === 'up');
+    fs.writeFileSync(failFile, '');
+    await until('health restart under way, leader gone, group still stopping', () => one(s, 'web').pid === null && one(s, 'web').starts === 1);
+    fs.rmSync(failFile);
+    assert.equal(await s.restart('web'), true);
+    await until('up again', () => one(s, 'web').state === 'up' && one(s, 'web').pid !== null);
+    await sleep(800); // well past restartMinMs, when the health restart's own start would come
+    assert.equal(one(s, 'web').starts, 2, `one new start, not two (started: ${started.join(', ')})`);
+    assert.equal(started.slice(1).filter(alive).length, 1, 'exactly one new process runs');
+    assert.equal(one(s, 'web').lastReason, 'restarted by the owner');
+  } finally { await s.stop(); }
+  assert.ok(!started.some(alive), 'nothing left running');
+});
+
 test('a command that does not exist is retried with backoff and says why', async () => {
   const dir = tmp();
   const s = new Supervisor([def({ name: 'ghost', cmd: path.join(dir, 'no-such-binary') })], { dir, restartMinMs: 100, log: quiet });
@@ -399,6 +446,39 @@ test('Bot HQ killed with -9: the watchdog stops its services; the next start rea
   await s.stop();
 });
 
+test('Bot HQ killed with -9: the watchdog gives each service its own stopGraceMs before SIGKILL', async () => {
+  const dir = tmp();
+  const doneFile = path.join(dir, 'clean');
+  // A service whose clean shutdown takes 6 s (longer than the old fixed 5 s); its stopGraceMs allows 9 s.
+  const slow = path.join(dir, 'slow.cjs');
+  fs.writeFileSync(slow, `process.on('SIGTERM', () => setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(doneFile)}, 'clean'); process.exit(0); }, 6000)); setInterval(() => {}, 1000); console.log('ready');`);
+  const parent = path.join(dir, 'parent.mts');
+  fs.writeFileSync(parent, `
+    import { Supervisor } from ${JSON.stringify(pathToFileURL(path.join(serverDir, 'src', 'supervisor.ts')).href)};
+    const s = new Supervisor(${JSON.stringify([def({ name: 'slow', cmd: process.execPath, args: [slow], stopGraceMs: 9000 })])}, { dir: ${JSON.stringify(path.join(dir, 'services'))}, watchdog: true, log: () => {} });
+    await s.start();
+    console.log('PID ' + s.status()[0].pid);
+    setInterval(() => {}, 1000);
+  `);
+  const p = spawn(process.execPath, ['--import', tsxImport, parent], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let pid = 0;
+  try {
+    pid = await new Promise<number>((resolve, reject) => {
+      let out = '';
+      p.stdout!.on('data', (b) => { out += b; const m = /PID (\d+)\n/.exec(out); if (m) resolve(Number(m[1])); });
+      p.once('exit', () => reject(new Error('parent exited early')));
+    });
+    await until('ready', () => fs.existsSync(path.join(dir, 'services', 'slow.log')) && /ready/.test(fs.readFileSync(path.join(dir, 'services', 'slow.log'), 'utf8')));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'services', 'state.json'), 'utf8')).services.slow.stopGraceMs, 9000, 'the grace is in state.json');
+    p.kill('SIGKILL');
+    await until('stopped', () => !alive(pid), 15_000);
+    assert.equal(fs.existsSync(doneFile), true, 'it finished its clean shutdown instead of being SIGKILLed at 5 s');
+  } finally {
+    p.kill('SIGKILL');
+    if (pid) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
+  }
+});
+
 test('a second Bot HQ on the same data folder leaves the first one\'s services alone', async () => {
   const dir = tmp();
   const port = await freePort();
@@ -412,13 +492,24 @@ test('a second Bot HQ on the same data folder leaves the first one\'s services a
     process.on('SIGTERM', () => s.stop().then(() => process.exit(0)));
     setInterval(() => {}, 1000);
   `], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise<void>((resolve) => first.stdout!.on('data', (b) => { if (String(b).includes('UP')) resolve(); }));
-  const childPid = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).services.web.pid;
+  let childPid = 0;
   const s = new Supervisor([d], { dir, log: quiet });
-  await assert.rejects(s.start(), SupervisorBusyError);
-  assert.ok(alive(childPid), 'the first one\'s service still runs');
-  first.kill('SIGTERM');
-  await until('first stopped', () => !alive(childPid), 5000);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      first.stdout!.on('data', (b) => { if (String(b).includes('UP')) resolve(); });
+      first.once('exit', () => reject(new Error('the first Bot HQ exited early')));
+    });
+    childPid = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).services.web.pid;
+    await assert.rejects(s.start(), SupervisorBusyError);
+    assert.ok(alive(childPid), 'the first one\'s service still runs');
+  } finally {
+    // Also when an assertion failed: never leave the helper and its service holding the port.
+    await s.stop();
+    first.kill('SIGTERM');
+    if (!childPid) { try { childPid = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).services.web.pid ?? 0; } catch { /* never started */ } }
+    if (childPid) await until('first stopped', () => !alive(childPid), 5000).catch(() => { try { process.kill(-childPid, 'SIGKILL'); } catch { /* gone */ } });
+  }
+  assert.ok(!alive(childPid));
 });
 
 test('logs are capped: the file rolls over to <name>.log.1', () => {

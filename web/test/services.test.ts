@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { serviceLine, servicesApi, servicesSummary, serviceTone, type ServiceStatus } from '../src/lib/services';
+import { serviceLine, servicesApi, servicesSummary, serviceTone, viewNow, type ServiceStatus } from '../src/lib/services';
 
 const base: ServiceStatus = {
   name: 'buildflow', label: 'Build-flow', managed: true, state: 'up', pid: 10, since: 0, startedAt: 0, starts: 1, restarts: 0,
@@ -24,6 +24,15 @@ test('tones and the summary pill', () => {
   assert.deepEqual(servicesSummary([{ state: 'up' }]), { text: 'Up', tone: 'ok' });
   assert.deepEqual(servicesSummary([{ state: 'up' }, { state: 'restarting' }]), { text: '1 of 2 starting', tone: 'busy' });
   assert.deepEqual(servicesSummary([{ state: 'down' }, { state: 'restarting' }, { state: 'up' }]), { text: '1 of 3 down', tone: 'bad' });
+  // A watched service not checked yet reads "Checking" in its row: the pill does not call it starting.
+  assert.deepEqual(servicesSummary([{ state: 'up' }, { state: 'unknown' }]), { text: '1 of 2 checking', tone: 'busy' });
+  assert.deepEqual(servicesSummary([{ state: 'starting' }, { state: 'unknown' }, { state: 'up' }]), { text: '2 of 3 starting or checking', tone: 'busy' });
+});
+
+test('uptimes and countdowns use the server\'s clock when it sends one, so a skewed browser clock does not show', () => {
+  assert.equal(viewNow({ now: 1_000 }, 99_999), 1_000);
+  assert.equal(viewNow({}, 99_999), 99_999);
+  assert.equal(serviceLine({ ...base, startedAt: 10_000 }, viewNow({ now: 70_000 }, 10_000)), 'Up 1m');
 });
 
 test('the panel reads /api/services and restarts by name; a refusal comes back as an ApiError with its status', async () => {

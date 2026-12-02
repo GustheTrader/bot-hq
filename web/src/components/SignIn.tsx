@@ -10,7 +10,10 @@ export function SignIn() {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(() => (new URLSearchParams(location.search).get('login') === 'failed' ? 'Sign-in didn’t finish. Try again.' : null));
+  const [error, setError] = useState<string | null>(() => {
+    const login = new URLSearchParams(location.search).get('login');
+    return login === 'failed' ? 'Sign-in didn’t finish. Try again.' : login === 'unavailable' ? 'Google sign-in isn’t set up on this server.' : null;
+  });
 
   const dev = async (e: React.FormEvent) => {
     e.preventDefault();

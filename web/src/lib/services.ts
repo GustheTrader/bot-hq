@@ -1,33 +1,14 @@
+import type { ServiceState, ServicesView, ServiceStatus } from '@shared/types';
 import { ApiError } from './api';
 import { elapsed } from './time';
 
 /**
  * The services Bot HQ supervises (server/src/supervisor.ts, GET /api/services): Build-flow, Home Service, Code Mode
- * and Redis when the server runs them as its children. The computer's owner sees them in HQ activity.
+ * and Redis when the server runs them as its children. The computer's owner sees them in HQ activity. The types are
+ * the server's own (server/src/types.ts), so the two sides cannot drift.
  */
 
-export type ServiceState = 'starting' | 'up' | 'unhealthy' | 'restarting' | 'stopped' | 'down' | 'unknown';
-
-export interface ServiceStatus {
-  name: string;
-  label: string;
-  managed: boolean;
-  state: ServiceState;
-  pid: number | null;
-  since: number;
-  startedAt: number | null;
-  starts: number;
-  restarts: number;
-  lastExit: { code: number | null; signal: string | null; at: number } | null;
-  lastReason: string | null;
-  nextStartAt: number | null;
-  health: { kind: 'http' | 'tcp' | 'redis'; target: string; ok: boolean | null; at: number | null; error: string | null; failures: number } | null;
-  log: string | null;
-}
-
-export interface ServiceEvent { at: number; service: string; label: string; kind: string; detail: string }
-
-export interface ServicesView { enabled: boolean; error: string | null; services: ServiceStatus[]; events: ServiceEvent[]; now?: number }
+export type { ServiceEvent, ServicesView, ServiceState, ServiceStatus } from '@shared/types';
 
 async function call<T>(method: string, path: string): Promise<T> {
   const res = await fetch(`/api/services${path}`, { method, credentials: 'include' });
@@ -59,6 +40,9 @@ export function serviceTone(s: Pick<ServiceStatus, 'state'>): Tone {
   }
 }
 
+/** The server's clock for a view (uptimes and countdowns come from server timestamps), else the browser's. */
+export const viewNow = (v: Pick<ServicesView, 'now'>, local = Date.now()): number => v.now ?? local;
+
 /** One line under the name: "Up 3h 4m · 2 restarts · last: killed by SIGKILL" / "Restarting in 4s · exited with code 1". */
 export function serviceLine(s: ServiceStatus, now = Date.now()): string {
   const parts: string[] = [];
@@ -78,6 +62,11 @@ export function servicesSummary(list: Pick<ServiceStatus, 'state'>[]): { text: s
   const bad = list.filter((s) => serviceTone(s) === 'bad' || s.state === 'stopped').length;
   const busy = list.filter((s) => serviceTone(s) === 'busy').length;
   if (bad) return { text: `${bad} of ${list.length} down`, tone: 'bad' };
-  if (busy) return { text: `${busy} of ${list.length} starting`, tone: 'busy' };
+  if (busy) {
+    // A watched service not checked yet reads "Checking" in its row, so the pill says so too.
+    const checking = list.filter((s) => s.state === 'unknown').length;
+    const word = checking === busy ? 'checking' : checking ? 'starting or checking' : 'starting';
+    return { text: `${busy} of ${list.length} ${word}`, tone: 'busy' };
+  }
   return { text: list.length === 1 ? 'Up' : `All ${list.length} up`, tone: 'ok' };
 }

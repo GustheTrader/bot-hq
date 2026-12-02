@@ -29,7 +29,8 @@ restarts them too: on SIGTERM the server stops each child (SIGTERM to its proces
 few seconds of the restart. Under supervisord keep `stopwaitsecs` above the longest grace (the default 10 s is
 enough). On Zo today `SERVICES` is unset, each app stays its own Zo service, and a deploy restarts only `bot-hq`.
 
-To retry a commit that failed, remove `failed` from `data/deploy/state.json`.
+To retry a commit that failed, remove `failed` from that same `state.json` (`$DATA_DIR/deploy/state.json` with
+`DATA_DIR`, which must then be an absolute path, the same one the server uses).
 To pause automatic deploys, stop the `bothq-deploy` service. One manual check:
 
     node scripts/auto-deploy.mjs --once

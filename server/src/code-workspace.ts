@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { ProjectError } from './projects.js';
-import { profile } from './profile.js';
+import { effectivePaths, profile } from './profile.js';
 
 /**
  * "Open in Code": register a project's folder with the T3 Code server on this computer (`t3 project add`),
@@ -23,7 +23,8 @@ const within = (child: string, parent: string) => child === parent || child.star
 export function resolveProjectFolder(folder: string, roots: string[] = codeRoots()): string {
   const f = folder.trim();
   if (!f) throw new ProjectError('This project has no folder yet. Add one in its settings.');
-  if (!path.isAbsolute(f)) throw new ProjectError(`The folder must be a full path, like ${profile.paths.projects}/pricing.`);
+  // The example follows WORKSPACE_PROJECTS_DIR with DATA_DIR; the legacy message stays exactly as it was.
+  if (!path.isAbsolute(f)) throw new ProjectError(`The folder must be a full path, like ${profile.legacy ? profile.paths.projects : effectivePaths().projects}/pricing.`);
   let real: string;
   try { real = fs.realpathSync(f); } catch { throw new ProjectError('That folder does not exist on the server.', 404); }
   if (!fs.statSync(real).isDirectory()) throw new ProjectError('That path is not a folder.');

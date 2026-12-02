@@ -94,7 +94,9 @@ const noteProviderError = (provider: VoiceProvider, status: number, detail: stri
 };
 
 /** Human-readable reason voice is unavailable, shown in the call dialog. */
-function voiceUnavailableMessage(): string {
+export function voiceUnavailableMessage(): string {
+  // XAI_API_KEY may be missing only with DATA_DIR set: name the pinned provider's missing key, not both.
+  if (env.voiceProvider === 'xai' && !env.xaiKey) return 'Voice is unavailable: VOICE_PROVIDER=xai is set but XAI_API_KEY is not configured on this server.';
   if (!voiceProviders().length) return 'Voice is unavailable: no XAI_API_KEY or OPENAI_API_KEY is configured on this server.';
   const detail = lastProviderError ? ` (${lastProviderError.slice(0, 200)})` : '';
   const hint = /credit|quota|billing|spend/i.test(lastProviderError) ? ' Add credits or set OPENAI_API_KEY to use the OpenAI fallback.' : ' Check the provider credits and keys.';

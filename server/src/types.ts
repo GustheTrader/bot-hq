@@ -468,3 +468,40 @@ export type ServerEvent =
   | { type: 'connections' }
   | { type: 'services' }
   | { type: 'ping' };
+
+// ---- supervised services (server/src/supervisor.ts, GET /api/services)
+
+export type HealthKind = 'http' | 'tcp' | 'redis';
+
+export type ServiceState =
+  | 'starting' // spawned, waiting for its first healthy answer
+  | 'up'
+  | 'unhealthy' // running, but health checks are failing
+  | 'restarting' // waiting to start again (backoff)
+  | 'stopped'
+  | 'down' // watched only: not answering
+  | 'unknown'; // watched only: not checked yet
+
+export interface ServiceEvent { at: number; service: string; label: string; kind: 'started' | 'exited' | 'restarting' | 'unhealthy' | 'up' | 'down' | 'stopped'; detail: string }
+
+export interface ServiceStatus {
+  name: string;
+  label: string;
+  managed: boolean;
+  state: ServiceState;
+  pid: number | null;
+  /** When the current state began. */
+  since: number;
+  /** When the running process started (managed, running). */
+  startedAt: number | null;
+  starts: number;
+  restarts: number;
+  lastExit: { code: number | null; signal: string | null; at: number } | null;
+  lastReason: string | null;
+  nextStartAt: number | null;
+  health: { kind: HealthKind; target: string; ok: boolean | null; at: number | null; error: string | null; failures: number } | null;
+  log: string | null;
+}
+
+/** GET /api/services. `now` is the server's clock, so uptimes and countdowns do not depend on the browser's. */
+export interface ServicesView { enabled: boolean; error: string | null; services: ServiceStatus[]; events: ServiceEvent[]; now?: number }

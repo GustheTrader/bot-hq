@@ -76,7 +76,16 @@ test('the owner sees the services and can restart one; nobody else can', async (
 
   const pid = supervisor()!.status()[0].pid;
   assert.equal((await as(owner, '/home/restart', 'POST')).status, 200);
+  // The answer comes once the old process is stopped, so the panel's reload never shows the old one as still up.
+  assert.notEqual(supervisor()!.status()[0].pid, pid, 'the old process is gone when the restart answers');
   await until('restarted', () => { const s = supervisor()!.status()[0]; return s.state === 'up' && s.pid && s.pid !== pid; });
   assert.equal(supervisor()!.status()[0].lastReason, 'restarted by the owner');
   off();
+});
+
+test('the public health answer names states only: no error text with paths or another server\'s pid', () => {
+  const h = servicesHealth(null, 'Not started: another Bot HQ (pid 4242) is running the services in /srv/secret-data/services.');
+  assert.equal(h.status, 503);
+  assert.deepEqual(h.body, { ok: false, supervised: false, services: [] });
+  assert.doesNotMatch(JSON.stringify(h.body), /4242|secret-data/);
 });
