@@ -17,3 +17,6 @@ docs/SPEC.md
 web/screenshots/
 tests/out/
 .vercel
+
+# Cloud workspace settings (deploy/cloud/bothq.env.example is the template)
+deploy/cloud/bothq.env

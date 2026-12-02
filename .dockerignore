@@ -1,0 +1,27 @@
+# Build context for deploy/cloud/Dockerfile. Only what the image builds from; never data or secrets.
+**/node_modules
+**/dist
+**/dist.*
+**/.wrangler
+**/.dev.vars
+data
+.env
+.env.*
+**/*.db
+**/*.db-*
+.git
+.github
+.vercel
+docs
+design
+experiments
+tests
+agents
+assets
+scripts
+web/screenshots
+web/artwork
+web/test
+server/test
+deploy/interserver
+deploy/cloud/bothq.env

@@ -1,0 +1,89 @@
+# Bot HQ cloud workspace (LC-16): the app container plus Redis, all state on ONE named volume.
+#
+#   cp deploy/cloud/bothq.env.example deploy/cloud/bothq.env    # fill in; never commit it
+#   docker compose -f deploy/cloud/compose.yaml up -d --build
+#   curl -fsS http://127.0.0.1:${BOTHQ_HTTP_PORT:-8797}/api/health
+#
+# Host settings (shell or a .env file beside this one): BOTHQ_HTTP_PORT (default 8797), BOTHQ_BIND (default
+# 127.0.0.1: reach it through a tunnel or reverse proxy; set 0.0.0.0 to publish on every interface),
+# BOTHQ_ENV_FILE (default ./bothq.env), BOTHQ_IMAGE (default bothq:local), build args BUILDFLOW_REF,
+# HOMESERVICE_REF, BOTHQ_REVISION, WITH_DESKTOP, WITH_HARNESSES (see Dockerfile).
+#
+# The volume layout:
+#   /data/grokbot.db, engines/, files/, profiles/, workspace/, hermes/   Bot HQ
+#   /data/secrets/        generated shared secrets (Build-flow key + JWT, Code Mode, session) and any *_FILE you add
+#   /data/services/       Build-flow media, Code Mode state
+#   /data/redis/          Redis AOF + RDB (mounted into the redis container as a sub path, so Redis sees only that)
+
+name: bothq
+
+services:
+  # One-shot: owns the volume's root for the app user and makes Redis's sub directory (a sub path must exist
+  # before it can be mounted). Runs as root, then exits.
+  init-volume:
+    image: ${BOTHQ_IMAGE:-bothq:local}
+    user: "0:0"
+    entrypoint: ["sh", "-c", "mkdir -p /data/redis && chown 1000:1000 /data && chmod 0700 /data"]
+    volumes:
+      - data:/data
+    restart: "no"
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--dir", "/data", "--save", "300 10"]
+    volumes:
+      - type: volume
+        source: data
+        target: /data
+        volume:
+          subpath: redis
+    depends_on:
+      init-volume:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    # Not published: only the app container reaches it, over the compose network.
+
+  bothq:
+    image: ${BOTHQ_IMAGE:-bothq:local}
+    build:
+      context: ../..
+      dockerfile: deploy/cloud/Dockerfile
+      args:
+        BUILDFLOW_REF: ${BUILDFLOW_REF:-ee9f88b4ead7715c34df8819a731e5a2555b8460}
+        HOMESERVICE_REF: ${HOMESERVICE_REF:-c556eca24af4d3b9b64dfed039788fa7e14f7ca6}
+        BOTHQ_REVISION: ${BOTHQ_REVISION:-}
+        WITH_DESKTOP: ${WITH_DESKTOP:-0}
+        WITH_HARNESSES: ${WITH_HARNESSES:-0}
+    env_file:
+      - path: ${BOTHQ_ENV_FILE:-./bothq.env}
+        required: true
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    ports:
+      - "${BOTHQ_BIND:-127.0.0.1}:${BOTHQ_HTTP_PORT:-8797}:8797"
+    volumes:
+      - data:/data
+    depends_on:
+      init-volume:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8797/api/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 4
+    restart: unless-stopped
+    # Bots' Chrome (WITH_DESKTOP=1) needs more than Docker's 64 MB default.
+    shm_size: 1gb
+    stop_grace_period: 30s
+
+volumes:
+  data:
