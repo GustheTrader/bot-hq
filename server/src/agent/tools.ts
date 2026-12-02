@@ -77,9 +77,11 @@ export function findBot(userId: string, fromBotId: string, nameOrId: string): { 
   return { ambiguous: `Several Bots are named "${wanted}". Use the id instead: ${best.map((b) => `${b.id} (${where(b.space_id)})`).join(', ')}.` };
 }
 
+/** What x_search answers without XAI_API_KEY (allowed only with DATA_DIR set). */
+export const X_SEARCH_OFF = 'Research on X is not set up on this server: XAI_API_KEY is missing. Tell the user it needs an xAI key.';
+
 /** Live X research through xAI's search tool. Returns the answer text followed by the posts it cites. */
 async function xSearch(a: any): Promise<string> {
-  if (!env.xaiKey) return 'Research on X is not set up on this server: XAI_API_KEY is missing. Tell the user it needs an xAI key.';
   const clean = (v: unknown) => (Array.isArray(v) ? v.map((h) => String(h).replace(/^@/, '').trim()).filter(Boolean).slice(0, 10) : []);
   const tool: Record<string, unknown> = { type: 'x_search' };
   const only = clean(a.handles);
@@ -552,6 +554,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'searching_web',
     label: 'Searching X',
     impl: async (a) => {
+      if (!env.xaiKey) return { output: X_SEARCH_OFF, summary: 'Failed: X research is not set up' };
       const r = await xSearch(a);
       return { output: r, summary: 'Searched X' };
     },

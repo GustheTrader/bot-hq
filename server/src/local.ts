@@ -53,9 +53,11 @@ async function password(): Promise<string> {
 
 const alive = async (n: number) => (await sh(`xdpyinfo -display :${n} >/dev/null 2>&1`, 10)).exit_code === 0;
 
-/** Bring display :n up with everything a screen needs. Idempotent: running pieces are left alone. */
-async function startDisplay(n: number): Promise<void> {
-  await password();
+/**
+ * The script that brings display :n up. DIR appears only as one shell word (QDIR), also in the failure message: a
+ * folder named like $(...) must not run anything. In the default layout QDIR is DIR, so the script is as it was.
+ */
+export function startDisplayScript(n: number): string {
   // Each piece is started detached and its pid kept in DIR/<piece>-N.pid; a live pid means "running".
   // (Matching command lines with pgrep -f would also match this very script, which names them.)
   // setsid makes each piece its own process group, so stopping one kills the group (xfwm4's D-Bus too).
@@ -79,9 +81,15 @@ fi
 up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet
 up ws || start ws websockify 127.0.0.1:${wsPort(n)} 127.0.0.1:${vncPort(n)}
 for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/${wsPort(n)}) 2>/dev/null && { echo ok; exit 0; }; sleep 0.1; done
-echo "the VNC bridge for :${n} did not come up (see ${DIR})"; exit 1
+echo "the VNC bridge for :${n} did not come up (see ${QDIR === DIR ? DIR : `"${QDIR}"`})"; exit 1
 `;
-  const r = await sh(script, 40);
+  return script;
+}
+
+/** Bring display :n up with everything a screen needs. Idempotent: running pieces are left alone. */
+async function startDisplay(n: number): Promise<void> {
+  await password();
+  const r = await sh(startDisplayScript(n), 40);
   if (r.exit_code !== 0) throw new Error(r.output.trim().slice(-300) || `could not start display :${n}`);
 }
 

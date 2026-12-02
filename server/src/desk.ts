@@ -53,6 +53,8 @@ export function cdpPortFor(screenId: string): number {
 
 interface Bundle { files: Record<string, string>; hash: string }
 let bundleCache: Bundle | null = null;
+/** The files installed in the desk folder, for tests. */
+export const deskBundle = (): Readonly<Bundle> => bundle();
 
 /** server/box/ sits next to both src/ (tsx) and dist/ (after tsc). */
 function bundle(): Bundle {

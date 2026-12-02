@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,13 +13,15 @@ const P = await import('../src/profile.js');
 const serverDir = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const srcUrl = pathToFileURL(path.join(serverDir, 'src') + '/').href;
 const tsx = path.resolve(serverDir, '../node_modules/.bin/tsx');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'profile-'));
+const made: string[] = [];
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-')); made.push(d); return d; };
+after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
 
 /** Run a TypeScript snippet in a fresh process with exactly `env` (plus PATH): `src` is the server's src/ URL. */
 function probe(env: Record<string, string>, body: string) {
   const dir = tmp();
   const file = path.join(dir, 'probe.mts');
-  fs.writeFileSync(file, `const src = ${JSON.stringify(srcUrl)};\n${body}\n`);
+  fs.writeFileSync(file, `const src = ${JSON.stringify(srcUrl)};\nconst honoUrl = ${JSON.stringify(import.meta.resolve('hono'))};\n${body}\n`);
   const r = spawnSync(tsx, [file], { cwd: serverDir, env: { PATH: process.env.PATH!, ...env }, encoding: 'utf8', timeout: 60_000 });
   const line = r.stdout.split('\n').find((l) => l.startsWith('RESULT '));
   return { status: r.status, stderr: r.stderr, out: line ? JSON.parse(line.slice(7)) : null };
@@ -142,7 +144,13 @@ test('paths on a remote (Orgo) computer stay today\'s; only a local box follows 
 
 test('shell paths are left alone unless they need quoting', () => {
   assert.equal(P.shellPath('/root/grokbot/files/bot_1'), '/root/grokbot/files/bot_1');
-  assert.equal(P.shellPath("/data/my bots/it's"), `'/data/my bots/it'\\''s'`);
+  // POSIX: close the quote, an escaped quote, reopen. One backslash in the string.
+  assert.equal(P.shellPath("/data/my bots/it's"), "'/data/my bots/it'" + '\\' + "''s'");
+  // And the shell reads each one back as exactly the path, running nothing.
+  for (const p of ["/data/my bots/it's", '/d/$(touch pwned)', '/d/`id`', '/d/a"b', "/d/'", '/d/x\\y', '/d/*']) {
+    const r = spawnSync('bash', ['-c', `printf %s ${P.shellPath(p)}`], { cwd: tmp(), encoding: 'utf8' });
+    assert.equal(r.stdout, p);
+  }
 });
 
 test('the session secret is generated once, kept 0600, and reused', () => {
@@ -285,4 +293,229 @@ console.log('RESULT ' + JSON.stringify({ enabled: C.composioEnabled(), tools: aw
   assert.match(r.out.catalog, /COMPOSIO_API_KEY is missing/);
   assert.match(r.out.direct, /COMPOSIO_API_KEY is missing/);
   assert.ok(fs.existsSync(path.join(d, 'grokbot.db')), 'the database is created in the data folder');
+});
+
+// ---------------------------------------------------------------- review fixes (PR #83)
+
+/** Probe code: the computer's owner (a primary bot) with a session; leaves `cookie` for app.request. */
+const SIGN_IN = `const { db, now } = await import(src + 'db.ts');
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u-own', 'o@example.com', 'Owner', now());
+db.prepare('INSERT INTO bots(id,user_id,name,label,description,instructions,avatar_shape,avatar_color,mode,is_primary,created_at,updated_at,engine) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  .run('bot-own', 'u-own', 'Gus', '', '', '', 'blob', 'blue', 'personal', 1, now(), now(), 'primary');
+db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run('tok-own', 'u-own', now(), now() + 3600_000);
+const cookie = 'grokbot_session=tok-own';`;
+
+test('a key written twice is refused even when identical (JSON.parse would keep only the last)', () => {
+  assert.throws(() => P.parseConfig('{"PORT": 1, "PORT": 2}', '/d/config.json'), /PORT is given twice/);
+  assert.throws(() => P.parseConfig('{"PORT": null, "port": 2}', '/d/config.json'), /PORT is given twice/);
+  // Nested objects and strings that look like keys are not top-level settings.
+  assert.deepEqual(P.parseConfig('{"EXTRA_MCP_SERVERS": {"a": {"url": "u"}, "b": {"url": "u"}}, "NOTE": "\\"PORT\\": 1", "PORT": 3}', '/c'),
+    { EXTRA_MCP_SERVERS: '{"a":{"url":"u"},"b":{"url":"u"}}', NOTE: '"PORT": 1', PORT: '3' });
+});
+
+test('a blank KEY= in the environment does not hide the config file value', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ COMPOSIO_API_KEY: 'from-file', PORT: 9001 }));
+  const e: Record<string, string | undefined> = { DATA_DIR: d, COMPOSIO_API_KEY: '', PORT: '9002' };
+  assert.deepEqual(P.applyConfig(e).applied, ['COMPOSIO_API_KEY']);
+  assert.equal(e.COMPOSIO_API_KEY, 'from-file');
+  assert.equal(e.PORT, '9002');
+});
+
+test('an empty secret file is refused, never returned as the secret', () => {
+  const d = tmp();
+  const p = P.loadProfile({ DATA_DIR: d });
+  fs.writeFileSync(path.join(d, 'secrets', 'session_secret'), '\n');
+  assert.throws(() => P.persistentSecret('session_secret', p), (e: any) => e instanceof P.ProfileError && /session_secret is empty; delete it/.test(e.message));
+  fs.rmSync(path.join(d, 'secrets', 'session_secret'));
+  const a = P.persistentSecret('session_secret', p);
+  assert.ok(a.length >= 40);
+  assert.deepEqual(fs.readdirSync(path.join(d, 'secrets')), ['session_secret'], 'no temporary file is left behind');
+});
+
+test('servers starting together on one data folder agree on one secret', async () => {
+  const d = tmp();
+  const at = Date.now() + 4000;
+  const body = `const P = await import(src + 'profile.ts');
+while (Date.now() < ${at}) { /* start together */ }
+console.log('RESULT ' + JSON.stringify(P.persistentSecret('session_secret')));`;
+  const file = path.join(tmp(), 'race.mts');
+  fs.writeFileSync(file, `const src = ${JSON.stringify(srcUrl)};\n${body}\n`);
+  const run = () => new Promise<{ status: number | null; out: string; err: string }>((resolve) => {
+    const c = spawn(tsx, [file], { cwd: serverDir, env: { PATH: process.env.PATH!, DATA_DIR: d } });
+    let out = '', err = '';
+    c.stdout.on('data', (b) => (out += b)); c.stderr.on('data', (b) => (err += b));
+    c.on('close', (status) => resolve({ status, out, err }));
+  });
+  const results = await Promise.all(Array.from({ length: 8 }, run));
+  const secrets = results.map((r) => {
+    assert.equal(r.status, 0, r.err);
+    return JSON.parse(r.out.split('\n').find((l) => l.startsWith('RESULT '))!.slice(7));
+  });
+  assert.equal(new Set(secrets).size, 1, 'every start uses the same secret');
+  assert.equal(secrets[0], fs.readFileSync(path.join(d, 'secrets', 'session_secret'), 'utf8').trim());
+  assert.deepEqual(fs.readdirSync(path.join(d, 'secrets')), ['session_secret']);
+});
+
+test('DATA_DIR never signs with the .env.example placeholder; legacy keeps today\'s rule', () => {
+  const d = tmp();
+  const body = `const { env } = await import(src + 'env.ts'); console.log('RESULT ' + JSON.stringify(env.sessionSecret));`;
+  const r = probe({ DATA_DIR: d, HOME: tmp(), SESSION_SECRET: P.EXAMPLE_SESSION_SECRET }, body);
+  assert.equal(r.status, 0, r.stderr);
+  assert.notEqual(r.out, P.EXAMPLE_SESSION_SECRET);
+  assert.equal(r.out, fs.readFileSync(path.join(d, 'secrets', 'session_secret'), 'utf8').trim());
+  assert.match(r.stderr, /SESSION_SECRET is the placeholder from \.env\.example/);
+  const own = probe({ DATA_DIR: d, HOME: tmp(), SESSION_SECRET: 'my-own-secret' }, body);
+  assert.equal(own.out, 'my-own-secret');
+  const legacy = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', COMPUTER_PROVIDER: 'local', DB_PATH: path.join(tmp(), 'g.db'), SESSION_SECRET: P.EXAMPLE_SESSION_SECRET }, body);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(legacy.out, P.EXAMPLE_SESSION_SECRET, 'without DATA_DIR nothing changes');
+});
+
+test('.env.example leaves SESSION_SECRET and COMPUTER_PROVIDER unset', () => {
+  const text = fs.readFileSync(path.join(serverDir, '..', '.env.example'), 'utf8');
+  assert.doesNotMatch(text, /^SESSION_SECRET=/m);
+  assert.doesNotMatch(text, /^COMPUTER_PROVIDER=/m);
+});
+
+test('COMPUTER_PROVIDER: legacy exactly as before; with DATA_DIR an unknown value refuses to start', () => {
+  for (const [v, want] of [[undefined, 'orgo'], ['local', 'local'], ['orgo', 'orgo'], ['Local', 'orgo'], ['anything', 'orgo']] as const) {
+    assert.equal(P.parseComputerProvider(v, true), want, `legacy ${v}`);
+  }
+  for (const [v, want] of [[undefined, 'local'], ['', 'local'], ['local', 'local'], ['orgo', 'orgo'], [' Orgo ', 'orgo'], ['LOCAL', 'local']] as const) {
+    assert.equal(P.parseComputerProvider(v, false), want, `data dir ${v}`);
+  }
+  assert.throws(() => P.parseComputerProvider('orgoo', false), /COMPUTER_PROVIDER must be "local" or "orgo", not "orgoo"/);
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPUTER_PROVIDER: 'lokal' }, `await import(src + 'env.ts'); console.log('RESULT {}');`);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /COMPUTER_PROVIDER must be "local" or "orgo", not "lokal"/);
+});
+
+test('/computer/profile reports the paths in use, overrides included', () => {
+  const d = tmp();
+  const o = tmp();
+  const over = {
+    DB_PATH: path.join(o, 'db.sqlite'), ENGINES_DIR: path.join(o, 'eng'), MACRO_AUTH_HOME: path.join(o, 'macro'), HERMES_HOME_PRIMARY: path.join(o, 'hermes'),
+    LOCAL_SCREENS_DIR: path.join(o, 'screens'), PROVIDER_KEYS_FILE: path.join(o, 'keys.json'), WORKSPACE_PROJECTS_DIR: path.join(o, 'projects'),
+  };
+  const r = probe({ DATA_DIR: d, HOME: tmp(), ...over }, `const { env } = await import(src + 'env.ts');
+const { configApi } = await import(src + 'routes-config.ts');
+const { api } = await import(src + 'routes.ts');
+const { Hono } = await import(honoUrl);
+const app = new Hono(); app.route('/api', api); app.route('/api', configApi);
+${SIGN_IN}
+const res = await app.request('/api/computer/profile', { headers: { cookie } });
+console.log('RESULT ' + JSON.stringify({ status: res.status, body: await res.json(), env: { db: env.dbPath, engines: env.enginesDir, macroAuth: env.macroAuthHome, hermesHome: env.hermesHome, localScreens: env.localScreensDir } }));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.out.status, 200, JSON.stringify(r.out.body));
+  const paths = r.out.body.paths;
+  for (const k of ['db', 'engines', 'macroAuth', 'hermesHome', 'localScreens']) assert.equal(paths[k], r.out.env[k], k);
+  assert.equal(paths.providerKeys, over.PROVIDER_KEYS_FILE);
+  assert.equal(paths.projects, over.WORKSPACE_PROJECTS_DIR);
+  assert.equal(paths.files, path.join(d, 'files'), 'no override: the default');
+  assert.equal(r.out.body.defaults.db, path.join(d, 'grokbot.db'));
+  assert.deepEqual(P.effectivePaths(P.resolveProfile({}), {}), P.resolveProfile({}).paths, 'no overrides: the defaults');
+});
+
+test('ACP harness turns run under this server\'s profile, also with a remote (Orgo) computer', () => {
+  const d = tmp();
+  const body = `const H = await import(src + 'harness.ts'); const { env } = await import(src + 'env.ts');
+console.log('RESULT ' + JSON.stringify({ root: H.LIB_ROOT, localBox: env.localBox }));`;
+  const remote = probe({ DATA_DIR: d, HOME: tmp(), COMPUTER_PROVIDER: 'orgo', ORGO_API_KEY: 'k' }, body);
+  assert.equal(remote.status, 0, remote.stderr);
+  assert.deepEqual(remote.out, { root: path.join(d, 'files'), localBox: false });
+  const legacy = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', ORGO_API_KEY: 'k', DB_PATH: path.join(tmp(), 'g.db') }, body);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.deepEqual(legacy.out, { root: '/root/grokbot/files', localBox: false }, 'without DATA_DIR exactly as before');
+});
+
+test('without COMPOSIO_API_KEY the prompt offers no Composio tools; with it the text is unchanged', async () => {
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp() }, `const Pr = await import(src + 'agent/prompt.ts');
+console.log('RESULT ' + JSON.stringify({ off: Pr.appToolLines('Jeff'), on: Pr.appToolLines('Jeff', true) }));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.out.off, /COMPOSIO_|request_app_connection/);
+  assert.match(r.out.off, /not set up on this server/);
+  assert.equal(r.out.on, `- Connected apps (Gmail, Calendar, Slack, GitHub, Notion and many more): find the right action with COMPOSIO_SEARCH_TOOLS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. When an app is connected, prefer it over doing the same thing in the browser. If the app you need is not connected, call request_app_connection and stop; you will be told when it is connected.
+- Some actions in connected apps wait for Jeff to approve them. The tool call simply takes longer and then returns. If the answer is that they declined, do not retry; find another way or say what you could not do.
+`, 'the legacy prompt stays byte-identical');
+});
+
+test('without COMPOSIO_API_KEY the integration routes answer "not set up" instead of a 500', () => {
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp(), APP_URL: 'http://app' }, `const { api } = await import(src + 'routes.ts');
+const { Hono } = await import(honoUrl);
+const app = new Hono(); app.route('/api', api);
+${SIGN_IN}
+const apps = await app.request('/api/apps', { headers: { cookie } });
+const connect = await app.request('/api/apps/gmail/connect', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' });
+const remove = await app.request('/api/apps/gmail', { method: 'DELETE', headers: { cookie } });
+const google = await app.request('/api/auth/google/start');
+console.log('RESULT ' + JSON.stringify({ apps: [apps.status, await apps.json()], connect: [connect.status, await connect.json()], remove: remove.status, google: [google.status, google.headers.get('location')] }));`);
+  assert.equal(r.status, 0, r.stderr);
+  const off = 'Connected apps are not set up on this server: COMPOSIO_API_KEY is missing.';
+  assert.deepEqual(r.out.apps, [200, { apps: [], connected: [], connectedApps: [], categories: [], total: 0, disabled: off }]);
+  assert.deepEqual(r.out.connect, [503, { error: off }]);
+  assert.equal(r.out.remove, 503);
+  assert.deepEqual(r.out.google, [302, 'http://app/?login=unavailable']);
+});
+
+test('x_search without a key reports a failure, not "Searched X"; pinned xAI voice names its missing key', () => {
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp(), VOICE_PROVIDER: 'xai', OPENAI_API_KEY: 'sk-test' }, `const T = await import(src + 'agent/tools.ts');
+const V = await import(src + 'voice.ts');
+const x = T.TOOLS.find((t) => t.name === 'x_search');
+console.log('RESULT ' + JSON.stringify({ x: await x.impl({ query: 'q' }, { userId: 'u', botId: 'b' }), voice: V.voiceUnavailableMessage() }));`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.out.x.output, 'Research on X is not set up on this server: XAI_API_KEY is missing. Tell the user it needs an xAI key.');
+  assert.match(r.out.x.summary, /^Failed/);
+  assert.equal(r.out.voice, 'Voice is unavailable: VOICE_PROVIDER=xai is set but XAI_API_KEY is not configured on this server.');
+});
+
+test('the local screens script never runs what a folder name holds; the default script is unchanged', () => {
+  const base = tmp();
+  const dir = path.join(base, '$(touch PWNED)');
+  const body = `const L = await import(src + 'local.ts'); console.log('RESULT ' + JSON.stringify(L.startDisplayScript(7)));`;
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp(), LOCAL_SCREENS_DIR: dir }, body);
+  assert.equal(r.status, 0, r.stderr);
+  const echo = (r.out as string).split('\n').find((l) => l.startsWith('echo "the VNC bridge'))!;
+  const run = spawnSync('bash', ['-c', echo], { cwd: base, encoding: 'utf8' });
+  assert.equal(run.stdout, `the VNC bridge for :7 did not come up (see ${dir})\n`);
+  assert.ok(!fs.existsSync(path.join(base, 'PWNED')), 'nothing ran');
+  const legacy = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', COMPUTER_PROVIDER: 'local', DB_PATH: path.join(tmp(), 'g.db') }, body);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.ok((legacy.out as string).includes('\necho "the VNC bridge for :7 did not come up (see /root/grokbot/local-screens)"; exit 1\n'));
+  assert.ok((legacy.out as string).includes('\ncd /root/grokbot/local-screens\n'));
+});
+
+test('the desk bundle carries paths.json only when the desk is not at today\'s Zo paths', () => {
+  const d = tmp();
+  const body = `const D = await import(src + 'desk.ts'); console.log('RESULT ' + JSON.stringify(D.deskBundle().files['paths.json'] ?? null));`;
+  const data = probe({ DATA_DIR: d, HOME: tmp() }, body);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(JSON.parse(data.out), { root: path.join(d, 'desk'), profiles: path.join(d, 'profiles'), files: path.join(d, 'files'), logs: path.join(d, 'desk', 'logs') });
+  const remote = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPUTER_PROVIDER: 'orgo', ORGO_API_KEY: 'k' }, body);
+  assert.equal(remote.out, null, 'a remote computer keeps the default layout');
+  const legacy = probe({ HOME: tmp(), XAI_API_KEY: 'x', COMPOSIO_API_KEY: 'c', SESSION_SECRET: 's', COMPUTER_PROVIDER: 'local', DB_PATH: path.join(tmp(), 'g.db') }, body);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(legacy.out, null);
+});
+
+test('auto-deploy refuses a relative DATA_DIR (the server would resolve it from another folder)', async () => {
+  // @ts-ignore: a plain script, outside the server's TypeScript project
+  const D = await import('../../scripts/auto-deploy.mjs');
+  assert.equal(D.deployStateDir('/repo', undefined), '/repo/data/deploy');
+  assert.equal(D.deployStateDir('/repo', '/srv/bothq'), '/srv/bothq/deploy');
+  assert.throws(() => D.deployStateDir('/repo', 'bothq-data'), /DATA_DIR must be an absolute path for auto-deploy, not "bothq-data"/);
+});
+
+test('moving to DATA_DIR on a local computer warns while the old Library or profiles are left behind', () => {
+  const d = tmp();
+  const p = P.resolveProfile({ DATA_DIR: d });
+  const has = (...fs: string[]) => (f: string) => fs.includes(f);
+  assert.equal(P.movedDataNotice(true, P.resolveProfile({}), () => true), null, 'legacy: never');
+  assert.equal(P.movedDataNotice(false, p, () => true), null, 'remote computer: its paths did not change');
+  assert.equal(P.movedDataNotice(true, p, has()), null, 'nothing to move');
+  assert.equal(P.movedDataNotice(true, p, has('/root/grokbot/files', path.join(d, 'files'))), null, 'already moved');
+  const m = P.movedDataNotice(true, p, has('/root/grokbot/files', '/root/grokbot/profiles'))!;
+  assert.match(m, new RegExp(`${path.join(d, 'files').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is used instead of /root/grokbot/files`));
+  assert.match(m, /\/root\/grokbot\/profiles/);
+  assert.match(m, /Moving an existing install/);
 });

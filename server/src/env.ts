@@ -1,5 +1,5 @@
 // First: fills process.env from config.json before anything below reads it (see profile.ts).
-import { persistentSecret, profile } from './profile.js';
+import { EXAMPLE_SESSION_SECRET, parseComputerProvider, persistentSecret, profile } from './profile.js';
 import fs from 'node:fs';
 
 function req(name: string): string {
@@ -37,9 +37,15 @@ const legacy = profile.legacy;
  * COMPUTER_PROVIDER=local. DATA_DIR: this machine unless COMPUTER_PROVIDER=orgo (Orgo needs a key, so it is never
  * the silent default of a fresh data folder).
  */
-const computerProvider = legacy
-  ? (process.env.COMPUTER_PROVIDER === 'local' ? 'local' : 'orgo')
-  : (process.env.COMPUTER_PROVIDER === 'orgo' ? 'orgo' : 'local');
+const computerProvider = parseComputerProvider(process.env.COMPUTER_PROVIDER, legacy);
+
+/** DATA_DIR mode: SESSION_SECRET when given (not the .env.example placeholder), else the generated one. */
+function dataDirSessionSecret(): string {
+  const given = optionalSecret('SESSION_SECRET');
+  if (given && given !== EXAMPLE_SESSION_SECRET) return given;
+  if (given) console.warn('[profile] SESSION_SECRET is the placeholder from .env.example; using the generated secret in $DATA_DIR/secrets instead');
+  return persistentSecret('session_secret');
+}
 
 const configuredMaxBots = Number(process.env.MAX_BOTS ?? 4);
 const hermesHome = process.env.HERMES_HOME_PRIMARY ?? profile.paths.hermesHome;
@@ -67,7 +73,7 @@ export const env = {
   composioKey: legacy ? req('COMPOSIO_API_KEY') : optionalSecret('COMPOSIO_API_KEY'),
   computerProvider,
   orgoKey: computerProvider === 'orgo' ? secret('ORGO_API_KEY') : (process.env.ORGO_API_KEY ?? ''),
-  sessionSecret: legacy ? req('SESSION_SECRET') : (optionalSecret('SESSION_SECRET') || persistentSecret('session_secret')),
+  sessionSecret: legacy ? req('SESSION_SECRET') : dataDirSessionSecret(),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? profile.paths.db,
 

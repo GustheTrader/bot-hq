@@ -67,12 +67,18 @@ export function parseConfig(text: string, file: string): Record<string, string> 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new ProfileError(`config file ${file} must hold one JSON object, e.g. {"MODE": "cloud", "PORT": 8797}`);
   }
+  // JSON.parse keeps only the last of two identical keys, so look at the keys as written.
+  const seen = new Set<string>();
+  for (const key of topLevelKeys(text)) {
+    const name = key.toUpperCase();
+    if (seen.has(name)) throw new ProfileError(`config file ${file}: ${name} is given twice`);
+    seen.add(name);
+  }
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new ProfileError(`config file ${file}: "${key}" is not a setting name (use the environment variable's name, e.g. PORT)`);
     const name = key.toUpperCase();
     if (name === 'DATA_DIR' || name === 'CONFIG_FILE') throw new ProfileError(`config file ${file}: ${name} cannot be set from the config file; set it in the environment`);
-    if (name in out) throw new ProfileError(`config file ${file}: ${name} is given twice`);
     if (value === null || value === undefined) continue;
     if (typeof value === 'string') out[name] = value;
     else if (typeof value === 'number') {
@@ -84,8 +90,29 @@ export function parseConfig(text: string, file: string): Record<string, string> 
   return out;
 }
 
+/** The keys of the top-level object of `text`, which must be valid JSON, as written (duplicates included). */
+function topLevelKeys(text: string): string[] {
+  const keys: string[] = [];
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{' || ch === '[') depth++;
+    else if (ch === '}' || ch === ']') depth--;
+    else if (ch === '"') {
+      const start = i;
+      for (i++; text[i] !== '"'; i++) if (text[i] === '\\') i++;
+      if (depth !== 1) continue;
+      let j = i + 1;
+      while (/\s/.test(text[j] ?? '')) j++;
+      if (text[j] === ':') keys.push(JSON.parse(text.slice(start, i + 1)));
+    }
+  }
+  return keys;
+}
+
 /**
- * Read the config file (if any) into `e` for every name `e` does not already have. Returns the file read and
+ * Read the config file (if any) into `e` for every name `e` does not already have (an empty value counts as not
+ * set, so a blank `KEY=` line in .env does not hide the file's value). Returns the file read and
  * the names it supplied.
  */
 export function applyConfig(e: Env = process.env): { file: string | null; applied: string[] } {
@@ -99,7 +126,7 @@ export function applyConfig(e: Env = process.env): { file: string | null; applie
   const values = parseConfig(text, where.file);
   const applied: string[] = [];
   for (const [name, value] of Object.entries(values)) {
-    if (e[name] !== undefined) continue;
+    if (e[name] !== undefined && e[name] !== '') continue;
     e[name] = value;
     applied.push(name);
   }
@@ -276,26 +303,105 @@ export function shellPath(p: string): string {
 /**
  * A secret this server makes for itself once and keeps in <secrets>/<name> (0600), e.g. the session secret in a
  * fresh data folder. Only in DATA_DIR mode: the legacy layout keeps its secrets in .env.
+ *
+ * The file appears complete or not at all: the value is written to a temporary file first and then hard-linked to
+ * its name, which fails if the name exists (O_EXCL semantics). Two servers starting at once on one folder therefore
+ * agree on the first one's value, and a crash can never leave a half-written secret behind. An empty file is not a
+ * secret: it refuses to start instead of keying every signature with nothing.
  */
 export function persistentSecret(name: string, p: Profile = profile): string {
   if (!p.dataDir) throw new ProfileError(`${name} must be set (generated secrets need DATA_DIR)`);
   const file = path.join(ensureDir(p.paths.secrets), name);
-  try {
-    const existing = fs.readFileSync(file, 'utf8').trim();
-    if (existing) return existing;
-  } catch (err: any) { if (err?.code !== 'ENOENT') throw err; }
+  const read = (): string | null => {
+    let text: string;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (err: any) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
+    const value = text.trim();
+    if (!value) throw new ProfileError(`${file} is empty; delete it to have a new ${name} generated, or put the secret in it`);
+    return value;
+  };
+  const existing = read();
+  if (existing !== null) return existing;
   const value = crypto.randomBytes(32).toString('base64url');
-  // wx: two servers starting at once on one folder must not each write their own.
-  try { fs.writeFileSync(file, `${value}\n`, { mode: 0o600, flag: 'wx' }); } catch (err: any) {
-    if (err?.code === 'EEXIST') return fs.readFileSync(file, 'utf8').trim();
-    throw err;
-  }
-  return value;
+  const temp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  try {
+    fs.writeSync(fd, `${value}\n`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  try {
+    fs.linkSync(temp, file);
+    return value;
+  } catch (err: any) {
+    if (err?.code !== 'EEXIST') throw err;
+    return read() ?? persistentSecret(name, p); // another start got there first: use its secret
+  } finally { fs.rmSync(temp, { force: true }); }
 }
 
-/** What the owner may see of the profile: modes and paths, never a secret. */
-export function describeProfile(p: Profile = profile) {
-  return { mode: p.mode, dataDir: p.dataDir, legacy: p.legacy, configFile: p.configFile, fromConfig: p.fromConfig, paths: p.paths };
+/**
+ * The environment overrides of the profile's paths, as their readers apply them (env.ts, workspace.ts,
+ * skill-library.ts, dataplane/fs.ts, provider-keys.ts). `orEmpty`: an empty value also falls back to the default.
+ */
+const OVERRIDES: { key: keyof Paths; name: string; orEmpty?: boolean }[] = [
+  { key: 'db', name: 'DB_PATH' },
+  { key: 'engines', name: 'ENGINES_DIR' },
+  { key: 'macroAuth', name: 'MACRO_AUTH_HOME' },
+  { key: 'hermesHome', name: 'HERMES_HOME_PRIMARY' },
+  { key: 'localScreens', name: 'LOCAL_SCREENS_DIR' },
+  { key: 'providerKeys', name: 'PROVIDER_KEYS_FILE', orEmpty: true },
+  { key: 'projects', name: 'WORKSPACE_PROJECTS_DIR' },
+  { key: 'skillsZo', name: 'SKILLS_ZO_DIR' },
+  { key: 'skillsAnthropic', name: 'SKILLS_ANTHROPIC_DIR' },
+  { key: 'dataCatalog', name: 'DATA_CATALOG' },
+];
+
+/** The paths the server actually uses: the profile's defaults with the environment overrides applied. */
+export function effectivePaths(p: Profile = profile, e: Env = process.env): Paths {
+  const out = { ...p.paths };
+  for (const { key, name, orEmpty } of OVERRIDES) {
+    const v = e[name];
+    if (v === undefined || (orEmpty && !v)) continue;
+    out[key] = v;
+  }
+  return out;
+}
+
+/** What the owner may see of the profile: modes and paths, never a secret. `paths` are the ones in use. */
+export function describeProfile(p: Profile = profile, e: Env = process.env) {
+  return { mode: p.mode, dataDir: p.dataDir, legacy: p.legacy, configFile: p.configFile, fromConfig: p.fromConfig, paths: effectivePaths(p, e), defaults: p.paths };
+}
+
+/** SESSION_SECRET's placeholder in .env.example. Publicly known, so DATA_DIR mode never signs with it. */
+export const EXAMPLE_SESSION_SECRET = 'change-me-to-a-long-random-string';
+
+export type ComputerProvider = 'orgo' | 'local';
+
+/**
+ * COMPUTER_PROVIDER. Legacy (DATA_DIR unset): local only for exactly "local", anything else Orgo, as before.
+ * DATA_DIR: local when unset, "local" or "orgo" in any case, anything else refuses to start (a typo must not
+ * silently run the bots' shell commands on this machine).
+ */
+export function parseComputerProvider(v: string | undefined, legacy: boolean): ComputerProvider {
+  if (legacy) return v === 'local' ? 'local' : 'orgo';
+  const c = (v ?? '').trim().toLowerCase();
+  if (!c) return 'local';
+  if (c === 'local' || c === 'orgo') return c;
+  throw new ProfileError(`COMPUTER_PROVIDER must be "local" or "orgo", not "${v}"`);
+}
+
+/**
+ * With DATA_DIR set and the bots' computer being this machine, the Library and Chrome profiles are read from
+ * DATA_DIR. Nothing moves the folders an install kept at today's Zo paths, so say so when they are still there.
+ */
+export function movedDataNotice(localBox: boolean, p: Profile = profile, exists: (f: string) => boolean = fs.existsSync): string | null {
+  if (p.legacy || !localBox) return null;
+  const left = ([[ZO.files, p.paths.files], [ZO.profiles, p.paths.profiles]] as const)
+    .filter(([was, now]) => was !== now && exists(was) && !exists(now));
+  if (!left.length) return null;
+  return `DATA_DIR is set, so ${left.map(([was, now]) => `${now} is used instead of ${was}`).join(' and ')}. `
+    + `The old folder${left.length > 1 ? 's are' : ' is'} still there and ${left.length > 1 ? 'are' : 'is'} not read: move ${left.length > 1 ? 'them' : 'it'} (docs/PROFILE.md, "Moving an existing install").`;
 }
 
 function load(): Profile {
