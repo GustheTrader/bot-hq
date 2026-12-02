@@ -123,6 +123,8 @@ COPY --from=homeservice /hs                                         homeservice
 COPY --from=codemode  /codemode                                     codemode
 COPY deploy/cloud/entrypoint.sh /usr/local/bin/bothq-entrypoint
 COPY deploy/cloud/hermes-setup.mjs /app/deploy/hermes-setup.mjs
+# What deploy.sh copies out of the image onto a server: the compose file, the updater and the settings template.
+COPY deploy/cloud/compose.yaml deploy/cloud/updater.sh deploy/cloud/bothq.env.example deploy/cloud/deploy.sh /app/deploy/
 
 ARG BOTHQ_REVISION=
 # Everything the server keeps follows DATA_DIR (runtime profile, docs/PROFILE.md). HOME is on the volume too, so the

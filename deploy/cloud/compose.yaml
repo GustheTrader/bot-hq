@@ -121,5 +121,30 @@ services:
       retries: 4
     restart: unless-stopped
 
+  # Optional (profile "autodeploy"): follows UPDATE_IMAGE's tag and moves bothq to each new digest once Bot HQ is
+  # idle, with a health check and a rollback (updater.sh). Talks to the host's Docker. Not Watchtower: it waits for
+  # the bots to finish, recreates only bothq, and rolls back.
+  updater:
+    profiles: ["autodeploy"]
+    image: docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+    entrypoint: ["sh", "/deploy/updater.sh"]
+    environment:
+      UPDATE_IMAGE: ${UPDATE_IMAGE:-ghcr.io/gusthetrader/bot-hq:main}
+      UPDATE_INTERVAL: ${UPDATE_INTERVAL:-300}
+      HEALTH_TIMEOUT: ${HEALTH_TIMEOUT:-240}
+      DOCKER_CONFIG: /deploy/.docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/deploy
+      - type: volume
+        source: data
+        target: /state
+        volume:
+          subpath: deploy
+    depends_on:
+      bothq:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   data:
