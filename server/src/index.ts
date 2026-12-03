@@ -1,5 +1,7 @@
 // Must stay the first import: loads the runtime profile (config.json), then refuses to start on test-only switches or an unsafe bridge listener.
 import './grok-guard.js';
+// Second: starts the trace exporter (when configured) before anything records a span.
+import { startAuditPrune } from './lib/telemetry.js';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
@@ -36,6 +38,7 @@ import { startIdleWatcher } from './idle.js';
 import { workspaceApi } from './routes-workspace.js';
 import { startScreenSleeper } from './screen-sleep.js';
 import { mcpApi } from './mcp.js';
+import { auditApi } from './routes-audit.js';
 import { initEngines } from './engine.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
@@ -101,6 +104,7 @@ app.route('/api/workspace', workspaceApi);
 app.route('/api/grok-panel', grokPanelApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
+app.route('/api/audit', auditApi);
 app.route('/api', api);
 app.route('/api', configApi);
 
@@ -133,6 +137,7 @@ initProactive(enqueue);
 // Build-flow, Home Service, Code Mode and Redis as children of Bot HQ, when SERVICES says so (off by default).
 startServices();
 startIdleWatcher();
+startAuditPrune();
 startScreenSleeper();
 initEngines();
 recoverGrokJobs();
