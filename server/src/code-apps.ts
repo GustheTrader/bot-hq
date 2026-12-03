@@ -11,25 +11,27 @@ import { token } from './lib/ids.js';
 import { findT3Bin } from './code-workspace.js';
 
 /**
- * The Code tab's tools: T3 Code, OpenCode and herdr (in a web terminal), each running on this computer on a
- * loopback port and shown inside Bot HQ. They expect the root of their own web address, so each one gets a
- * subdomain of CODE_DOMAIN (t3.<domain>, opencode.<domain>, herdr.<domain>) pointed at this server, and this
- * file routes those hosts to the tool, page requests and WebSockets alike.
+ * The Code tab's tools: T3 Code, OpenCode, herdr (in a web terminal) and Cloudroom (its Linux desktop interface),
+ * each running on this computer on a loopback port and shown inside Bot HQ. They expect the root of their own web
+ * address, so each one gets a subdomain of CODE_DOMAIN (t3.<domain>, opencode.<domain>, herdr.<domain>,
+ * cloudroom.<domain>) pointed at this server, and this file routes those hosts to the tool, page requests and
+ * WebSockets alike.
  *
- * These tools run commands on the computer, so only its owner may open them. Bot HQ's session cookie does
- * not reach another host, so the Code tab asks for a one-time ticket (one minute, one tool) and opens
- * `https://<tool>.<domain>/__bothq/enter?t=<ticket>`; that sets a signed cookie for that host alone
- * (Partitioned, so it also works inside Bot HQ's frame) and every later request checks it.
+ * These tools run commands on the computer, so only its owner may open them, plus the accounts named in
+ * CODE_ALLOWED_EMAILS. Bot HQ's session cookie does not reach another host, so the Code tab asks for a one-time
+ * ticket (one minute, one tool) and opens `https://<tool>.<domain>/__bothq/enter?t=<ticket>`; that sets a signed
+ * cookie for that host alone (Partitioned, so it also works inside Bot HQ's frame) and every later request checks it.
  *
  *   CODE_DOMAIN=example.com
- *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681   (these are the defaults)
+ *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850   (the defaults)
+ *   CODE_ALLOWED_EMAILS=a@example.com,b@example.com   (besides the owner; empty = the owner only)
  */
 
-export type CodeAppId = 't3' | 'opencode' | 'herdr';
+export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
 export interface CodeApp { id: CodeAppId; name: string; target: URL }
 
-const NAMES: Record<CodeAppId, string> = { t3: 'T3 Code', opencode: 'OpenCode', herdr: 'herdr' };
-const DEFAULTS = 't3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681';
+const NAMES: Record<CodeAppId, string> = { t3: 'T3 Code', opencode: 'OpenCode', herdr: 'herdr', cloudroom: 'Cloudroom' };
+const DEFAULTS = 't3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850';
 const COOKIE = 'bhq_code';
 const COOKIE_TTL_S = 12 * 3600;
 const TICKET_TTL_MS = 60_000;
@@ -70,6 +72,21 @@ export function appForHost(forwarded: string | null | undefined, host: string | 
 /** Only the owner of the bots' computer (not a workspace member) may open tools that run commands on it. */
 export const ownsComputer = (userId: string) => !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(userId);
 
+/** CODE_ALLOWED_EMAILS, lower-cased. Read on every check, so a changed .env takes effect at the next restart. */
+const allowedEmails = () => new Set((process.env.CODE_ALLOWED_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+
+/**
+ * May this person open the Code tools? The computer's owner, or an account named in CODE_ALLOWED_EMAILS.
+ * Always asked of the person signed in (a team member's own id, never the workspace owner's they act in).
+ */
+export function mayOpenCode(personId: string): boolean {
+  if (ownsComputer(personId)) return true;
+  const list = allowedEmails();
+  if (!list.size) return false;
+  const row = db.prepare('SELECT email FROM users WHERE id=?').get(personId) as { email?: string } | undefined;
+  return !!row?.email && list.has(row.email.trim().toLowerCase());
+}
+
 // ---------- tickets and the per-host cookie ----------
 
 const tickets = new Map<string, { userId: string; app: CodeAppId; exp: number }>();
@@ -97,7 +114,7 @@ export function cookieValue(userId: string, app: CodeAppId): string {
   return `${body}.${sign(body)}`;
 }
 
-/** The owner a request's cookie names, if it is genuine, unexpired, for this tool, and they still own the computer. */
+/** The person a request's cookie names, if it is genuine, unexpired, for this tool, and they may still open Code. */
 export function userFromCodeCookie(cookieHeader: string | undefined, app: CodeAppId): string | null {
   const raw = cookieHeader?.split(/;\s*/).find((p) => p.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
   const [body, sig] = (raw ?? '').split('.');
@@ -108,7 +125,7 @@ export function userFromCodeCookie(cookieHeader: string | undefined, app: CodeAp
   try {
     const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as { u?: string; a?: string; e?: number };
     if (v.a !== app || typeof v.u !== 'string' || typeof v.e !== 'number' || v.e <= now()) return null;
-    return ownsComputer(v.u) ? v.u : null;
+    return mayOpenCode(v.u) ? v.u : null;
   } catch { return null; }
 }
 
@@ -171,7 +188,7 @@ export async function handleCodeApp(c: Context, app: CodeApp): Promise<Response>
   const url = new URL(c.req.url);
   if (url.pathname === '/__bothq/enter') {
     const userId = spendTicket(url.searchParams.get('t'), app.id);
-    if (!userId || !ownsComputer(userId)) return c.html(OPEN_FROM_HQ(app.name), 401);
+    if (!userId || !mayOpenCode(userId)) return c.html(OPEN_FROM_HQ(app.name), 401);
     const next = url.searchParams.get('next') ?? '/';
     let safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
     if (app.id === 't3' && !(await t3SignedIn(app, withoutOurCookie(c.req.header('cookie'))))) safe = (await pairT3()) ?? safe;
@@ -255,7 +272,8 @@ export function attachCodeSockets(server: Server) {
 export const codeApi = new Hono<AuthVars>();
 codeApi.use('*', requireUser);
 
-const isOwner = (u: { id: string; actorId?: string }) => (u.actorId ?? u.id) === u.id && ownsComputer(u.id);
+/** The person signed in: a team member acting in the owner's workspace is themself here, not the owner. */
+const person = (u: { id: string; actorId?: string }) => u.actorId ?? u.id;
 
 /** Is the tool answering on its loopback port? A short check, so the tab can say "not running" instead of a blank frame. */
 async function running(app: CodeApp): Promise<boolean> {
@@ -265,18 +283,20 @@ async function running(app: CodeApp): Promise<boolean> {
 codeApi.get('/apps', async (c) => {
   const user = c.get('user');
   const apps = codeApps();
-  const owner = isOwner(user);
+  // `owner` keeps its name for the web app: it means "may open the Code tools".
+  const owner = mayOpenCode(person(user));
   const list = owner ? await Promise.all(apps.map(async (a) => ({ id: a.id, name: a.name, url: appUrl(a), running: await running(a) }))) : [];
   return c.json({ domain: codeDomain() || null, owner, apps: list });
 });
 
 codeApi.post('/apps/:id/enter', (c) => {
   const user = c.get('user');
-  if (!isOwner(user)) return c.json({ error: 'Only the owner of the bots’ computer can open the Code tools: they run commands on it.' }, 403);
+  const who = person(user);
+  if (!mayOpenCode(who)) return c.json({ error: 'Only the owner of the bots’ computer, and the accounts the owner allows, can open the Code tools: they run commands on it.' }, 403);
   const app = codeApps().find((a) => a.id === c.req.param('id'));
   if (!app) return c.json({ error: 'That Code tool is not set up on this server.' }, 404);
   const next = c.req.query('next');
-  const q = new URLSearchParams({ t: mintTicket(user.id, app.id) });
+  const q = new URLSearchParams({ t: mintTicket(who, app.id) });
   if (next && next.startsWith('/') && !next.startsWith('//')) q.set('next', next);
   return c.json({ url: `${appUrl(app)}__bothq/enter?${q}` });
 });

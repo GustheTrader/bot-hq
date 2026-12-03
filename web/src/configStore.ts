@@ -27,10 +27,10 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
 export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'bridge' | 'account';
 
-export type CodeAppId = 't3' | 'opencode' | 'herdr';
+export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
 const LS_CODE_APP = 'grokbot.codeApp';
 const readCodeApp = (): CodeAppId => {
-  try { const v = localStorage.getItem(LS_CODE_APP); return v === 'opencode' || v === 'herdr' ? v : 't3'; } catch { return 't3'; }
+  try { const v = localStorage.getItem(LS_CODE_APP); return v === 'opencode' || v === 'herdr' || v === 'cloudroom' ? v : 't3'; } catch { return 't3'; }
 };
 
 interface ConfigUI {

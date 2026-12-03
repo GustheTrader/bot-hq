@@ -1,4 +1,4 @@
-import { Activity, Braces, Briefcase, ChevronDown, ChevronRight, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Activity, Braces, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { CODE_TABS } from './CodeView';
@@ -22,7 +22,7 @@ function initials(name: string) {
 
 
 /** The Code tools' sidebar icons; their names and order come from CODE_TABS. */
-const CODE_ICONS: Record<CodeAppId, typeof Braces> = { t3: PanelsTopLeft, opencode: Braces, herdr: SquareTerminal };
+const CODE_ICONS: Record<CodeAppId, typeof Braces> = { t3: PanelsTopLeft, opencode: Braces, herdr: SquareTerminal, cloudroom: Cloud };
 export function TrafficLights() {
   return (
     <div className="traffic-lights" aria-hidden>
