@@ -10,7 +10,7 @@ import { engineKind, mcpToken } from './engine.js';
 import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
 import { linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
-import { HARNESS_KEY_VARS, hasKey, harnessKeyEnv, onAccountKeyChange, type AccountKeyProvider } from './account-keys.js';
+import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
 import { keysStamp } from './provider-keys.js';
 
 /**
@@ -47,14 +47,6 @@ export function harnessSwitchRefusal(current: string, next: HarnessId): string |
   return `${HARNESSES.find((h) => h.id === next)!.name} is turned off on this server.`;
 }
 
-/** The keys each harness can run on, besides a subscription sign-in (Claude Code, Codex) or free models (OpenCode). */
-const HARNESS_KEYS: Partial<Record<HarnessId, AccountKeyProvider[]>> = {
-  'claude-code': ['anthropic'],
-  codex: ['openai'],
-  pi: ['anthropic', 'openai', 'gemini', 'xai', 'openrouter', 'deepseek'],
-  deepseek: ['deepseek', 'openrouter'],
-};
-
 /**
  * Why a bot of `userId` may not run on `next`, or null when it may. The computer's own subscriptions and keys are its
  * owner's, so another account's bots run a harness only on what the account brings: its own Claude or ChatGPT sign-in,
@@ -69,7 +61,7 @@ export function harnessRefusalFor(userId: string, next: HarnessId): string | nul
   if (next === 'opencode') return null; // its free models, or the account's own keys
   if (next === 'claude-code' && signedIn(userId, 'claude')) return null;
   if (next === 'codex' && signedIn(userId, 'codex')) return null;
-  if ((HARNESS_KEYS[next] ?? []).some((id) => hasKey(userId, id))) return null;
+  if ((HARNESS_PROVIDERS[next] ?? []).some((id) => hasKey(userId, id))) return null;
   const need = next === 'claude-code' ? 'Sign in to your own Claude, or add an Anthropic API key,'
     : next === 'codex' ? 'Sign in to your own ChatGPT, or add an OpenAI API key,'
     : next === 'deepseek' ? 'Add a DeepSeek or OpenRouter API key'
@@ -315,14 +307,16 @@ function keyEnv(account: string | null, harness: HarnessId): Record<string, stri
 }
 
 /** Changes when the keys or sign-ins a process started with do, so the next turn starts a fresh one that reads them. */
+// The owner's sign-ins are the computer's: a change to them counts under OWNER, with the computer's saved keys.
+const OWNER = '~owner';
 const accountVersions = new Map<string, number>();
 const bump = (userId: string) => {
-  accountVersions.set(userId, (accountVersions.get(userId) ?? 0) + 1);
-  for (const k of [...modelLists.keys()]) if (k.endsWith(`:${userId}`)) modelLists.delete(k);
+  const who = ownsComputer(userId) ? OWNER : userId;
+  accountVersions.set(who, (accountVersions.get(who) ?? 0) + 1);
 };
 onAccountKeyChange(bump);
 onSignInChange(bump);
-const stampFor = (account: string | null) => (account ? `a:${account}:${accountVersions.get(account) ?? 0}` : `o:${keysStamp()}`);
+const stampFor = (account: string | null) => (account ? `a:${account}:${accountVersions.get(account) ?? 0}` : `o:${keysStamp()}:${accountVersions.get(OWNER) ?? 0}`);
 
 function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, account?: string | null): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
@@ -443,7 +437,7 @@ const checkKey = (botId: string) => `${botId}~check`;
 
 export interface HarnessModels { models: { value: string; name: string }[]; current: string | null }
 /** By `harness:account`, the account being `owner` for the computer's own plans. */
-const modelLists = new Map<string, { at: number; data: HarnessModels }>();
+const modelLists = new Map<string, { at: number; stamp: string; data: HarnessModels }>();
 const modelListing = new Map<string, Promise<HarnessModels>>();
 const MODEL_LIST_TTL = 10 * 60_000;
 
@@ -455,8 +449,10 @@ const MODEL_LIST_TTL = 10 * 60_000;
 export function harnessModels(harness: HarnessId, userId?: string): Promise<HarnessModels> {
   const account = userId && !ownsComputer(userId) ? userId : null;
   const cacheKey = `${harness}:${account ?? 'owner'}`;
+  // A list read before a key or sign-in changed is stale at once, the owner's (the computer's) included.
+  const stamp = stampFor(account);
   const hit = modelLists.get(cacheKey);
-  if (hit && Date.now() - hit.at < MODEL_LIST_TTL) return Promise.resolve(hit.data);
+  if (hit && hit.stamp === stamp && Date.now() - hit.at < MODEL_LIST_TTL) return Promise.resolve(hit.data);
   const going = modelListing.get(cacheKey);
   if (going) return going;
   const p = (async () => {
@@ -471,7 +467,7 @@ export function harnessModels(harness: HarnessId, userId?: string): Promise<Harn
       const r = await call(a, 'session/new', { cwd: `${LIB_ROOT}/${home}`, mcpServers: [] });
       const c = choicesOf(r, MODEL_OPTION);
       const data: HarnessModels = { models: c?.values ?? [], current: c?.option.currentValue ?? null };
-      modelLists.set(cacheKey, { at: Date.now(), data });
+      modelLists.set(cacheKey, { at: Date.now(), stamp, data });
       return data;
     } finally {
       clearTimeout(timer);

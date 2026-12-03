@@ -21,7 +21,7 @@ import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
 import { cancelSignIn, finishClaude, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
-import { accountKeyList, isAccountKeyProvider, setAccountKey } from './account-keys.js';
+import { accountKeyList, deepseekShown, isAccountKeyProvider, setAccountKey } from './account-keys.js';
 import { KeyError } from './provider-keys.js';
 import { orgo } from './orgo.js';
 import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
@@ -322,8 +322,9 @@ function createFromTemplate(userId: string, body: any) {
   const bot = createBot(userId, { ...plan.bot, name, avatarShape: body.avatarShape, avatarImage: body.avatarImage ?? plan.bot.avatarImage, mode: body.mode, spaceId });
 
   const def = HARNESSES.find((h) => h.id === plan.harness);
-  if (def && def.id !== 'hermes' && outside && harnessRefusalFor(userId, def.id)) {
-    appendRow(bot.id, 'notice', { type: 'notice', tone: 'info', text: `This Bot runs on Hermes with your free open-weight model and Code Mode: ${def.name} needs a model plan of your own (a sign-in or API key under Settings → Subscriptions). It works in GitHub with your own account.` });
+  const refused = def && def.id !== 'hermes' && outside ? harnessRefusalFor(userId, def.id) : null;
+  if (def && refused) {
+    appendRow(bot.id, 'notice', { type: 'notice', tone: 'info', text: `This Bot runs on Hermes with your free open-weight model and Code Mode for now. ${refused} It works in GitHub with your own account.` });
   } else if (def && def.id !== 'hermes' && box.local && harnessInstalled(def)) {
     db.prepare('UPDATE bots SET harness=?, harness_model=NULL, updated_at=? WHERE id=?').run(def.id, now(), bot.id);
   } else if (def && def.id !== 'hermes') {
@@ -535,8 +536,8 @@ const keysRefusal = (user: { id: string; actorId?: string }) =>
   ownsComputer(user.id) ? 'Your keys are the computer’s: set them under API keys.' : (user.actorId ?? user.id) !== user.id ? 'Only the workspace’s owner can change its keys.' : null;
 api.get('/me/keys', (c) => {
   const user = c.get('user');
-  if (ownsComputer(user.id)) return c.json({ computer: true, manage: false, keys: [] });
-  return c.json({ computer: false, manage: !keysRefusal(user), keys: accountKeyList(user.id) });
+  if (ownsComputer(user.id)) return c.json({ computer: true, manage: false, deepseek: deepseekShown(), keys: [] });
+  return c.json({ computer: false, manage: !keysRefusal(user), deepseek: deepseekShown(), keys: accountKeyList(user.id) });
 });
 api.put('/me/keys/:id', async (c) => {
   const user = c.get('user'), id = c.req.param('id');
@@ -550,7 +551,7 @@ api.put('/me/keys/:id', async (c) => {
     console.warn('[keys] account key save failed:', e?.message ?? e);
     return c.json({ error: 'Could not save the key.' }, 500);
   }
-  return c.json({ computer: false, manage: true, keys: accountKeyList(user.id) });
+  return c.json({ computer: false, manage: true, deepseek: deepseekShown(), keys: accountKeyList(user.id) });
 });
 api.delete('/me/keys/:id', (c) => {
   const user = c.get('user'), id = c.req.param('id');
@@ -559,7 +560,7 @@ api.delete('/me/keys/:id', (c) => {
   if (refusal) return c.json({ error: refusal }, 409);
   try { setAccountKey(user.id, id, null); }
   catch (e: any) { console.warn('[keys] account key remove failed:', e?.message ?? e); return c.json({ error: 'Could not remove the key.' }, 500); }
-  return c.json({ computer: false, manage: true, keys: accountKeyList(user.id) });
+  return c.json({ computer: false, manage: true, deepseek: deepseekShown(), keys: accountKeyList(user.id) });
 });
 
 /** `computer: true` = these are the computer's sign-ins; `manage` = this person may sign them in or out. */

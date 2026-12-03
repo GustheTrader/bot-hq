@@ -25,7 +25,7 @@ import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
-import { HARNESSES, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
+import { HARNESSES, harnessHidden, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
 import { interrupt } from './agent/loop.js';
 import { checkBot } from './engine-check.js';
 import type { LibraryFile, Skill } from './types.js';
@@ -471,7 +471,9 @@ const ownsComputer = (u: { id: string; actorId?: string }) =>
 const KEYS_ELSEWHERE = 'Keys can be saved once the app runs on the Bots’ computer.';
 
 /** Which providers have a key saved. A saved key is never sent back. */
-const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: p.note, saved: !!saved[p.id] })); };
+// The DeepSeek key also opens the DeepSeek Harness, named only where this server offers it (HIDDEN_HARNESSES).
+const keyNote = (p: (typeof KEY_PROVIDERS)[number]) => (p.id === 'deepseek' && !harnessHidden('deepseek') ? `${p.note} Also the DeepSeek Harness.` : p.note);
+const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: keyNote(p), saved: !!saved[p.id] })); };
 
 configApi.get('/computer/provider-keys', (c) => {
   if (!box.local || !ownsComputer(c.get('user'))) return c.json({ providers: [], manage: false });

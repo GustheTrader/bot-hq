@@ -16,7 +16,8 @@ export function MyKeys() {
   useEffect(() => { read(); }, [read]);
 
   if (failed) return <section className="cfg-section"><div className="cfg-card"><div className="cfg-empty cfg-empty--flat">Couldn’t read your API keys. <button type="button" className="link-btn link-btn--small" onClick={read}>Try again</button></div></div></section>;
-  if (!data || data.computer) return null;
+  if (!data) return <section className="cfg-section"><div className="cfg-section__title">Your API keys</div><div className="cfg-card"><div className="cfg-empty cfg-empty--flat">Loading…</div></div></section>;
+  if (data.computer) return null;
 
   const run = async (id: string, work: () => Promise<MyKeysData>) => {
     setBusy(id); setError(null);
@@ -29,7 +30,7 @@ export function MyKeys() {
     <section className="cfg-section">
       <div className="cfg-section__title">Your API keys</div>
       <div className="cfg-field__hint" style={{ marginBottom: 8 }}>
-        With a key, your Bots can run on Pi, OpenCode or the DeepSeek Harness with those models, and on Claude Code or Codex without a sign-in. OpenCode also has free models with no key.{data.manage ? '' : ' Only the workspace’s owner can change them.'}
+        With a key, your Bots can run on {data.deepseek ? 'Pi, OpenCode or the DeepSeek Harness' : 'Pi or OpenCode'} with those models, and on Claude Code or Codex without a sign-in. OpenCode also has free models with no key.{data.manage ? '' : ' Only the workspace’s owner can change them.'}
       </div>
       <div className="cfg-card">
         {error && <div className="card__error" role="alert">{error}</div>}

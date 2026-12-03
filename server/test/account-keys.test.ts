@@ -72,6 +72,20 @@ test('a harness gets the account’s own keys and never the owner’s; a subscri
   assert.deepEqual(K.harnessKeyEnv(null, 'claude-code', { claude: true, codex: true }), {}, 'the owner’s Claude Code keeps its sign-in');
   assert.equal(K.harnessKeyEnv(null, 'pi', { claude: true, codex: true }).XAI_API_KEY, 'OWNERXAIKEY', 'the owner’s Pi reads the computer’s keys');
   assert.equal(K.harnessKeyEnv(null, 'pi', { claude: true, codex: true }).OPENROUTER_API_KEY, undefined, 'and never an account’s');
+  const oc = K.harnessKeyEnv('usr_out', 'opencode', { claude: false, codex: false });
+  assert.equal(oc.OPENROUTER_API_KEY, 'sk-or-ACCOUNTKEY1', 'OpenCode gets the account’s keys for its paid models');
+  assert.equal(oc.OPENAI_API_KEY, 'sk-ACCOUNTOPENAI');
+  assert.deepEqual(K.harnessKeyEnv('usr_out', 'deepseek', { claude: false, codex: false }), { OPENROUTER_API_KEY: 'sk-or-ACCOUNTKEY1' }, 'the DeepSeek Harness gets only the keys it reads, not the OpenAI one');
+});
+
+test('a key file that can’t be read is never written over, so no other key is lost', () => {
+  const f = path.join(tmp, 'accounts', 'usr_out', 'models', 'keys.json');
+  const before = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(f, '{ not json');
+  assert.throws(() => K.setAccountKey('usr_out', 'gemini', 'AIzaSyGEMINIKEY'));
+  assert.equal(fs.readFileSync(f, 'utf8'), '{ not json', 'left as it was');
+  assert.deepEqual(K.accountKeys('usr_out'), {}, 'a harness simply runs without keys meanwhile');
+  fs.writeFileSync(f, before);
 });
 
 test('a Claude sign-in still opens Claude Code without a key', () => {
@@ -85,6 +99,7 @@ test('the routes: an account lists and changes its own keys, never seeing one; t
   const mine = (await (await api.request('/me/keys', { headers: { cookie: out } })).json()) as any;
   assert.equal(mine.computer, false);
   assert.equal(mine.manage, true);
+  assert.equal(mine.deepseek, true, 'the DeepSeek Harness is offered on this server');
   assert.deepEqual(mine.keys.filter((k: any) => k.saved).map((k: any) => k.id), ['openai', 'openrouter']);
   assert.doesNotMatch(JSON.stringify(mine), /ACCOUNT/, 'no key goes back to the browser');
 
@@ -92,13 +107,14 @@ test('the routes: an account lists and changes its own keys, never seeing one; t
   assert.equal(saved.status, 200);
   assert.doesNotMatch(await saved.text(), /DEEPSEEKACCOUNT/);
   assert.equal(K.accountKeys('usr_out').deepseek, 'sk-DEEPSEEKACCOUNT');
+  assert.equal(K.harnessKeyEnv('usr_out', 'deepseek', { claude: false, codex: false }).DEEPSEEK_API_KEY, 'sk-DEEPSEEKACCOUNT', 'and the DeepSeek Harness gets it at once');
   assert.equal((await api.request('/me/keys/deepseek', { method: 'PUT', headers: { cookie: out, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'bad key' }) })).status, 400);
   assert.equal((await api.request('/me/keys/nope', { method: 'PUT', headers: { cookie: out, 'content-type': 'application/json' }, body: '{}' })).status, 400);
   assert.equal((await api.request('/me/keys/deepseek', { method: 'DELETE', headers: { cookie: out } })).status, 200);
   assert.equal(K.accountKeys('usr_out').deepseek, undefined);
 
   const theirs = (await (await api.request('/me/keys', { headers: { cookie: owner } })).json()) as any;
-  assert.deepEqual(theirs, { computer: true, manage: false, keys: [] });
+  assert.deepEqual(theirs, { computer: true, manage: false, deepseek: true, keys: [] });
   assert.equal((await api.request('/me/keys/openai', { method: 'PUT', headers: { cookie: owner, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'sk-OWNERTRIES' }) })).status, 409);
   assert.equal(K.accountKeys('usr_owner').openai, undefined);
 });

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { accountDir } from './account-github.js';
+import { env } from './env.js';
 import { ownsComputer } from './computer-owner.js';
 import { cleanKey, decidedEnv, keyProvider, savedKeys } from './provider-keys.js';
 
@@ -18,12 +19,26 @@ export const isAccountKeyProvider = (v: unknown): v is AccountKeyProvider => ACC
 
 const file = (userId: string) => path.join(accountDir(userId), 'models', 'keys.json');
 
-/** The account's saved keys, by provider. Unreadable or missing reads as none. */
+/** The keys each harness reads: a harness process gets these providers' keys and no others. */
+export const HARNESS_PROVIDERS: Record<string, readonly AccountKeyProvider[]> = {
+  'claude-code': ['anthropic'],
+  codex: ['openai'],
+  pi: ACCOUNT_KEY_PROVIDERS,
+  opencode: ACCOUNT_KEY_PROVIDERS,
+  deepseek: ['deepseek', 'openrouter'],
+};
+
+/** The saved keys, read strictly: a missing file is none, any other failure throws. */
+function readKeys(userId: string): Partial<Record<AccountKeyProvider, string>> {
+  let text: string;
+  try { text = fs.readFileSync(file(userId), 'utf8'); } catch (e: any) { if (e?.code === 'ENOENT') return {}; throw e; }
+  const v = JSON.parse(text);
+  return Object.fromEntries(Object.entries(v ?? {}).filter(([id, k]) => isAccountKeyProvider(id) && typeof k === 'string' && k)) as Partial<Record<AccountKeyProvider, string>>;
+}
+
+/** The account's saved keys, by provider. An unreadable file reads as none here (a harness runs without keys). */
 export function accountKeys(userId: string): Partial<Record<AccountKeyProvider, string>> {
-  try {
-    const v = JSON.parse(fs.readFileSync(file(userId), 'utf8'));
-    return Object.fromEntries(Object.entries(v ?? {}).filter(([id, k]) => isAccountKeyProvider(id) && typeof k === 'string' && k)) as Partial<Record<AccountKeyProvider, string>>;
-  } catch { return {}; }
+  try { return readKeys(userId); } catch { console.warn('[keys] could not read an account’s keys'); return {}; }
 }
 
 const listeners: ((userId: string) => void)[] = [];
@@ -32,7 +47,8 @@ export function onAccountKeyChange(fn: (userId: string) => void) { listeners.pus
 
 /** Saves (a string, checked by cleanKey) or removes (null) one key of the account. */
 export function setAccountKey(userId: string, id: AccountKeyProvider, key: string | null) {
-  const all = accountKeys(userId);
+  // Read strictly: writing over a file that can't be read would lose every other key.
+  const all = readKeys(userId);
   if (key === null) delete all[id];
   else all[id] = cleanKey(key);
   const f = file(userId);
@@ -47,11 +63,16 @@ export function setAccountKey(userId: string, id: AccountKeyProvider, key: strin
 /** What Settings shows: which providers have a key saved, never the key. */
 export function accountKeyList(userId: string) {
   const saved = accountKeys(userId);
+  const dsh = deepseekShown();
   return ACCOUNT_KEY_PROVIDERS.map((id) => {
     const p = keyProvider(id)!;
-    return { id, name: p.name, keyUrl: p.keyUrl, note: USES[id], saved: !!saved[id] };
+    const note = (!dsh && WITHOUT_DSH[id]) || USES[id];
+    return { id, name: p.name, keyUrl: p.keyUrl, note, saved: !!saved[id] };
   });
 }
+
+/** Whether this server offers the DeepSeek Harness (HIDDEN_HARNESSES can turn it off), so Settings only names it then. */
+export const deepseekShown = () => !env.hiddenHarnesses.includes('deepseek');
 
 /** What each key opens, as Settings says it to an account. */
 const USES: Record<AccountKeyProvider, string> = {
@@ -62,6 +83,11 @@ const USES: Record<AccountKeyProvider, string> = {
   openrouter: 'Many labs through one key, on Pi, OpenCode and the DeepSeek Harness.',
   deepseek: 'DeepSeek models on the DeepSeek Harness, Pi and OpenCode.',
 };
+/** The same, where the DeepSeek Harness is turned off on this server. */
+const WITHOUT_DSH: Partial<Record<AccountKeyProvider, string>> = {
+  openrouter: 'Many labs through one key, on Pi and OpenCode.',
+  deepseek: 'DeepSeek models on Pi and OpenCode.',
+};
 
 /**
  * The keys a bot's harness process gets, as environment variables: for `account` (an account that does not own the
@@ -70,7 +96,7 @@ const USES: Record<AccountKeyProvider, string> = {
  * is not billed to a key by surprise. The owner's Claude Code and Codex keep their sign-ins and get no keys at all.
  */
 export function harnessKeyEnv(account: string | null, harness: string, subscribed: { claude: boolean; codex: boolean }): Record<string, string> {
-  const ids: string[] = [...ACCOUNT_KEY_PROVIDERS];
+  const ids: readonly string[] = HARNESS_PROVIDERS[harness] ?? [];
   const out: Record<string, string> = {};
   if (account) {
     const keys = accountKeys(account);
