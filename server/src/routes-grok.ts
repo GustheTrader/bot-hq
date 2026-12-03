@@ -9,6 +9,7 @@ import { db, now } from './db.js';
 import { OPEN_STATUSES, grokIndexOk } from './grok-db.js';
 import { appendRow, getBotRow, getLive, getRow } from './store.js';
 import { dispatchJob, jobForQuestion, resumeBridgeJob } from './grok-jobs.js';
+import { audit as auditLog } from './lib/telemetry.js';
 
 /**
  * Grok Bot bridge API. Served ONLY by its own listener (startGrokBridge: GROK_BRIDGE_PORT on loopback by
@@ -163,6 +164,7 @@ grokApi.post('/jobs', async (c) => {
     if (today >= L.perDay) return 'daily cap reached';
     db.prepare('INSERT INTO grok_jobs(id,user_id,bot_id,generation,title,source_ref,status,created_at,pending_text,payload_hash) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(id, userId, botId, bot.generation, n.title, n.sourceRef, 'queued', now(), text, hash);
+    auditLog({ userId, botId, actor: 'grok', action: 'grok.job', target: id, outcome: 'queued', detail: { title: n.title, sourceRef: n.sourceRef } });
     appendRow(botId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: 'grok-bot', name: 'Grok Bot' } });
     audit(c, 202, { ...f, jobId: id, reason: 'accepted' });
     return null;

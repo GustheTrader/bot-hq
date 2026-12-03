@@ -236,7 +236,40 @@ impl Agent {
         }
     }
 
+    /// A span for one piece of renderer work, exported as a trace when telemetry is on
+    /// (docs/TELEMETRY.md). The session is the durable session id, so a resumed session
+    /// keeps its traces together.
+    fn event_span(&self, name: &'static str, client: ClientId) -> tracing::Span {
+        tracing::info_span!(target: "a2ui::trace", "a2ui.event",
+            otel.name = name,
+            otel.status_code = tracing::field::Empty,
+            client,
+            gen_ai.agent.name = "a2ui-agent",
+            gen_ai.conversation.id = %self.state.session_id,
+            langfuse.session.id = %self.state.session_id,
+            langfuse.trace.name = name,
+            langfuse.observation.type = "agent",
+            bothq.paper = true,
+        )
+    }
+
     pub fn handle(&mut self, ev: Event) -> Result<()> {
+        // Renderer work gets a span; market ticks do not (they arrive every second).
+        let span = match &ev {
+            Event::Connect { client, .. } => self.event_span("renderer.connect", *client),
+            Event::Disconnect { client } => self.event_span("renderer.disconnect", *client),
+            Event::Inbound { client, .. } => self.event_span("renderer.message", *client),
+            Event::Tick(_) => tracing::Span::none(),
+        };
+        let _entered = span.enter();
+        let out = self.handle_inner(ev);
+        if out.is_err() {
+            span.record("otel.status_code", "ERROR");
+        }
+        out
+    }
+
+    fn handle_inner(&mut self, ev: Event) -> Result<()> {
         match ev {
             Event::Connect { client, tx } => self.connect(client, tx)?,
             Event::Disconnect { client } => {
@@ -450,6 +483,40 @@ impl Agent {
         let c = &msg["callAgentFunction"];
         let id = c["functionCallId"].as_str().unwrap_or_default().to_owned();
         let sid = c["surfaceId"].as_str().unwrap_or_default().to_owned();
+        let fname = c["callFunction"]["@call"].as_str().unwrap_or("unknown").to_owned();
+        let fargs = c["callFunction"].get("args").cloned().unwrap_or(json!({}));
+        let span = tracing::info_span!(target: "a2ui::trace", "execute_tool",
+            otel.name = %format!("execute_tool {fname}"),
+            otel.status_code = tracing::field::Empty,
+            gen_ai.operation.name = "execute_tool",
+            gen_ai.tool.name = %fname,
+            gen_ai.tool.call.id = %id,
+            langfuse.observation.type = "tool",
+            langfuse.observation.input = %fargs,
+            bothq.surface.id = %sid,
+            bothq.call.outcome = tracing::field::Empty,
+        );
+        let _entered = span.enter();
+        let out = self.call_inner(client, &msg, &id, &sid);
+        match &out {
+            Ok(outcome) => {
+                span.record("bothq.call.outcome", *outcome);
+                if *outcome == "rejected" {
+                    span.record("otel.status_code", "ERROR");
+                }
+            }
+            Err(_) => {
+                span.record("otel.status_code", "ERROR");
+            }
+        }
+        out.map(drop)
+    }
+
+    /// Returns how the call ended for the span: repeat, rejected or accepted.
+    fn call_inner(&mut self, client: ClientId, msg: &Value, id: &str, sid: &str) -> Result<&'static str> {
+        let msg = msg.clone();
+        let c = &msg["callAgentFunction"];
+        let (id, sid) = (id.to_owned(), sid.to_owned());
         if let Some(rec) = self.state.calls.get(&id).cloned() {
             self.commit(kind::INBOUND_CALL_REPEAT, json!({"functionCallId": id, "originalFrame": rec.frame}), vec![])?;
             match rec.response {
@@ -462,9 +529,9 @@ impl Agent {
                 }
                 None => tracing::info!(target: "a2ui::call", call = %id, "repeated functionCallId still executing"),
             }
-            return Ok(());
+            return Ok("repeat");
         }
-        match self.check_call(Caller::Renderer, c) {
+        let outcome = match self.check_call(Caller::Renderer, c) {
             Err(e) => {
                 tracing::warn!(target: "a2ui::call", call = %id, code = e.code, message = %e.message, "function call rejected");
                 let mut fx = vec![self.author.function_response(&id, Err(e.clone()))];
@@ -476,6 +543,7 @@ impl Agent {
                 let fx = self.commit(kind::CALL_REJECTED,
                     json!({"message": msg, "functionCallId": id, "surfaceId": sid, "error": {"code": e.code, "message": e.message}}), fx)?;
                 self.send(None, &fx, None);
+                "rejected"
             }
             Ok(req) => {
                 let status = self.author.update_data_model(&sid, "/ticket/status", json!({"state": "submitting", "message": "", "orderId": null}));
@@ -485,9 +553,10 @@ impl Agent {
                 self.send(None, &fx, None);
                 self.pause.hit("after_call_received");
                 self.execute(&id)?;
+                "accepted"
             }
-        }
-        Ok(())
+        };
+        Ok(outcome)
     }
 
     /// Catalog rules + argument checks for one callAgentFunction body.
@@ -540,18 +609,32 @@ impl Agent {
     fn execute(&mut self, id: &str) -> Result<bool> {
         let rec = self.state.calls[id].clone();
         let (Some(key), Some(req)) = (rec.key.clone(), rec.request.clone()) else { return Ok(false) };
-        let (order, duplicate) = match self.broker.get(&key)? {
+        let existing = self.broker.get(&key)?;
+        if existing.is_none() && self.fresh_quote.is_none() {
+            tracing::info!(target: "a2ui::call", call = %id, "waiting for a live quote before executing");
+            return Ok(false);
+        }
+        // Opened only once there is something to do, so waiting on a quote adds no span per tick.
+        let span = tracing::info_span!(target: "a2ui::trace", "paper_order",
+            otel.name = "paper_order.place",
+            gen_ai.tool.call.id = %id,
+            bothq.order.idempotency_key = %key,
+            bothq.order.duplicate = existing.is_some(),
+            bothq.order.id = tracing::field::Empty,
+            bothq.order.state = tracing::field::Empty,
+            bothq.paper = true,
+        );
+        let _entered = span.enter();
+        let (order, duplicate) = match existing {
             Some(o) => (o, true),
-            None if self.fresh_quote.is_none() => {
-                tracing::info!(target: "a2ui::call", call = %id, "waiting for a live quote before executing");
-                return Ok(false);
-            }
             None => {
                 let placed = self.broker.place(&key, id, &req, self.fresh_quote.as_ref(), Utc::now())?;
                 self.pause.hit("after_order_placed");
                 placed
             }
         };
+        span.record("bothq.order.id", order.order_id.as_str());
+        span.record("bothq.order.state", order.state.as_str());
         self.answer(id, &rec.surface_id, &key, &order, duplicate)?;
         Ok(true)
     }
