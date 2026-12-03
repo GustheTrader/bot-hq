@@ -379,13 +379,17 @@ export interface BotReview {
 /** A skill that belongs to a project (unlike a bot's own skills, any bot working in the project gets it). */
 export interface ProjectSkill { id: string; projectId: string; name: string; description: string; body: string; createdAt: number; updatedAt: number }
 
-/** Where a library skill lives: Zo's workspace Skills folder, the primary Hermes agent's skills, or Anthropic's public skills. */
-export type SkillSource = 'zo' | 'hermes' | 'anthropic';
+/** The library's own sources: Zo's workspace Skills folder, the primary Hermes agent's skills, Anthropic's public skills. */
+export type BuiltinSkillSource = 'zo' | 'hermes' | 'anthropic';
+/** Where a library skill lives: a built-in source, or the key of a skill pack (server/skill-packs.json), e.g. "superpowers". */
+export type SkillSource = BuiltinSkillSource | (string & {});
 
-/** A skill that already exists on the computer (read-only). `id` is the only handle: `zo:<folder>`, `hermes:<category>/<folder>` or `anthropic:<folder>`. */
+/** A skill that already exists on the computer (read-only). `id` is the only handle: `zo:<folder>`, `hermes:<category>/<folder>`, `anthropic:<folder>` or `<pack>:<path>`. */
 export interface LibrarySkill {
   id: string;
   source: SkillSource;
+  /** What to call the source on screen ("Zo", "Superpowers"); a pack's label comes from its entry in the pack list. */
+  sourceLabel?: string;
   name: string;
   description: string;
   /** Hermes groups skills in category folders; Zo's are flat. Empty when there is none. */

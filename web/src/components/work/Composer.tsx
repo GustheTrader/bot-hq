@@ -9,10 +9,10 @@ import { FolderSetup, type FolderKind } from '../gnoesis/FolderSetup';
 import { openTerminalAgent } from '../gnoesis/github';
 import { GitHubRepoField } from '../gnoesis/GitHubRepoField';
 import { engineLabel, errText } from './shared';
+import { sourceLabel } from '../../lib/skillSources';
 
 /** Matches the server's limit on skills per request. */
 const MAX_SKILLS = 8;
-const SOURCE_LABEL: Record<LibrarySkill['source'], string> = { zo: 'Zo', hermes: 'Hermes', anthropic: 'Anthropic' };
 
 // ---------- the skill library: fetched when first wanted, then shared ----------
 
@@ -203,7 +203,7 @@ export function Composer({ harnesses, project, projects, projectChoice = '', onP
         <div className="skill-chips" aria-label="Attached skills">
           {picked.map((s) => (
             <span key={s.id} className="skill-chip" title={s.description || s.name}>
-              <span className="skill-chip__src">{SOURCE_LABEL[s.source]}</span>
+              <span className="skill-chip__src">{sourceLabel(s)}</span>
               {s.name}
               <button type="button" aria-label={`Remove ${s.name}`} onClick={() => setPicked((p) => p.filter((x) => x.id !== s.id))}>&times;</button>
             </span>
@@ -231,7 +231,7 @@ export function Composer({ harnesses, project, projects, projectChoice = '', onP
             {libError && <div className="skill-menu__note" role="alert">{libError}</div>}
             {skills && list.length === 0 && <div className="skill-menu__note">{token?.query ? `No skill matches “${token.query}”.` : 'No skills found.'}</div>}
             {list.map((s, i) => {
-              const heading = s.source !== lastSource ? SOURCE_LABEL[s.source] + ' skills' : null;
+              const heading = s.source !== lastSource ? sourceLabel(s) + ' skills' : null;
               lastSource = s.source;
               return (
                 <div key={s.id}>

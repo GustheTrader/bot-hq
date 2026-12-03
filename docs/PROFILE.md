@@ -50,6 +50,7 @@ Keys can sit in the file, but a key file (`NAME_FILE`, see `.env.example`) keeps
 | New projects and clones | `/home/workspace/Projects` | `$DATA_DIR/workspace/Projects` | `WORKSPACE_PROJECTS_DIR` |
 | Folders Code may open | `/home/workspace` | `$DATA_DIR/workspace` | `CODE_ROOTS` |
 | Skills (Zo, Anthropic) | `/home/workspace/Skills`, `.../Skills-anthropic/skills` | same under `$DATA_DIR/workspace` | `SKILLS_ZO_DIR`, `SKILLS_ANTHROPIC_DIR` |
+| Skill packs ([SKILL-PACKS.md](SKILL-PACKS.md)) | `/home/workspace/Skills-packs` | `$DATA_DIR/workspace/Skills-packs` | `SKILLS_PACKS_DIR` |
 | Data plane workspace root, catalog | `/home/workspace`, `.../Projects/dsh-envopt/bench/catalog.sqlite` | same under `$DATA_DIR/workspace` | `DATA_ROOTS`, `DATA_CATALOG` |
 | Desk scripts (`server/box/`), their logs | `/opt/hq`, `/var/log/hq` | `$DATA_DIR/desk`, `$DATA_DIR/desk/logs` | |
 | Primary bot's Hermes home | `~/.hermes` | `$DATA_DIR/hermes` | `HERMES_HOME_PRIMARY` |

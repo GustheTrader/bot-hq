@@ -114,6 +114,7 @@ COPY --from=hq-deps   --chown=root:root /app/node_modules           node_modules
 COPY --from=hq-build  /app/package.json                             package.json
 COPY --from=hq-build  /app/server/package.json                      server/package.json
 COPY --from=hq-build  /app/server/dist                              server/dist
+COPY --from=hq-build  /app/server/skill-packs.json                  server/skill-packs.json
 COPY --from=hq-build  /app/server/box                               server/box
 COPY --from=hq-build  /app/server/scripts/pi-trusted                server/scripts/pi-trusted
 COPY --from=hq-build  /app/web/dist                                 web/dist

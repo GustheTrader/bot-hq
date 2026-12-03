@@ -3,6 +3,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { env } from './env.js';
 import { profile } from './profile.js';
+import { hasOpenLicense, loadSkillPacks, MAX_SKILL_FILE, readyPackRoots, SKILL_SEGMENT, type PackRoot } from './skill-packs.js';
 import type { LibrarySkill, SkillSource } from './types.js';
 
 /**
@@ -12,50 +13,65 @@ import type { LibrarySkill, SkillSource } from './types.js';
  * SKILL.md whose header names it and says when to use it. An Anthropic skill is only offered when its folder
  * carries an open-source license file (Apache or MIT), so a source-available one never slips in.
  *
+ * Skill packs (skill-packs.ts) add more sources: outside repos pinned to a reviewed commit and synced into
+ * SKILLS_PACKS_DIR. A pack's source is its key, and it is offered only while its checkout is at that commit.
+ *
  * Nothing here writes. Callers pass an id from the listing, never a path, and the id is checked against the
  * folder it claims to be in (including where a symlink really points) before anything is read.
  */
 
 export type { LibrarySkill, SkillSource };
+export { hasOpenLicense };
 
-/** Anthropic's folder is optional: without it there are just the other two sources. */
-export type SkillRoots = { zo: string; hermes: string; anthropic?: string };
+/**
+ * Anthropic's folder is optional: without it there are just the other two sources. `packs` maps a pack's key to the
+ * folder holding its skills (only packs that are synced at their pinned commit: readyPackRoots).
+ */
+export type SkillRoots = { zo: string; hermes: string; anthropic?: string; packs?: Record<string, PackRoot> };
+
+export const packsDir = () => process.env.SKILLS_PACKS_DIR ?? profile.paths.skillsPacks;
+
+/** Which packs are ready runs git status per pack, so it is worked out at most every 30 seconds per folder. */
+let packCache: { at: number; dir: string; roots: Record<string, PackRoot> } | null = null;
+function readyPacks(): Record<string, PackRoot> {
+  const dir = packsDir();
+  if (packCache && packCache.dir === dir && Date.now() - packCache.at < TTL_MS) return packCache.roots;
+  const roots = readyPackRoots(dir, loadSkillPacks());
+  packCache = { at: Date.now(), dir, roots };
+  return roots;
+}
 
 export const defaultRoots = (): SkillRoots => ({
   zo: process.env.SKILLS_ZO_DIR ?? profile.paths.skillsZo,
   hermes: path.join(env.hermesHome, 'skills'),
   anthropic: process.env.SKILLS_ANTHROPIC_DIR ?? profile.paths.skillsAnthropic,
+  packs: readyPacks(),
 });
 
-/** Sources whose skills need an open-source license file in their folder to be offered. */
-const NEEDS_LICENSE: ReadonlySet<SkillSource> = new Set(['anthropic']);
-const OPEN_LICENSE = /\b(apache license|mit license)\b/i;
+const BUILTIN_LABEL: Record<string, string> = { zo: 'Zo', hermes: 'Hermes', anthropic: 'Anthropic' };
 
-/** True when the skill folder has a LICENSE file that is Apache or MIT. */
-export function hasOpenLicense(dir: string): boolean {
-  let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return false; }
-  for (const n of names) {
-    if (!/^licen[cs]e(\.(txt|md))?$/i.test(n)) continue;
-    let fd: number | null = null;
-    try {
-      fd = fs.openSync(path.join(dir, n), 'r');
-      const buf = Buffer.alloc(2048);
-      const len = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (OPEN_LICENSE.test(buf.subarray(0, len).toString('utf8'))) return true;
-    } catch { /* unreadable (or a folder named LICENSE): not a license */ } finally {
-      if (fd !== null) try { fs.closeSync(fd); } catch { /* already gone */ }
-    }
+/** Sources whose skills need an open-source license file in their own folder (a pack's is checked at its root). */
+const NEEDS_LICENSE: ReadonlySet<SkillSource> = new Set(['anthropic']);
+
+/** The folder a source's skills live in, its label and left-out paths; null for a source that is not there. */
+function sourceRoot(source: SkillSource, roots: SkillRoots): { root: string; label: string; exclude: string[] } | null {
+  if (source === 'zo' || source === 'hermes' || source === 'anthropic') {
+    const root = roots[source as 'zo' | 'hermes' | 'anthropic'];
+    return root ? { root, label: BUILTIN_LABEL[source], exclude: [] } : null;
   }
-  return false;
+  const p = roots.packs && Object.prototype.hasOwnProperty.call(roots.packs, source) ? roots.packs[source] : undefined;
+  return p ? { root: p.root, label: p.label, exclude: p.exclude } : null;
 }
+
+const excluded = (rel: string, exclude: string[]) => exclude.some((x) => rel === x || rel.startsWith(`${x}/`));
 
 const MAX_DEPTH = 4;
 /** A SKILL.md bigger than this is not read at all. */
-const MAX_FILE = 256 * 1024;
+const MAX_FILE = MAX_SKILL_FILE;
 /** The most of a skill's instructions that goes into a brief. */
 export const MAX_BODY = 12_000;
-const ID = /^(zo|hermes|anthropic):([A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*){0,3})$/;
+/** `<source>:<path>`: a built-in source or a pack key (lowercase), then up to four folder names. */
+const ID = new RegExp(`^([a-z][a-z0-9-]{1,23}):(${SKILL_SEGMENT}(?:/${SKILL_SEGMENT}){0,3})$`);
 
 const oneLine = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
@@ -75,8 +91,9 @@ export function parseSkillFile(text: string): Parsed {
   return { name: oneLine(fm.name, 80), description: oneLine(fm.description, 300), body };
 }
 
-function walk(root: string, source: SkillSource, out: LibrarySkill[]) {
+function walk(root: string, source: SkillSource, label: string, exclude: string[], out: LibrarySkill[]) {
   const visit = (dir: string, depth: number) => {
+    if (depth > 0 && excluded(path.relative(root, dir).split(path.sep).join('/'), exclude)) return;
     let entries: fs.Dirent[];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     const file = entries.find((e) => e.isFile() && e.name === 'SKILL.md');
@@ -97,6 +114,7 @@ function walk(root: string, source: SkillSource, out: LibrarySkill[]) {
         out.push({
           id: `${source}:${rel}`,
           source,
+          sourceLabel: label,
           name: head.name || parts[parts.length - 1],
           description: head.description,
           category: parts.length > 1 ? parts.slice(0, -1).join('/') : '',
@@ -115,10 +133,14 @@ function walk(root: string, source: SkillSource, out: LibrarySkill[]) {
 
 export function scanSkills(roots: SkillRoots): LibrarySkill[] {
   const out: LibrarySkill[] = [];
-  walk(roots.zo, 'zo', out);
-  walk(roots.hermes, 'hermes', out);
-  if (roots.anthropic) walk(roots.anthropic, 'anthropic', out);
-  return out.sort((a, b) => a.source.localeCompare(b.source) || a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  const sources: SkillSource[] = ['zo', 'hermes', 'anthropic', ...Object.keys(roots.packs ?? {})];
+  for (const source of sources) {
+    const r = sourceRoot(source, roots);
+    if (r) walk(r.root, source, r.label, r.exclude, out);
+  }
+  // Built-in sources first, then packs, each alphabetically.
+  const rank = (s: string) => (Object.hasOwn(BUILTIN_LABEL, s) ? 0 : 1);
+  return out.sort((a, b) => rank(a.source) - rank(b.source) || a.source.localeCompare(b.source) || a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 }
 
 let cache: { at: number; skills: LibrarySkill[] } | null = null;
@@ -144,8 +166,9 @@ function resolveSkill(id: string, roots: SkillRoots): { source: SkillSource; rel
   if (!m) throw new SkillError(`Unknown skill: ${String(id).slice(0, 80)}`);
   const source = m[1] as SkillSource;
   const rel = m[2];
-  const root = roots[source];
-  if (!root) throw new SkillError(`Unknown skill: ${id}`, 404);
+  const src = sourceRoot(source, roots);
+  if (!src || excluded(rel, src.exclude)) throw new SkillError(`Unknown skill: ${id}`, 404);
+  const root = src.root;
   let rootReal: string;
   let fileReal: string;
   try {
