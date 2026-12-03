@@ -188,3 +188,47 @@ test('WebSockets pass through with the pass, and are refused without it', async 
   });
   assert.equal(status, 401);
 });
+
+test('Cloudroom is one of the default tools, on its loopback port', () => {
+  const saved = process.env.CODE_APPS;
+  delete process.env.CODE_APPS;
+  try {
+    const cr = C.codeApps().find((a) => a.id === 'cloudroom');
+    assert.deepEqual(cr && [cr.name, cr.target.href], ['Cloudroom', 'http://127.0.0.1:9850/']);
+    assert.equal(C.appForHost(null, 'cloudroom.code.test')?.id, 'cloudroom');
+  } finally {
+    process.env.CODE_APPS = saved;
+  }
+});
+
+test('CODE_ALLOWED_EMAILS lets named accounts in as themselves; off the list, their pass stops working', async () => {
+  db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u-outside', 'Out@Example.com', 'Outside', now());
+  const outside = (await signIn.request('/u-outside')).headers.get('set-cookie')!.split(';')[0];
+  const apps = async (cookie: string) => (await (await app.request('/api/code/apps', { headers: { cookie } })).json()) as any;
+
+  assert.equal((await apps(outside)).owner, false, 'an empty list: the owner only');
+  assert.equal((await app.request('/api/code/apps/t3/enter', { method: 'POST', headers: { cookie: outside } })).status, 403);
+
+  process.env.CODE_ALLOWED_EMAILS = ' OUT@example.com , m@example.com ';
+  try {
+    assert.equal((await apps(outside)).owner, true, 'emails match whatever their case and spacing');
+    const member = await apps(session['u-member']);
+    assert.equal(member.owner, true, 'a listed team member');
+    assert.deepEqual(member.apps.map((a: any) => a.id), ['t3', 'opencode']);
+
+    const { url } = (await (await app.request('/api/code/apps/opencode/enter', { method: 'POST', headers: { cookie: session['u-member'] } })).json()) as any;
+    const u = new URL(url);
+    const entered = await onHost(u.host, u.pathname + u.search);
+    assert.equal(entered.status, 302);
+    const pass = entered.headers.get('set-cookie')!.split(';')[0];
+    const body = JSON.parse(Buffer.from(pass.split('=')[1].split('.')[0], 'base64url').toString('utf8'));
+    assert.equal(body.u, 'u-member', 'the pass names the member, never the owner whose workspace they act in');
+    assert.equal((await onHost('opencode.code.test', '/', { headers: { cookie: pass } })).status, 200);
+
+    process.env.CODE_ALLOWED_EMAILS = 'out@example.com';
+    assert.equal((await onHost('opencode.code.test', '/', { headers: { cookie: pass } })).status, 401, 'taken off the list: shut out at once');
+    assert.equal((await apps(session['u-member'])).owner, false);
+  } finally {
+    delete process.env.CODE_ALLOWED_EMAILS;
+  }
+});

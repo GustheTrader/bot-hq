@@ -4,7 +4,7 @@ import { useConfigUI, type CodeAppId } from '../configStore';
 import { api, type CodeAppsResponse } from '../lib/api';
 
 /**
- * Code: T3 Code, OpenCode and herdr, each running on the bots' computer and shown here edge to edge. Each tool
+ * Code: T3 Code, OpenCode, herdr and Cloudroom, each running on the bots' computer and shown here edge to edge. Each tool
  * lives on its own subdomain; opening one asks the server for a one-time pass that signs this browser in there
  * (see server/src/code-apps.ts). A tool opened once stays loaded while you switch tabs, so its session keeps going.
  */
@@ -12,6 +12,7 @@ export const CODE_TABS: readonly { id: CodeAppId; name: string; about: string }[
   { id: 't3', name: 'T3 Code', about: 'Coding agent workspace' },
   { id: 'opencode', name: 'OpenCode', about: 'OpenCode in the browser' },
   { id: 'herdr', name: 'herdr', about: 'Every coding agent in one terminal' },
+  { id: 'cloudroom', name: 'Cloudroom', about: 'Cloud work on the bots’ computer, off this machine' },
 ];
 
 export function CodeView() {
@@ -51,8 +52,8 @@ export function CodeView() {
   let notice: string | null = null;
   if (!info && !error) notice = 'Loading…';
   else if (!info) notice = null;
-  else if (!info.domain) notice = 'The Code tools are not set up on this server yet: they need a domain (CODE_DOMAIN) with t3., opencode. and herdr. pointed at it.';
-  else if (!info.owner) notice = 'Only the owner of the bots’ computer can open the Code tools, because they run commands on it.';
+  else if (!info.domain) notice = 'The Code tools are not set up on this server yet: they need a domain (CODE_DOMAIN) with t3., opencode., herdr. and cloudroom. pointed at it.';
+  else if (!info.owner) notice = 'Only the owner of the bots’ computer, and the accounts the owner allows, can open the Code tools, because they run commands on it.';
   else if (!app) notice = `${tab.name} is not set up on this server.`;
   else if (!app.running) notice = `${tab.name} is not running on the computer right now. Try Reload in a moment.`;
   // The tools keep their sign-in in browser storage, which browsers only allow inside a page on the same site.
