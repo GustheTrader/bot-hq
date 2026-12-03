@@ -470,6 +470,10 @@ async function runTurn(botId: string, trigger: Trigger) {
     'langfuse.session.id': conversation,
     'langfuse.user.id': userId,
     'langfuse.observation.type': 'agent',
+    // OpenInference names (Arize Phoenix) for the same facts, so either backend groups sessions and shows I/O.
+    'openinference.span.kind': 'AGENT',
+    'session.id': conversation,
+    'user.id': userId,
     'langfuse.trace.tags': JSON.stringify(['bot-hq', harnessId, trigger.type]),
     'bothq.bot.id': botId,
     'bothq.harness': harnessId,
@@ -490,7 +494,8 @@ async function runTurn(botId: string, trigger: Trigger) {
     const sp = turn.toolSpans.get(callId);
     turn.toolSpans.delete(callId);
     const bad = status === 'error' || status === 'denied';
-    endSpan(sp, status === 'error' ? new Error(summary || 'tool failed') : undefined, { 'bothq.tool.status': status, 'bothq.tool.summary': summary, 'langfuse.observation.output': content(output ?? summary) });
+    const out = content(output ?? summary);
+    endSpan(sp, status === 'error' ? new Error(summary || 'tool failed') : undefined, { 'bothq.tool.status': status, 'bothq.tool.summary': summary, 'langfuse.observation.output': out, 'output.value': out });
     audit({ userId, botId, actor: harnessId === 'hermes' ? `bot:${botId}` : `harness:${harnessId}`, action: 'tool.call', target: name, outcome: status ?? 'done', detail: { callId, summary, failed: bad || undefined }, span: sp ?? turnSpan });
   };
   // A new turn means the person answered (clicked an option or typed a reply), so any open question is resolved.
@@ -554,7 +559,7 @@ async function runTurn(botId: string, trigger: Trigger) {
     }
 
     // One engine-side thread per conversation ("New chat" bumps the generation and starts another): `conversation` above.
-    setAttrs(turnSpan, { 'langfuse.observation.input': content(input) });
+    setAttrs(turnSpan, { 'langfuse.observation.input': content(input), 'input.value': content(input) });
     let events: AsyncIterable<StreamEvent>;
     if (harness === 'hermes') {
       const engine = await engineFor(botId);
@@ -638,6 +643,9 @@ async function runTurn(botId: string, trigger: Trigger) {
               'gen_ai.tool.type': ours ? 'extension' : 'function',
               'langfuse.observation.type': 'tool',
               'langfuse.observation.input': content(args),
+              'openinference.span.kind': 'TOOL',
+              'tool.name': name,
+              'input.value': content(args),
               'bothq.tool.app': ours,
             }, ctxOf(turnSpan)));
             steps++;
@@ -725,7 +733,8 @@ async function runTurn(botId: string, trigger: Trigger) {
       finishTool(ref.callId, ref.name, end.status, end.summary);
     }
     const outcome = ctrl.signal.aborted ? 'stopped' : failed ? 'failed' : getLive(botId).question ? 'needs_input' : 'completed';
-    endSpan(turnSpan, turnError, { 'bothq.turn.outcome': outcome, 'bothq.turn.steps': steps, 'langfuse.observation.output': content(replies.join('\n\n')) });
+    const reply = content(replies.join('\n\n'));
+    endSpan(turnSpan, turnError, { 'bothq.turn.outcome': outcome, 'bothq.turn.steps': steps, 'langfuse.observation.output': reply, 'output.value': reply });
     audit({ userId, botId, actor: 'system', action: 'turn.end', target: harnessId, outcome, detail: { steps, ms: Date.now() - startedMs, error: turnError ? String((turnError as any)?.message ?? turnError).slice(0, 500) : undefined }, span: turnSpan });
     if (aborts.get(botId) === ctrl) aborts.delete(botId);
     if (turns.get(botId) === turn) turns.delete(botId);

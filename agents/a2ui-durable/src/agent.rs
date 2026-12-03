@@ -249,6 +249,8 @@ impl Agent {
             langfuse.session.id = %self.state.session_id,
             langfuse.trace.name = name,
             langfuse.observation.type = "agent",
+            openinference.span.kind = "AGENT",
+            session.id = %self.state.session_id,
             bothq.paper = true,
         )
     }
@@ -493,6 +495,9 @@ impl Agent {
             gen_ai.tool.call.id = %id,
             langfuse.observation.type = "tool",
             langfuse.observation.input = %fargs,
+            openinference.span.kind = "TOOL",
+            tool.name = %fname,
+            input.value = %fargs,
             bothq.surface.id = %sid,
             bothq.call.outcome = tracing::field::Empty,
         );

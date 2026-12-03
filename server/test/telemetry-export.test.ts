@@ -27,7 +27,7 @@ const t = await import('../src/lib/telemetry.js');
 
 test('with Langfuse keys set, a turn and its tool call reach Langfuse as one trace, and audit rows carry its id', async () => {
   assert.equal(t.tracingOn, true);
-  const turn = t.startSpan('invoke_agent Scout', { 'gen_ai.operation.name': 'invoke_agent', 'langfuse.session.id': 'hq-b1-g1', 'langfuse.observation.input': t.content({ api_key: 'sk-ABCDEFGHIJKLMNOPQRSTUV' }) });
+  const turn = t.startSpan('invoke_agent Scout', { 'gen_ai.operation.name': 'invoke_agent', 'langfuse.session.id': 'hq-b1-g1', 'session.id': 'hq-b1-g1', 'langfuse.observation.input': t.content({ api_key: 'sk-ABCDEFGHIJKLMNOPQRSTUV' }) });
   const tool = t.startSpan('execute_tool save_file', { 'gen_ai.tool.name': 'save_file' }, t.ctxOf(turn));
   t.endSpan(tool);
   t.audit({ userId: 'u1', botId: 'b1', actor: 'bot:b1', action: 'tool.call', target: 'save_file', span: tool });
