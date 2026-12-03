@@ -189,6 +189,52 @@ docs/               architecture; the Orgo and xAI/Composio guides predate the H
 - The app shows the name "GnoesisBots", but some identifiers still say "Grokbot" (package names, the database file, the session cookie, browser storage keys).
 - The screen look is an original implementation inspired by OrgoAI/bops; no code or assets from that repository are used.
 
+## Heir-finder swarm
+
+Claims Desk can prepare **UNVERIFIED** heir and estate-representative findings for a person to review. It does not contact anyone, file a claim, or change `CASE_STATUS`, `HEIR_STATUS`, or `CONTACT_STATUS`. Those columns stay on the imported case until a person reviews the card. Marking the card Done approves the proposal and still does not overwrite the case row.
+
+Bot HQ is the default **dispatch** runtime (`HEIR_SWARM_RUNTIME=bothq`). A coordinator team (lead, workers, and a human observer) fans one case out to each worker. Dispatch uses the same gates as the rest of the app: at most 4 subagents per parent, `GROK_MAX_OPEN_PER_BOT` (default 3), and `GROK_MAX_JOBS_PER_DAY` (default 50) on a rolling 24 hours. If `GROK_INTEGRATION_BOT_IDS` is set, only those bots receive jobs. Workers report back with `send_to_bot`. The observer is not dispatched. Cards are filed on the board's `review` stage. A bot cannot move one to Done.
+
+The persistent coordinator and worker **model** is DeepSeek on Ollama Cloud, not xAI. Grok in an interactive coding session is only for writing this software. The OpenAI-compatible adapter defaults to `https://ollama.com/v1`, the key in `OLLAMA_API_KEY`, and `deepseek-v4.1-flash`. `deepseek-v4.1-flash:1017` is the same family. `deepseek-v4-pro:0813` is an optional higher-quality Ollama Cloud model when `HEIR_LLM_MODEL` names it. Another provider requires `HEIR_LLM_ALLOW_NON_OLLAMA=1` and is not the default.
+
+Cloudroom is the alternate dispatch adapter for later (`HEIR_SWARM_RUNTIME=cloudroom`). It is a good fit for isolated ACP sessions (`pi`, `codex`, `claude-code`, or `acp-grok` when that harness is already on the core). The client opens one coordinator session and a child session per case, then closes or sleeps them. Startup parallelism follows Cloudroom's own limit of half the CPUs; further sessions stay queued. Point it at an existing core with `CLOUDROOM_CORE_URL` and `CLOUDROOM_TOKEN`. This repo does not change Cloudroom config, accounts, or services. The Zo `cloudroom-agent` account is not given a Grok home here.
+
+```bash
+npm run heir-swarm -w server
+```
+
+With no extra env, that reads `server/fixtures/heir-swarm` and writes a new private store at `data/heir-swarm/proposals.sqlite` (gitignored). `HEIR_SWARM_INPUT` may be a CSV directory, a `.csv` file, a SQLite file, or a DuckDB file (`duckdb` on `PATH` for that last one). Do not point it at a live database or the bulk SCO file.
+
+| Env | Purpose |
+|---|---|
+| `HEIR_SWARM_RUNTIME` | `bothq` (default) or `cloudroom` |
+| `HEIR_SWARM_INPUT` | Case batch. Default: `server/fixtures/heir-swarm` |
+| `HEIR_SWARM_OUTPUT` | New proposal store. Default: `data/heir-swarm/proposals.sqlite` |
+| `HEIR_SWARM_CONCURRENCY` | Requested parallel workers. Bot HQ still applies the caps below |
+| `OLLAMA_API_KEY` | Ollama Cloud key. Read from the environment, never printed or committed |
+| `OLLAMA_BASE_URL` | Default `https://ollama.com/v1` |
+| `HEIR_LLM_MODEL` | Default `deepseek-v4.1-flash`. Optional: `deepseek-v4-pro:0813`. Also available: `deepseek-v4.1-flash:1017` |
+| `GROK_MAX_OPEN_PER_BOT` | Open Grok-bridge jobs per worker when dispatch is Bot HQ. Default 3 |
+| `GROK_MAX_JOBS_PER_DAY` | Accepted jobs in a rolling 24 hours. Default 50 |
+| `GROK_INTEGRATION_BOT_IDS` | When set, the only bots that may take jobs |
+| `CLOUDROOM_CORE_URL` | Existing Cloudroom core, only for the `cloudroom` runtime |
+| `CLOUDROOM_TOKEN` | Bearer token for that core. Never printed |
+| `CLOUDROOM_HARNESS` | `pi` (default), `codex`, `claude-code`, or `acp-grok` |
+| `HEIR_SEARCH_MIN_INTERVAL_MS` | Public search pause. Default 2000. Zero does not disable it |
+
+The client calls `POST /v1/sessions`, `POST /v1/sessions/:id/children`, `POST /v1/sessions/:id/prompt`, `GET /v1/sessions/:id`, `POST /v1/sessions/:id/close`, and `POST /v1/sessions/:id/sleep`. Confirm those paths against the core you already run before sending it a token.
+
+Safety limits, enforced in code:
+
+- No email, SMS, calls, or mail. A public clue copied from a source is a note, not an instruction to use it.
+- No claim filing and no claim portals.
+- No paid people-search and no data purchases.
+- No scraping behind a login or a captcha, no bulk fetch of `ucpi.sco.ca.gov`. A property id already on the case is copied as evidence and not fetched. Public search obeys `robots.txt` and a rate limit.
+- Case and person data stay in the private store. Nothing is published to the public landing site.
+- Tests use the small fixtures and mocked model, search, and runtimes. They do not download the SCO bulk file.
+
+Proposed people, links, evidence, and review-log rows are stored in `proposed_updates` with `VERIFICATION=UNVERIFIED`, with the working-copy columns in the JSON payload. Imported `cases`, `people`, `links`, `evidence`, and `review_log` rows cannot be updated or deleted. Repeat findings are deduped. A relationship that disagrees with the file is a conflict for a person, not a silent overwrite. `audit_log` records the run.
+
 ## License and credits
 
 Project code is available under the [MIT license](LICENSE). The bot artwork and some icons come from Grok Bot's design and remain the property of their owners, as do third-party app logos; the MIT license does not cover them. See [third-party notices](THIRD_PARTY_NOTICES.md).
