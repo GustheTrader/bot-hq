@@ -102,6 +102,7 @@ test('legacy defaults are exactly today\'s Zo paths', () => {
   assert.equal(p.paths.projects, '/home/workspace/Projects');
   assert.equal(p.paths.skillsZo, '/home/workspace/Skills');
   assert.equal(p.paths.skillsAnthropic, '/home/workspace/Skills-anthropic/skills');
+  assert.equal(p.paths.skillsPacks, '/home/workspace/Skills-packs');
   assert.equal(p.paths.dataCatalog, '/home/workspace/Projects/dsh-envopt/bench/catalog.sqlite');
   assert.equal(p.paths.desk, '/opt/hq');
   assert.equal(p.paths.deskLogs, '/var/log/hq');
@@ -118,7 +119,7 @@ test('with DATA_DIR everything lives under it', () => {
   const under: Record<string, string> = {
     db: 'grokbot.db', engines: 'engines', macroAuth: 'macro-auth', deploy: 'deploy', providerKeys: 'provider-keys.json',
     files: 'files', profiles: 'profiles', localScreens: 'local-screens', workspace: 'workspace', projects: 'workspace/Projects',
-    skillsZo: 'workspace/Skills', skillsAnthropic: 'workspace/Skills-anthropic/skills',
+    skillsZo: 'workspace/Skills', skillsAnthropic: 'workspace/Skills-anthropic/skills', skillsPacks: 'workspace/Skills-packs',
     dataCatalog: 'workspace/Projects/dsh-envopt/bench/catalog.sqlite', desk: 'desk', deskLogs: 'desk/logs', hermesHome: 'hermes',
     secrets: 'secrets', services: 'services',
   };

@@ -132,7 +132,7 @@ const rpcError = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.
 /** skill://<source>/<path> for a library skill id <source>:<path>, and back. */
 export const skillUri = (skillId: string) => `skill://${skillId.replace(':', '/')}`;
 export function skillIdFor(uri: string): string | null {
-  const m = /^skill:\/\/(zo|hermes|anthropic)\/(.+)$/.exec(uri);
+  const m = /^skill:\/\/([a-z][a-z0-9-]{1,23})\/(.+)$/.exec(uri);
   return m ? `${m[1]}:${m[2]}` : null;
 }
 function skillResources() {
@@ -174,7 +174,7 @@ async function handle(msg: any, botId: string | null): Promise<object | null> {
     case 'resources/list':
       return { jsonrpc: '2.0', id, result: { resources: skillResources() } };
     case 'resources/templates/list':
-      return { jsonrpc: '2.0', id, result: { resourceTemplates: [{ uriTemplate: 'skill://{source}/{+path}', name: 'skill', title: 'A skill', description: 'The instructions of one skill. source is zo, hermes or anthropic.', mimeType: 'text/markdown' }] } };
+      return { jsonrpc: '2.0', id, result: { resourceTemplates: [{ uriTemplate: 'skill://{source}/{+path}', name: 'skill', title: 'A skill', description: 'The instructions of one skill. source is zo, hermes, anthropic or the name of a skill pack.', mimeType: 'text/markdown' }] } };
     case 'resources/read': {
       const uri = String(params?.uri ?? '');
       const skillId = skillIdFor(uri);

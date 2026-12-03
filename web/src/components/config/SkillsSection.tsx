@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, LibrarySkill } from '@shared/types';
 import { configApi } from '../../lib/configApi';
+import { sourceLabel, sourceOptions } from '../../lib/skillSources';
 import { useStore } from '../../store';
 import { Switch } from './ui';
 
 /**
- * Settings → Skills: the skill library on the bots' computer (Zo, Hermes, Anthropic), and which of those skills are
+ * Settings → Skills: the skill library on the bots' computer (Zo, Hermes, Anthropic and any synced skill packs), and which of those skills are
  * on for each agent. Pick an agent in the drop-down, then turn skills on. An agent sees what each skill it has on is
  * for and loads the full text when the work calls for it, whichever program runs it (Hermes, Codex, Claude Code, Pi).
  */
 
-const SOURCE_LABEL: Record<LibrarySkill['source'], string> = { zo: 'Zo', hermes: 'Hermes', anthropic: 'Anthropic' };
 const HARNESS_LABEL: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', 'claude-code': 'Claude Code', pi: 'Pi', opencode: 'OpenCode', deepseek: 'DeepSeek' };
 type SourceFilter = 'all' | LibrarySkill['source'];
 
@@ -82,11 +82,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
   const on = new Set(active ?? []);
   // Until the library loads, a skill is only its id: no source or description is claimed for it.
   const onSkills = (active ?? []).map((id) => library?.find((s) => s.id === id) ?? ({ id, source: 'zo', name: id, description: '', category: '', missing: !!library, unknown: !library } as LibrarySkill & { missing?: boolean; unknown?: boolean }));
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const s of library ?? []) c[s.source] = (c[s.source] ?? 0) + 1;
-    return c;
-  }, [library]);
+  const sources = useMemo(() => sourceOptions(library), [library]);
 
   return (
     <>
@@ -142,7 +138,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
           <input className="text-input" type="search" placeholder="Search skills" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search skills" />
           <select className="text-input" value={source} onChange={(e) => setSource(e.target.value as SourceFilter)} aria-label="Source">
             <option value="all">All sources</option>
-            {(Object.keys(SOURCE_LABEL) as LibrarySkill['source'][]).map((k) => <option key={k} value={k}>{SOURCE_LABEL[k]}{counts[k] ? ` (${counts[k]})` : ''}</option>)}
+            {sources.map((o) => <option key={o.key} value={o.key}>{o.label}{o.count ? ` (${o.count})` : ''}</option>)}
           </select>
         </div>
         <div className="cfg-card">
@@ -171,7 +167,7 @@ function SkillRow({ skill, on, busy, disabled, missing, unknown, onToggle }: { s
         <div className="cfg-row__sub skills-desc" title={skill.description || undefined}>
           {missing ? 'No longer on the computer. Turn it off to remove it.' : unknown ? 'Details show once the library loads.' : skill.description || 'No description.'}
         </div>
-        {!missing && !unknown && <div className="skills-meta">{SOURCE_LABEL[skill.source]}{skill.category ? ` · ${skill.category}` : ''}</div>}
+        {!missing && !unknown && <div className="skills-meta">{sourceLabel(skill)}{skill.category ? ` · ${skill.category}` : ''}</div>}
       </div>
       <Switch on={on} onChange={onToggle} disabled={busy || disabled} label={`${on ? 'Turn off' : 'Turn on'} ${skill.name}`} />
     </div>

@@ -1,0 +1,48 @@
+{
+  "packs": [
+    {
+      "key": "mattpocock",
+      "label": "Matt Pocock",
+      "repo": "https://github.com/mattpocock/skills",
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "path": "skills",
+      "exclude": ["in-progress", "engineering/setup-matt-pocock-skills"],
+      "license": "MIT",
+      "reviewed": "2026-12-02",
+      "notes": "Engineering and productivity skills (tdd, diagnosing-bugs, code-review, handoff...). in-progress is the author's unfinished work; setup-matt-pocock-skills only installs this pack into a coding tool."
+    },
+    {
+      "key": "superpowers",
+      "label": "Superpowers",
+      "repo": "https://github.com/obra/superpowers",
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "path": "skills",
+      "exclude": ["using-superpowers", "diagnosing-superpowers"],
+      "license": "MIT",
+      "reviewed": "2026-12-02",
+      "notes": "Development workflow skills (brainstorming, writing-plans, systematic-debugging, test-driven-development...). The two excluded ones are about the Superpowers plugin itself, which Bot HQ bots do not run."
+    },
+    {
+      "key": "marketing",
+      "label": "Marketing",
+      "repo": "https://github.com/coreyhaines31/marketingskills",
+      "commit": "68882ca594fc09dccb6385118df4b06ded66a26e",
+      "path": "skills",
+      "exclude": [],
+      "license": "MIT",
+      "reviewed": "2026-12-02",
+      "notes": "Marketing skills: copywriting, SEO, CRO, cold email, pricing, launch and more."
+    },
+    {
+      "key": "humanizer",
+      "label": "Humanizer",
+      "repo": "https://github.com/blader/humanizer",
+      "commit": "a32f24407364c74c812b43c15926d638bee1e072",
+      "path": ".",
+      "exclude": [],
+      "license": "MIT",
+      "reviewed": "2026-12-02",
+      "notes": "One skill: rewrites text so it does not read as machine-written. The whole repo is the skill, so its id is humanizer:humanizer."
+    }
+  ]
+}

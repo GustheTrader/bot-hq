@@ -31,6 +31,7 @@ process.env.DB_PATH = path.join(base, 'test.db');
 process.env.SKILLS_ZO_DIR = zo;
 process.env.HERMES_HOME_PRIMARY = hermesHome;
 process.env.SKILLS_ANTHROPIC_DIR = anth;
+process.env.SKILLS_PACKS_DIR = path.join(base, 'no-packs'); // a synced pack on this machine must not change the counts
 
 const { db, now } = await import('../src/db.js');
 const L = await import('../src/skill-library.js');

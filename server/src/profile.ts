@@ -159,6 +159,8 @@ export interface Paths {
   projects: string;
   skillsZo: string;
   skillsAnthropic: string;
+  /** Synced skill packs, one folder per pack key (SKILLS_PACKS_DIR; see skill-packs.ts). */
+  skillsPacks: string;
   /** The data plane's search catalog (DATA_CATALOG). */
   dataCatalog: string;
   /** The desk scripts (server/box) on this machine (was /opt/hq). */
@@ -212,6 +214,7 @@ export function pathsFor(dataDir: string | null, e: Env = process.env): Paths {
       projects: `${ZO.workspace}/Projects`,
       skillsZo: `${ZO.workspace}/Skills`,
       skillsAnthropic: `${ZO.workspace}/Skills-anthropic/skills`,
+      skillsPacks: `${ZO.workspace}/Skills-packs`,
       dataCatalog: `${ZO.workspace}/Projects/dsh-envopt/bench/catalog.sqlite`,
       desk: ZO.desk,
       deskLogs: ZO.deskLogs,
@@ -237,6 +240,7 @@ export function pathsFor(dataDir: string | null, e: Env = process.env): Paths {
     projects: d('workspace', 'Projects'),
     skillsZo: d('workspace', 'Skills'),
     skillsAnthropic: d('workspace', 'Skills-anthropic', 'skills'),
+    skillsPacks: d('workspace', 'Skills-packs'),
     dataCatalog: d('workspace', 'Projects', 'dsh-envopt', 'bench', 'catalog.sqlite'),
     desk: d('desk'),
     deskLogs: d('desk', 'logs'),
@@ -380,6 +384,7 @@ const OVERRIDES: { key: keyof Paths; name: string; orEmpty?: boolean }[] = [
   { key: 'projects', name: 'WORKSPACE_PROJECTS_DIR' },
   { key: 'skillsZo', name: 'SKILLS_ZO_DIR' },
   { key: 'skillsAnthropic', name: 'SKILLS_ANTHROPIC_DIR' },
+  { key: 'skillsPacks', name: 'SKILLS_PACKS_DIR' },
   { key: 'dataCatalog', name: 'DATA_CATALOG' },
 ];
 

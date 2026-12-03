@@ -312,7 +312,7 @@ const BOARD_TOOLS: ToolDef[] = [
   },
 ];
 
-/** The skills on the computer (Zo, Hermes, Anthropic), for every bot whatever runs it: list first, then read one. */
+/** The skills on the computer (Zo, Hermes, Anthropic, skill packs), for every bot whatever runs it: list first, then read one. */
 const SKILL_READ_MAX = 40_000;
 const SKILL_LIST_MAX = 30_000;
 const SKILL_TOOLS: ToolDef[] = [
@@ -321,7 +321,7 @@ const SKILL_TOOLS: ToolDef[] = [
     description: 'List the skills on this computer: ready-made instructions for jobs like Word/PDF/Excel files, web scraping, design, testing or research. Returns each skill\'s id, name and when to use it. Before a job that a skill may cover, look here, then load the one that fits with skill_read and follow it.',
     parameters: obj({
       query: { type: 'string', description: 'Words to filter by (name, description or category), e.g. "pdf" or "scrape".' },
-      source: { type: 'string', enum: ['zo', 'hermes', 'anthropic'], description: 'Only skills from this source.' },
+      source: { type: 'string', description: 'Only skills from this source: zo, hermes, anthropic, or a skill pack\'s name (the part of an id before the colon).' },
     }),
     activity: 'working',
     label: 'Looking at skills',
