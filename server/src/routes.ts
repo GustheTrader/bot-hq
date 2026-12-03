@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { isPortraitPreset } from './portraits.js';
 import { Cron } from 'croner';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
 import { env } from './env.js';
@@ -337,8 +337,22 @@ function createFromTemplate(userId: string, body: any) {
   return getBot(bot.id)!;
 }
 
+/**
+ * A JSON object body, or null when the request had none or it did not parse. Without this, an empty or
+ * malformed body throws inside the handler and the client gets a 500 instead of being told what is wrong.
+ */
+async function jsonObject(c: Context<AuthVars>): Promise<any> {
+  try {
+    const v = await c.req.json();
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 api.post('/bots', async (c) => {
-  const body = await c.req.json();
+  const body = await jsonObject(c);
+  if (!body) return c.json({ error: 'expected a JSON object describing the bot' }, 400);
   try {
     const userId = c.get('user').id;
     return c.json({ bot: body?.template ? createFromTemplate(userId, body) : createBot(userId, body) });
@@ -353,7 +367,8 @@ api.post('/bots', async (c) => {
 api.patch('/bots/:id', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
-  const p = await c.req.json();
+  const p = await jsonObject(c);
+  if (!p) return c.json({ error: 'expected a JSON object of the fields to change' }, 400);
   const image = p.avatarImage;
   if (image !== undefined && image !== null &&
       (typeof image !== 'string' || image.length > 180_000 ||
