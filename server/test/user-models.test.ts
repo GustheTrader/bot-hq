@@ -64,7 +64,7 @@ test('its own sign-ins are read from its own folder, plan names only', () => {
 test('with its own Claude or ChatGPT sign-in an account may run Claude Code or Codex; without, it stays on Hermes', () => {
   assert.equal(harnessRefusalFor('usr_out', 'claude-code'), null);
   assert.equal(harnessRefusalFor('usr_out', 'codex'), null);
-  assert.match(harnessRefusalFor('usr_out', 'pi') ?? '', /owner’s subscription/);
+  assert.match(harnessRefusalFor('usr_out', 'pi') ?? '', /model plan of your own/);
   M.signOut('usr_out', 'codex');
   assert.match(harnessRefusalFor('usr_out', 'codex') ?? '', /Sign in to your own ChatGPT/);
   assert.equal(harnessRefusalFor('usr_owner', 'codex'), null, 'the owner uses the computer’s sign-ins');

@@ -77,6 +77,8 @@ export interface GtmCompany { id: string | null; name: string | null; domain: st
 
 /** A provider whose API key can be saved (server/src/provider-keys.ts). A saved key is never sent back. */
 export interface KeyProviderRow { id: string; name: string; keyUrl: string; note: string; saved: boolean }
+/** An account's own model API keys (server/src/account-keys.ts); `saved` only, never a key. */
+export interface MyKeys { computer: boolean; manage: boolean; keys: KeyProviderRow[] }
 export interface KeyList { providers: KeyProviderRow[]; manage?: boolean; failed?: number }
 
 export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode'>>;
@@ -124,6 +126,9 @@ export const configApi = {
   macroLogin: () => req<{ url: string }>('POST', '/macro/login'),
   macroLoginFinish: (redirect: string) => req<{ enabled: boolean; signedIn: boolean; expiresAt: number | null; signingIn: boolean }>('POST', '/macro/login/finish', { redirect }),
   providerKeys: () => req<KeyList>('GET', '/computer/provider-keys'),
+  myKeys: () => req<MyKeys>('GET', '/me/keys'),
+  saveMyKey: (id: string, key: string) => req<MyKeys>('PUT', `/me/keys/${id}`, { key }),
+  removeMyKey: (id: string) => req<MyKeys>('DELETE', `/me/keys/${id}`),
   saveProviderKey: (id: string, key: string) => req<KeyList>('PUT', `/computer/provider-keys/${id}`, { key }),
   removeProviderKey: (id: string) => req<KeyList>('DELETE', `/computer/provider-keys/${id}`),
   gtmOverview: (q: string, fresh = false) => req<GtmOverview>('GET', `/macro/gtm?q=${encodeURIComponent(q)}${fresh ? '&fresh=1' : ''}`),

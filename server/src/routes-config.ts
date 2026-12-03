@@ -185,12 +185,12 @@ configApi.patch('/bots/:id/harness', async (c) => {
   return c.json({ ok: true, harness, model });
 });
 
-/** The models a harness offers with its sign-in on this computer (see harness.ts harnessModels). */
+/** The models a harness offers this account's Bots: the computer's plans for its owner, the account's own otherwise (harness.ts harnessModels). */
 configApi.get('/harnesses/:id/models', requireUser, async (c) => {
   const id = c.req.param('id');
   if (!isHarnessId(id) || id === 'hermes') return c.json({ error: 'unknown harness' }, 400);
   if (!box.local) return c.json({ models: [], current: null });
-  try { return c.json(await harnessModels(id)); }
+  try { return c.json(await harnessModels(id, c.get('user').id)); }
   catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
 });
 
