@@ -13,6 +13,9 @@ fs.writeFileSync(path.join(ownerHome, '.codex', 'auth.json'), JSON.stringify({ t
 process.env.HOME = ownerHome;
 process.env.CLAUDE_CONFIG_DIR = path.join(ownerHome, '.claude');
 process.env.CODEX_HOME = path.join(ownerHome, '.codex');
+// The computer's Hermes home, in the test's folder: a run on the real computer must never touch the real one.
+process.env.HERMES_HOME_PRIMARY = path.join(ownerHome, '.hermes');
+fs.mkdirSync(process.env.HERMES_HOME_PRIMARY, { recursive: true });
 process.env.BH_HOME_ROOT = path.join(tmp, 'homes');
 process.env.GITHUB_BACKUP_DIR = path.join(tmp, 'accounts');
 process.env.XAI_API_KEY = 'test'; process.env.COMPOSIO_API_KEY = 'test'; process.env.SESSION_SECRET = 'test'; process.env.COMPUTER_PROVIDER = 'local';
@@ -35,6 +38,8 @@ const bot = (id: string, userId: string, engine: string | null) => {
 };
 user('usr_owner'); bot('bot_thoth', 'usr_owner', 'primary');
 user('usr_out'); bot('bot_out', 'usr_out', 'managed');
+// A team member working in the owner's workspace (their sessions carry the owner's id, with their own as the actor).
+user('usr_member'); db.prepare('INSERT INTO workspace_members(user_id, workspace_id, added_at) VALUES (?,?,?)').run('usr_member', 'usr_owner', now());
 
 const jwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 const write = (file: string, v: object) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(v)); };
@@ -90,8 +95,18 @@ test('the routes: an outside account sees its own sign-ins, not the computer’s
   const mine = (await (await api.request('/me/models', { headers: { cookie: out } })).json()) as any;
   assert.equal(mine.computer, false);
   assert.deepEqual(mine.models.map((m: any) => m.provider), ['claude', 'codex', 'grok']);
-  assert.deepEqual(await (await api.request('/me/models', { headers: { cookie: owner } })).json(), { computer: true, models: [] });
-  assert.equal((await api.request('/me/models/claude/start', { method: 'POST', headers: { cookie: owner } })).status, 409);
+  const theirs = (await (await api.request('/me/models', { headers: { cookie: owner } })).json()) as any;
+  assert.equal(theirs.computer, true);
+  assert.equal(theirs.manage, true);
+  assert.deepEqual(theirs.models.map((m: any) => [m.provider, m.signedIn, m.plan]), [['claude', true, 'Max'], ['codex', true, null], ['grok', false, null]], 'the owner sees the computer’s own sign-ins');
+  const member = await cookieFor('usr_member');
+  const seen = (await (await api.request('/me/models', { headers: { cookie: member } })).json()) as any;
+  assert.equal(seen.computer, true);
+  assert.equal(seen.manage, false, 'a team member sees them but may not change them');
+  for (const [method, url] of [['POST', '/me/models/claude/start'], ['DELETE', '/me/models/claude'], ['DELETE', '/me/models/codex/start']] as const) {
+    assert.equal((await api.request(url, { method, headers: { cookie: member } })).status, 409, `${method} ${url}`);
+  }
+  assert.equal(fs.existsSync(path.join(ownerHome, '.claude', '.credentials.json')), true, 'the team member changed nothing');
   assert.equal((await api.request('/me/models/nope/start', { method: 'POST', headers: { cookie: out } })).status, 400);
   const subs = (await (await configApi.request('/computer/subscriptions', { headers: { cookie: out } })).json()) as any;
   assert.deepEqual(subs.subscriptions, [], 'the owner’s plans stay private');
@@ -101,7 +116,7 @@ test('the routes: an outside account sees its own sign-ins, not the computer’s
   assert.equal(ownerSubs.subscriptions.find((s: any) => s.id === 'anthropic')?.plan, 'Max', 'the owner still sees the computer’s plans');
   const gone = (await (await api.request('/me/models/grok', { method: 'DELETE', headers: { cookie: out } })).json()) as any;
   assert.equal(gone.models.find((m: any) => m.provider === 'grok').signedIn, false);
-  assert.equal(fs.existsSync(M.signInFile('usr_out', 'grok')), false);
+  assert.equal(M.signedIn('usr_out', 'grok'), false);
 });
 
 test('a sign-in change tells the engines, and disconnecting GitHub keeps the model sign-ins', async () => {
@@ -124,4 +139,22 @@ test('a sign-in change tells the engines, and disconnecting GitHub keeps the mod
   assert.equal(fs.existsSync(G.repoDir('usr_out')), false);
   assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true], 'Claude, ChatGPT and Grok all stay');
   G.setRunnerForTests(null);
+});
+
+test('the owner signs the computer out in place: its settings file stays, and Grok takes only its own entry', async () => {
+  const owner = await cookieFor('usr_owner');
+  fs.writeFileSync(path.join(ownerHome, '.claude.json'), '{"theme":"dark"}');
+  assert.equal(M.claudeDir('usr_owner'), path.join(ownerHome, '.claude'), 'the owner’s Claude folder is the computer’s');
+  assert.equal((await api.request('/me/models/claude', { method: 'DELETE', headers: { cookie: owner } })).status, 200);
+  assert.equal(fs.existsSync(path.join(ownerHome, '.claude', '.credentials.json')), false, 'signed out');
+  assert.equal(fs.existsSync(path.join(ownerHome, '.claude.json')), true, 'the computer’s Claude settings stay');
+
+  const auth = path.join(process.env.HERMES_HOME_PRIMARY!, 'auth.json');
+  write(auth, { version: 1, providers: { 'xai-oauth': { a: 1 }, nous: { b: 2 } }, credential_pool: { 'xai-oauth': [{ id: 'x' }], openrouter: [{ id: 'o' }] } });
+  assert.equal(M.signedIn('usr_owner', 'grok'), true);
+  M.signOut('usr_owner', 'grok');
+  const left = JSON.parse(fs.readFileSync(auth, 'utf8'));
+  assert.equal(M.signedIn('usr_owner', 'grok'), false);
+  assert.deepEqual(Object.keys(left.providers), ['nous'], 'other Hermes providers stay');
+  assert.deepEqual(Object.keys(left.credential_pool), ['openrouter']);
 });

@@ -317,8 +317,9 @@ function SubscriptionsSection() {
             );
           })}
         </div>
-        <div className="cfg-field__hint">Hermes here means your main Bot’s agent; other Bots keep their own sign-ins. To sign in or switch accounts, use a Bot’s Engine panel. Plans are read from each program’s own sign-in on the computer; tokens never leave it.</div>
+        <div className="cfg-field__hint">Hermes here means your main Bot’s agent; other Bots keep their own sign-ins. To sign in or switch accounts, use Sign in on the computer below. Plans are read from each program’s own sign-in on the computer; tokens never leave it.</div>
       </section>
+      {data?.local && <MySignIns computer onChanged={load} />}
       </>}
     </>
   );

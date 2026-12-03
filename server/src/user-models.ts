@@ -1,16 +1,22 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { env } from './env.js';
 import { accountDir } from './account-github.js';
+import { ownsComputer } from './computer-owner.js';
 import { cancelClaudeLogin, claudeLoginPending, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { claims, planName } from './plan-names.js';
 
 /**
- * An account's own model subscriptions: Claude, ChatGPT (Codex) and Grok, signed in by the person themselves, for an
- * account that does not own the computer (the owner's workspace uses the computer's own sign-ins, Settings →
- * Subscriptions). Each lives in that account's folder beside its GitHub sign-in; its bots link to them
- * (harness.ts for Claude Code and Codex, engine.ts for Hermes), so a sign-in or sign-out reaches every bot at once.
+ * Model subscriptions signed in from the browser (Settings → Subscriptions): Claude, ChatGPT (Codex) and Grok.
+ *
+ *   An account that does not own the computer: its own sign-ins, in its folder beside its GitHub sign-in. Its bots
+ *   link to them (harness.ts for Claude Code and Codex, engine.ts for Hermes), so a sign-in or sign-out reaches every
+ *   bot at once.
+ *   The computer's owner: the computer's own sign-ins (~/.claude, ~/.codex, the main Hermes home). Everything on the
+ *   computer already reads those: the Code tools (T3 Code, OpenCode, herdr, Cloudroom), the owner's Claude Code and
+ *   Codex bots, and Hermes. So one sign-in here carries over to all of them.
  *
  * Every sign-in is the provider's own: Claude Code's link and code, Codex's and Hermes' device codes. Bot HQ hands
  * the person the link and code and never reads a token; only plan names leave this module.
@@ -22,12 +28,14 @@ export const isModelProvider = (v: unknown): v is ModelProvider => MODEL_PROVIDE
 
 /** Beside the account's GitHub sign-in; disconnecting GitHub removes only its own folders (github-backup.ts). */
 const root = (userId: string) => path.join(accountDir(userId), 'models');
-/** Claude Code's folder for this account (CLAUDE_CONFIG_DIR). */
-export const claudeDir = (userId: string) => path.join(root(userId), 'claude');
-/** Codex's folder for this account (CODEX_HOME). */
-export const codexDir = (userId: string) => path.join(root(userId), 'codex');
-/** A Hermes home that holds only this account's Grok sign-in (its auth.json). */
-export const grokHome = (userId: string) => path.join(root(userId), 'hermes');
+/** The computer's own Claude Code folder, as every Claude Code on it finds it. */
+const computerClaudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+/** Claude Code's folder (CLAUDE_CONFIG_DIR): the computer's for its owner, else the account's own. */
+export const claudeDir = (userId: string) => (ownsComputer(userId) ? computerClaudeDir() : path.join(root(userId), 'claude'));
+/** Codex's folder (CODEX_HOME): the computer's for its owner, else the account's own. */
+export const codexDir = (userId: string) => (ownsComputer(userId) ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : path.join(root(userId), 'codex'));
+/** The Hermes home holding the Grok sign-in: the main one for the owner, else one holding only this account's. */
+export const grokHome = (userId: string) => (ownsComputer(userId) ? env.hermesHome : path.join(root(userId), 'hermes'));
 
 const readJson = (file: string): any => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -152,7 +160,10 @@ function stopDevice(k: string) {
 export async function startSignIn(userId: string, p: ModelProvider): Promise<Pending> {
   if (p !== 'claude') return startDevice(userId, p);
   fs.mkdirSync(claudeDir(userId), { recursive: true, mode: 0o700 });
-  const url = await startClaudeLogin(`user:${userId}`, claudeDir(userId), claudeDir(userId));
+  // The computer's sign-in goes where every Claude Code on it looks: no CLAUDE_CONFIG_DIR unless the computer sets one.
+  const url = ownsComputer(userId)
+    ? await startClaudeLogin(`user:${userId}`, os.homedir(), process.env.CLAUDE_CONFIG_DIR || undefined)
+    : await startClaudeLogin(`user:${userId}`, claudeDir(userId), claudeDir(userId));
   const state: Pending = { state: 'waiting', url, code: null, needsCode: true, startedAt: Date.now() };
   claudeWaiting.set(userId, state);
   return state;
@@ -169,11 +180,30 @@ export function cancelSignIn(userId: string, p: ModelProvider) {
   stopDevice(key(userId, p));
 }
 
-/** Signs this account out of `p`: its sign-in file goes, and so does every bot's link to it. */
+/**
+ * Signs out of `p`, taking only that sign-in away. The Grok sign-in shares Hermes' auth.json with every other
+ * provider Hermes knows, so only its xAI entries go; on the computer, Claude Code's own settings (.claude.json) stay.
+ */
 export function signOut(userId: string, p: ModelProvider) {
   cancelSignIn(userId, p);
-  for (const f of p === 'claude' ? [signInFile(userId, p), path.join(claudeDir(userId), '.claude.json')] : [signInFile(userId, p)]) fs.rmSync(f, { force: true });
+  if (p === 'grok') removeGrok(signInFile(userId, p));
+  else {
+    const files = [signInFile(userId, p)];
+    if (p === 'claude' && !ownsComputer(userId)) files.push(path.join(claudeDir(userId), '.claude.json'));
+    for (const f of files) fs.rmSync(f, { force: true });
+  }
   changed(userId);
+}
+
+/** Drops the xAI sign-in from a Hermes auth.json and keeps everything else in it (written whole, then renamed in). */
+function removeGrok(file: string) {
+  const f = readJson(file);
+  if (!f) return;
+  if (f.providers) delete f.providers['xai-oauth'];
+  if (f.credential_pool) delete f.credential_pool['xai-oauth'];
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(f, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
 export interface ModelSignIn { provider: ModelProvider; name: string; signedIn: boolean; plan: string | null; pending: Pending | null }
