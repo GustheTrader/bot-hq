@@ -226,7 +226,8 @@ export const configApi = {
   testRouterModel: (model: string) => req<RouterTest>('POST', '/computer/models-router/test', { model }),
   subscriptions: () => req<{ subscriptions: Subscription[]; local: boolean; own?: boolean }>('GET', '/computer/subscriptions'),
   /** This account's own Claude, ChatGPT and Grok sign-ins (an account that does not own the computer). */
-  myModels: () => req<{ computer: boolean; models: ModelSignIn[] }>('GET', '/me/models'),
+  /** `computer`: these are the computer's sign-ins (its owner's workspace); `manage`: this person may change them. */
+  myModels: () => req<{ computer: boolean; manage: boolean; models: ModelSignIn[] }>('GET', '/me/models'),
   startMyModel: (p: ModelSignIn['provider']) => req<{ pending: ModelSignIn['pending'] }>('POST', `/me/models/${p}/start`),
   finishClaude: (code: string) => req<{ models: ModelSignIn[] }>('POST', '/me/models/claude/finish', { code }),
   cancelMyModel: (p: ModelSignIn['provider']) => req<{ ok: true }>('DELETE', `/me/models/${p}/start`),

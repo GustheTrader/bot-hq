@@ -520,21 +520,28 @@ api.get('/bots/:id/routines', (c) => {
   return b ? c.json({ routines: listRoutines(b.id) }) : c.json({ error: 'not found' }, 404);
 });
 
-// ---------- an account's own model sign-ins (Settings → Subscriptions, for an account that does not own the computer) ----------
+// ---------- model sign-ins from the browser (Settings → Subscriptions) ----------
+// An outside account: its own. The computer's owner: the computer's, which the Code tools and every bot of the
+// owner use (user-models.ts). A team member sees the computer's but may not change them.
 
-/** `computer: true` = this workspace uses the computer's own sign-ins (the owner and team members), so there is nothing per account. */
+/** `computer: true` = these are the computer's sign-ins; `manage` = this person may sign them in or out. */
 api.get('/me/models', (c) => {
-  const id = c.get('user').id;
-  return ownsComputer(id) ? c.json({ computer: true, models: [] }) : c.json({ computer: false, models: modelSignIns(id) });
+  const user = c.get('user');
+  const computer = ownsComputer(user.id);
+  return c.json({ computer, manage: !computer || (user.actorId ?? user.id) === user.id, models: modelSignIns(user.id) });
 });
 
-const modelRefusal = (id: string) => (ownsComputer(id) ? 'This workspace uses the computer’s own sign-ins.' : !box.local ? 'Sign-in runs on the computer. It works once the app runs on that computer.' : null);
+/** A team member in the owner's workspace: they may see the computer's sign-ins but not change them. */
+const notOwnerOfComputer = (user: { id: string; actorId?: string }) => ownsComputer(user.id) && (user.actorId ?? user.id) !== user.id;
+const NOT_OWNER = 'Only the computer’s owner can change its sign-ins.';
+const modelRefusal = (user: { id: string; actorId?: string }) =>
+  notOwnerOfComputer(user) ? NOT_OWNER : !box.local ? 'Sign-in runs on the computer. It works once the app runs on that computer.' : null;
 
 /** Starts a sign-in: the link to open, and the code to enter there (Claude shows its code after, for /finish). */
 api.post('/me/models/:provider/start', async (c) => {
   const id = c.get('user').id, p = c.req.param('provider');
   if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
-  const no = modelRefusal(id);
+  const no = modelRefusal(c.get('user'));
   if (no) return c.json({ error: no }, 409);
   try { return c.json({ pending: await startSignIn(id, p) }); }
   catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
@@ -542,7 +549,7 @@ api.post('/me/models/:provider/start', async (c) => {
 
 api.post('/me/models/claude/finish', async (c) => {
   const id = c.get('user').id;
-  const no = modelRefusal(id);
+  const no = modelRefusal(c.get('user'));
   if (no) return c.json({ error: no }, 409);
   const { code } = ((await c.req.json().catch(() => null)) ?? {}) as { code?: string };
   try { await finishClaude(id, String(code ?? '')); return c.json({ models: modelSignIns(id) }); }
@@ -552,15 +559,16 @@ api.post('/me/models/claude/finish', async (c) => {
 api.delete('/me/models/:provider/start', (c) => {
   const p = c.req.param('provider');
   if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
+  if (notOwnerOfComputer(c.get('user'))) return c.json({ error: NOT_OWNER }, 409);
   cancelSignIn(c.get('user').id, p);
   return c.json({ ok: true });
 });
 
-/** Signs this account out of a provider; every bot of the account loses it at once. */
+/** Signs out of a provider: every bot of the account (for the owner, every tool and bot on the computer) loses it at once. */
 api.delete('/me/models/:provider', (c) => {
   const id = c.get('user').id, p = c.req.param('provider');
   if (!isModelProvider(p)) return c.json({ error: 'unknown provider' }, 400);
-  if (ownsComputer(id)) return c.json({ error: 'This workspace uses the computer’s own sign-ins.' }, 409);
+  if (notOwnerOfComputer(c.get('user'))) return c.json({ error: NOT_OWNER }, 409);
   signOut(id, p);
   return c.json({ models: modelSignIns(id) });
 });

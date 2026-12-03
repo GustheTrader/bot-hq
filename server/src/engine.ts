@@ -493,7 +493,9 @@ async function refreshAccountEngines(userId: string) {
     runInBotQueue(id, () => restartEngine(id)).catch((e) => console.warn('[engine] restart after a sign-in change failed', id, e?.message ?? e));
   }
 }
-onSignInChange((userId) => { void refreshAccountEngines(userId); });
+// The computer's own sign-ins (its owner's) are read in place by everything that uses them, and the owner's other
+// Hermes engines keep sign-ins of their own, so only another account's engines need restarting to link theirs.
+onSignInChange((userId) => { if (!ownsComputer(userId)) void refreshAccountEngines(userId); });
 
 export async function restartEngine(botId: string): Promise<void> {
   if (engineKind(botId) !== 'managed') return;
