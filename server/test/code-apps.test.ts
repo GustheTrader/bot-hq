@@ -27,6 +27,10 @@ const closers: (() => void)[] = [() => wss.close(), () => tool.close()];
 after(() => { for (const close of closers) close(); });
 const port = (tool.address() as AddressInfo).port;
 process.env.CODE_DOMAIN = 'code.test';
+// The owner-only tests below expect no extra accounts, whatever the shell running them exports.
+const inheritedAllowed = process.env.CODE_ALLOWED_EMAILS;
+delete process.env.CODE_ALLOWED_EMAILS;
+after(() => { if (inheritedAllowed === undefined) delete process.env.CODE_ALLOWED_EMAILS; else process.env.CODE_ALLOWED_EMAILS = inheritedAllowed; });
 process.env.CODE_APPS = `t3=http://127.0.0.1:${port},opencode=http://127.0.0.1:${port},herdr=http://10.0.0.5:7681`;
 
 const { db, now } = await import('../src/db.js');
@@ -205,6 +209,8 @@ test('CODE_ALLOWED_EMAILS lets named accounts in as themselves; off the list, th
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u-outside', 'Out@Example.com', 'Outside', now());
   const outside = (await signIn.request('/u-outside')).headers.get('set-cookie')!.split(';')[0];
   const apps = async (cookie: string) => (await (await app.request('/api/code/apps', { headers: { cookie } })).json()) as any;
+  const saved = process.env.CODE_ALLOWED_EMAILS;
+  delete process.env.CODE_ALLOWED_EMAILS;
 
   assert.equal((await apps(outside)).owner, false, 'an empty list: the owner only');
   assert.equal((await app.request('/api/code/apps/t3/enter', { method: 'POST', headers: { cookie: outside } })).status, 403);
@@ -229,6 +235,6 @@ test('CODE_ALLOWED_EMAILS lets named accounts in as themselves; off the list, th
     assert.equal((await onHost('opencode.code.test', '/', { headers: { cookie: pass } })).status, 401, 'taken off the list: shut out at once');
     assert.equal((await apps(session['u-member'])).owner, false);
   } finally {
-    delete process.env.CODE_ALLOWED_EMAILS;
+    if (saved === undefined) delete process.env.CODE_ALLOWED_EMAILS; else process.env.CODE_ALLOWED_EMAILS = saved;
   }
 });
