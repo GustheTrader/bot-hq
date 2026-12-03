@@ -274,7 +274,9 @@ test('a file write stays on one box even when the account is reassigned halfway'
   calls.length = 0;
   const big = 'x'.repeat(100_000); // several base64 pieces over exec
   const w = boxFor('usr_j').writeFile('/home/node/grokbot/files/bot_usr_j/a.txt', big).catch((e) => e);
-  await new Promise((r) => setTimeout(r, 0));
+  // Reassign only once the write has picked its box and sent a command: one tick is not enough on a slow runner.
+  for (let i = 0; i < 400 && !calls.some(execHost); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(calls.some(execHost), 'the write started');
   await boxes.assignBox('usr_j', null);
   await boxes.assignBox('usr_j', 'pinbox0002');
   assert.equal(await w, undefined, 'the write finished');
