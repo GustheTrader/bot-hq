@@ -353,6 +353,8 @@ async function jsonObject(c: Context<AuthVars>): Promise<any> {
 api.post('/bots', async (c) => {
   const body = await jsonObject(c);
   if (!body) return c.json({ error: 'expected a JSON object describing the bot' }, 400);
+  // createBot does name.trim(); without this an object that has no name throws a TypeError and becomes a 500.
+  if (!body.template && typeof body.name !== 'string') return c.json({ error: 'Give the bot a name' }, 400);
   try {
     const userId = c.get('user').id;
     return c.json({ bot: body?.template ? createFromTemplate(userId, body) : createBot(userId, body) });

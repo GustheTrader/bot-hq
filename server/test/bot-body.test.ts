@@ -18,6 +18,9 @@ process.env.BH_HOME_ROOT = path.join(tmp, 'homes');
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
 
 const { db, now } = await import('../src/db.js');
+// The server adds these bot columns at boot (index.ts); a test that imports the router alone must too.
+(await import('../src/agent/subagents.js')).initSubagents();
+await import('../src/agent/rooms.js');
 const { api } = await import('../src/routes.js');
 const { createSession } = await import('../src/lib/auth.js');
 const { Hono } = await import('hono');
@@ -43,6 +46,25 @@ test('creating a bot from a body that is not JSON is a 400', async () => {
     const r = await call('POST', '/bots', body);
     assert.equal(r.status, 400, body);
   }
+});
+
+test('creating a bot from an object with no name is a 400, not a 500', async () => {
+  for (const body of ['{}', JSON.stringify({ label: 'No name' }), JSON.stringify({ name: 42 })]) {
+    const r = await call('POST', '/bots', body);
+    assert.equal(r.status, 400, body);
+    assert.match(((await r.json()) as any).error, /name/i, body);
+  }
+});
+
+test('a valid body gets past the guard and reaches the create path', async () => {
+  // Booting a real bot needs a screen, which this scratch environment has not got; filling the team makes
+  // createBot refuse with its own 409, which proves the body was accepted instead of being called malformed.
+  for (const id of ['bot_full_1', 'bot_full_2', 'bot_full_3']) {
+    db.prepare('INSERT OR IGNORE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, 'usr_body', id, now(), now());
+  }
+  const r = await call('POST', '/bots', JSON.stringify({ name: 'Scout' }));
+  assert.equal(r.status, 409);
+  assert.match(((await r.json()) as any).error, /full/i);
 });
 
 test('changing a bot with no body is a 400 that says so, not a 500', async () => {
