@@ -17,6 +17,7 @@ import { ModelsSection } from './ModelsSection';
 import { SkillsSection } from './SkillsSection';
 import { BackupsSection } from './BackupsSection';
 import { GrokPanelSection } from './GrokPanelSection';
+import { AuditSection } from './AuditSection';
 import { MySignIns } from './MySignIns';
 import { MyKeys } from './MyKeys';
 
@@ -30,6 +31,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
   { id: 'backups', label: 'Backups' },
+  { id: 'audit', label: 'Activity log' },
   { id: 'bridge', label: 'Grok Bot bridge' },
   { id: 'account', label: 'Account' },
 ];
@@ -69,6 +71,7 @@ export function AppSettings() {
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}
           {section === 'backups' && <><PageHead title="Backups" sub="Your bots’ memory, Hindsight banks, threads and skills, saved to a private GitHub repo in your own account." /><BackupsSection /></>}
+          {section === 'audit' && <><PageHead title="Activity log" sub="Everything your bots did: each run, tool call, approval, message between bots, subagent and Grok Bot job." /><AuditSection /></>}
           {section === 'bridge' && <><PageHead title="Grok Bot bridge" sub="Read-only: what each bridge job asked, what the bot answered, and what was delivered." /><GrokPanelSection /></>}
           {section === 'account' && <AccountSection />}
         </div>

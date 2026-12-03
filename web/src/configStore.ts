@@ -25,7 +25,7 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
  * the org chart, performance reviews, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
-export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'bridge' | 'account';
+export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'audit' | 'bridge' | 'account';
 
 export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
 const LS_CODE_APP = 'grokbot.codeApp';

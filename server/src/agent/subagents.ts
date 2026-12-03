@@ -1,6 +1,7 @@
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { getLive } from '../store.js';
+import { audit } from '../lib/telemetry.js';
 
 /**
  * Subagents (Grok Bot: CheckSubagent / MessageSubagent / StopSubagent, `sand-subagent-*`).
@@ -30,6 +31,7 @@ export function createSubagent(parentId: string, goal: string, label?: string) {
     `INSERT INTO bots(id,user_id,name,label,description,instructions,avatar_shape,avatar_color,mode,is_primary,effort,parent_bot_id,hidden,space_id,created_at,updated_at)
      VALUES (?,?,?,?,?,?,?,?,?,0,?,?,1,?,?,?)`,
   ).run(id, p.user_id, name, 'Subagent', `Subagent of ${p.name}`, instructions, p.avatar_shape, p.avatar_color, p.mode, p.effort, parentId, p.space_id ?? null, now(), now());
+  audit({ userId: p.user_id, botId: parentId, actor: `bot:${parentId}`, action: 'subagent.create', target: id, detail: { label, goal } });
   return { id, name, parentName: p.name as string, userId: p.user_id as string };
 }
 
@@ -51,6 +53,7 @@ export function listSubagents(parentId: string) {
 export function deleteSubagent(parentId: string, subId: string) {
   const s = db.prepare('SELECT user_id FROM bots WHERE id=? AND parent_bot_id=?').get(subId, parentId) as any;
   if (!s) return false;
+  audit({ userId: s.user_id, botId: parentId, actor: `bot:${parentId}`, action: 'subagent.delete', target: subId });
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(subId);
   db.prepare('DELETE FROM bots WHERE id=?').run(subId);
   return true;
