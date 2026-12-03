@@ -59,9 +59,13 @@ test('creating a bot from an object with no name is a 400, not a 500', async () 
 test('a valid body gets past the guard and reaches the create path', async () => {
   // Booting a real bot needs a screen, which this scratch environment has not got; filling the team makes
   // createBot refuse with its own 409, which proves the body was accepted instead of being called malformed.
-  for (const id of ['bot_full_1', 'bot_full_2', 'bot_full_3']) {
-    db.prepare('INSERT OR IGNORE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, 'usr_body', id, now(), now());
+  const { env } = await import('../src/env.js');
+  const counted = () => (db.prepare("SELECT COUNT(*) n FROM bots WHERE COALESCE(kind,'agent')<>'team' AND COALESCE(hidden,0)=0").get() as any).n as number;
+  // Whatever this machine's cap is, not a hardcoded 4.
+  for (let i = counted(); i < env.maxBots; i++) {
+    db.prepare('INSERT OR IGNORE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(`bot_fill_${i}`, 'usr_body', `Fill ${i}`, now(), now());
   }
+  assert.equal(counted(), env.maxBots, 'the team is at the cap');
   const r = await call('POST', '/bots', JSON.stringify({ name: 'Scout' }));
   assert.equal(r.status, 409);
   assert.match(((await r.json()) as any).error, /full/i);
