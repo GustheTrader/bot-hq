@@ -9,6 +9,15 @@ const USES: Record<ModelSignIn['provider'], string> = {
   grok: 'Lets your Bots use Grok in Hermes with your own xAI account.',
 };
 /** The computer's sign-ins reach everything on it: the Code tools as well as every Bot. */
+/** Copies a one-time code; falls back to a hidden text field where the clipboard API is missing or refused. */
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const field = document.createElement('textarea');
+  field.value = text; field.setAttribute('readonly', ''); field.style.position = 'fixed'; field.style.opacity = '0';
+  document.body.appendChild(field); field.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { field.remove(); }
+}
+
 const COMPUTER_USES: Record<ModelSignIn['provider'], string> = {
   claude: 'Claude Code in the Code tools (T3 Code, OpenCode, herdr, Cloudroom), your Claude Code Bots, and Claude in Hermes.',
   codex: 'Codex in the Code tools, your Codex Bots, and ChatGPT models in Hermes.',
@@ -29,6 +38,17 @@ export function MySignIns({ computer = false, onChanged }: { computer?: boolean;
   const [errors, setErrors] = useState<Partial<Record<ModelSignIn['provider'], string>>>({});
   const [checkError, setCheckError] = useState<string | null>(null);
   const [claudeCode, setClaudeCode] = useState('');
+  // Which provider's code was just copied (or couldn't be), shown on its Copy button for a moment.
+  const [copied, setCopied] = useState<{ provider: ModelSignIn['provider']; ok: boolean } | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
+  const copyCode = async (provider: ModelSignIn['provider'], code: string | null | undefined) => {
+    if (!code) return;
+    const ok = await copyText(code);
+    setCopied({ provider, ok });
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(null), 2000);
+  };
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // A failed check keeps the last status on screen (and polling going) and says so, rather than emptying the list.
@@ -80,8 +100,11 @@ export function MySignIns({ computer = false, onChanged }: { computer?: boolean;
                 ) : (
                   <div className="gh-device my-signin__step" role="status">
                     <span className="gh-device__step">Enter this code on {SITE[m.provider]}:</span>
-                    <button type="button" className="gh-device__code" onClick={() => navigator.clipboard?.writeText(p.code ?? '').catch(() => {})} title="Copy the code">{p.code}</button>
-                    <a className="btn btn--primary btn--sm" href={p.url} target="_blank" rel="noreferrer noopener" onClick={() => navigator.clipboard?.writeText(p.code ?? '').catch(() => {})}>Open {SITE[m.provider]}</a>
+                    <button type="button" className="gh-device__code" onClick={() => copyCode(m.provider, p.code)} title="Copy the code">{p.code}</button>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => copyCode(m.provider, p.code)} aria-live="polite">
+                      {copied?.provider === m.provider ? (copied.ok ? 'Copied' : 'Couldn’t copy: select it') : 'Copy'}
+                    </button>
+                    <a className="btn btn--primary btn--sm" href={p.url} target="_blank" rel="noreferrer noopener" onClick={() => { void copyCode(m.provider, p.code); }}>Open {SITE[m.provider]}</a>
                     <span className="gh-device__wait">Waiting for you to approve…</span>
                     <button type="button" className="link-btn link-btn--small" onClick={() => run(m.provider, () => configApi.cancelMyModel(m.provider))}>Cancel</button>
                   </div>
