@@ -10,13 +10,24 @@
  *
  * It never follows a branch: moving a pack forward means reading the new skills, then changing its commit and
  * reviewed date in skill-packs.json (a PR), then running this again. See docs/SKILL-PACKS.md.
- * Bot HQ notices within 30 seconds; no restart is needed.
+ * Bot HQ notices within 30 seconds; no restart is needed. Reads ../.env like the server, the real environment first.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { profile } from '../src/profile.js';
-import { type SkillPack, packCheckoutDir, packSkillsRoot, packState, PACKS_FILE, syncPack, validatePacks } from '../src/skill-packs.js';
+import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
+
+// The server starts with --env-file=../.env (npm run dev / start). Read the same file, so a SKILLS_PACKS_DIR (or
+// DATA_DIR) set there is the folder synced here. The real environment still wins, as it does for the server.
+const envFile = fileURLToPath(new URL('../../.env', import.meta.url));
+if (fs.existsSync(envFile)) {
+  for (const [k, v] of Object.entries(parseEnv(fs.readFileSync(envFile, 'utf8')))) if (process.env[k] === undefined) process.env[k] = v;
+}
+// Imported after the env file, because the profile reads the environment when it loads.
+const { profile } = await import('../src/profile.js');
+const { countPackSkills, packCheckoutDir, packState, PACKS_FILE, syncPack, validatePacks } = await import('../src/skill-packs.js');
+type SkillPack = import('../src/skill-packs.js').SkillPack;
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -31,32 +42,23 @@ if (only) {
 }
 const dir = path.resolve(value('--dir') ?? process.env.SKILLS_PACKS_DIR ?? profile.paths.skillsPacks);
 
-/** The skills the library will offer from a pack: SKILL.md folders up to four deep, minus `exclude`. */
+/** The skills the library will offer from a ready pack (same rules as its walk). */
 const countSkills = (p: SkillPack): string => {
-  const top = packSkillsRoot(dir, p);
-  const visit = (at: string, rel: string, depth: number): number => {
-    if (rel && p.exclude.some((x) => rel === x || rel.startsWith(`${x}/`))) return 0;
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(at, { withFileTypes: true }); } catch { return 0; }
-    if (depth > 0 && entries.some((e) => e.isFile() && e.name === 'SKILL.md')) return 1;
-    if (depth >= 4) return 0;
-    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
-      .reduce((n, e) => n + visit(path.join(at, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1), 0);
-  };
-  const n = visit(top, '', 0);
+  const n = countPackSkills(dir, p);
   return `${n} skill${n === 1 ? '' : 's'}`;
 };
 
 if (flag('--latest')) {
+  let unread = 0;
   for (const p of packs) {
     const r = spawnSync('git', ['ls-remote', p.repo, 'HEAD'], { encoding: 'utf8', timeout: 60_000 });
     const head = r.status === 0 ? r.stdout.split(/\s/)[0] : '';
-    if (!head) { console.log(`${p.key}: could not read ${p.repo}`); continue; }
+    if (!head) { unread++; console.log(`${p.key}: could not read ${p.repo}${r.error ? ` (${r.error.message})` : ''}`); continue; }
     const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(\.git)?$/.exec(p.repo);
     const compare = gh ? `  review: https://github.com/${gh[1]}/compare/${p.commit.slice(0, 12)}...${head.slice(0, 12)}` : '';
     console.log(head === p.commit ? `${p.key}: up to date (${head.slice(0, 12)})` : `${p.key}: pinned ${p.commit.slice(0, 12)}, upstream ${head.slice(0, 12)}${compare ? `\n${compare}` : ''}`);
   }
-  process.exit(0);
+  process.exit(unread ? 1 : 0);
 }
 
 console.log(`Skill packs folder: ${dir}`);

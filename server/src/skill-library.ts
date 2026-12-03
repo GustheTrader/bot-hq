@@ -3,7 +3,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { env } from './env.js';
 import { profile } from './profile.js';
-import { hasOpenLicense, loadSkillPacks, readyPackRoots, type PackRoot } from './skill-packs.js';
+import { hasOpenLicense, loadSkillPacks, MAX_SKILL_FILE, readyPackRoots, SKILL_SEGMENT, type PackRoot } from './skill-packs.js';
 import type { LibrarySkill, SkillSource } from './types.js';
 
 /**
@@ -31,11 +31,21 @@ export type SkillRoots = { zo: string; hermes: string; anthropic?: string; packs
 
 export const packsDir = () => process.env.SKILLS_PACKS_DIR ?? profile.paths.skillsPacks;
 
+/** Which packs are ready runs git status per pack, so it is worked out at most every 30 seconds per folder. */
+let packCache: { at: number; dir: string; roots: Record<string, PackRoot> } | null = null;
+function readyPacks(): Record<string, PackRoot> {
+  const dir = packsDir();
+  if (packCache && packCache.dir === dir && Date.now() - packCache.at < TTL_MS) return packCache.roots;
+  const roots = readyPackRoots(dir, loadSkillPacks());
+  packCache = { at: Date.now(), dir, roots };
+  return roots;
+}
+
 export const defaultRoots = (): SkillRoots => ({
   zo: process.env.SKILLS_ZO_DIR ?? profile.paths.skillsZo,
   hermes: path.join(env.hermesHome, 'skills'),
   anthropic: process.env.SKILLS_ANTHROPIC_DIR ?? profile.paths.skillsAnthropic,
-  packs: readyPackRoots(packsDir(), loadSkillPacks()),
+  packs: readyPacks(),
 });
 
 const BUILTIN_LABEL: Record<string, string> = { zo: 'Zo', hermes: 'Hermes', anthropic: 'Anthropic' };
@@ -57,11 +67,11 @@ const excluded = (rel: string, exclude: string[]) => exclude.some((x) => rel ===
 
 const MAX_DEPTH = 4;
 /** A SKILL.md bigger than this is not read at all. */
-const MAX_FILE = 256 * 1024;
+const MAX_FILE = MAX_SKILL_FILE;
 /** The most of a skill's instructions that goes into a brief. */
 export const MAX_BODY = 12_000;
 /** `<source>:<path>`: a built-in source or a pack key (lowercase), then up to four folder names. */
-const ID = /^([a-z][a-z0-9-]{1,23}):([A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*){0,3})$/;
+const ID = new RegExp(`^([a-z][a-z0-9-]{1,23}):(${SKILL_SEGMENT}(?:/${SKILL_SEGMENT}){0,3})$`);
 
 const oneLine = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 

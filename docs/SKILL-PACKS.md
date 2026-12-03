@@ -30,10 +30,14 @@ Not added:
 folder). There is one folder per pack key, each a shallow git checkout detached at the pinned commit. A one-skill repo
 (`"path": "."`) is nested one level deeper (`Skills-packs/humanizer/humanizer`), so its folder is the skill.
 
-The server offers a pack only when all three hold:
+The server offers a pack only when all of these hold (`--check` names the one that fails):
 1. it is in `server/skill-packs.json`;
-2. its checkout's `.git/HEAD` is exactly the pinned commit. If someone pulls by hand, the pack disappears until it is synced back;
-3. the repo root has an MIT or Apache LICENSE file.
+2. its checkout's `.git/HEAD` is exactly the pinned commit (`wrong-commit` otherwise). If someone pulls by hand, the pack disappears until it is synced back;
+3. `git status` in the checkout is empty, ignored files included (`changed`): an edited or added `SKILL.md` is never served;
+4. the skills folder really is inside the checkout, with no symlink leading out, and a one-skill pack's folder holds only its checkout (`unsafe`);
+5. the repo root has a LICENSE file of the kind the list declares, MIT or Apache (`no-license`).
+
+Whether a pack is ready is checked at most every 30 seconds.
 
 A skill that an agent has on, but whose pack is no longer offered, shows in Settings → Skills as "No longer on the
 computer". The agent's instructions leave it out until the pack is back.
@@ -49,7 +53,10 @@ npx tsx scripts/sync-skill-packs.ts --check    # no network: which packs are rea
 
 Bot HQ picks up the change within 30 seconds (the library listing is cached that long). No restart is needed. Zo
 has no cron daemon, so run the sync after any merge that changes `skill-packs.json`. The script exits non-zero if
-any pack did not end up ready. It never deletes a folder: it only names folders that are no longer in the list.
+any pack did not end up ready. It reads `../.env` the way the server does, so a `SKILLS_PACKS_DIR` set there is
+the folder it syncs (it prints the folder first). It never deletes a pack folder: it only names folders that are no
+longer in the list. Inside each checkout it does remove untracked files (`git clean`), so don't keep your own files
+there.
 
 ## Add a pack
 
@@ -71,7 +78,7 @@ any pack did not end up ready. It never deletes a folder: it only names folders 
      "notes": "What it is for, and why anything is left out."
    }
    ```
-   The `key` becomes the source in skill ids (`mypack:<path>`). Use 2–24 lowercase letters, digits or dashes, and not `zo`, `hermes` or `anthropic`.
+   The `key` becomes the source in skill ids (`mypack:<path>`). Use 2–24 lowercase letters, digits or dashes, starting with a letter, and not `zo`, `hermes`, `anthropic` or `all`. `exclude` is for packs with skill folders; a one-skill pack (`"path": "."`) cannot have one.
 6. **Run the tests** (`server/test/skill-packs.test.ts` checks the shipped list), open a PR, merge, deploy, then run the sync on Zo.
 
 ## Update a pack
@@ -80,9 +87,12 @@ any pack did not end up ready. It never deletes a folder: it only names folders 
 npx tsx scripts/sync-skill-packs.ts --latest
 ```
 
-This prints each pack's upstream head and a GitHub compare link from the pinned commit. Read the diff of the
+This prints each pack's upstream head and a GitHub compare link from the pinned commit (it exits 1 if any repo could not be read). Read the diff of the
 `SKILL.md` files. Then put the new hash in `commit` and today's date in `reviewed`, open a PR, and sync after it
 merges.
+
+Changing a pack's `path` to or from `"."` changes where its checkout goes. The sync refuses to touch the old
+layout: move `Skills-packs/<key>` away first, then sync.
 
 ## Remove a pack
 

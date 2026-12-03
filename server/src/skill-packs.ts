@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
  *   reviewed  the date someone read every SKILL.md at that commit (YYYY-MM-DD)
  *
  * Skill text becomes agent instructions, so a pack is pinned: scripts/sync-skill-packs.ts fetches exactly
- * `commit` into SKILLS_PACKS_DIR/<key>, and the server only offers a pack whose checkout is at that commit with an
- * open license at its root. Moving a pack forward is a reviewed change to the JSON (new commit, new reviewed date),
+ * `commit` into SKILLS_PACKS_DIR/<key>, and the server only offers a pack whose checkout is at that commit, unchanged
+ * (clean git status), contained (no symlink out) and has the declared license at its root. Moving a pack forward is a reviewed change to the JSON (new commit, new reviewed date),
  * then a sync. See docs/SKILL-PACKS.md.
  *
  * This module reads no environment and imports nothing of the server's, so the sync script can use it alone.
@@ -38,8 +38,8 @@ export interface SkillPack {
 
 export const PACKS_FILE = fileURLToPath(new URL('../skill-packs.json', import.meta.url));
 
-/** Source names the library already uses. */
-export const RESERVED_KEYS: ReadonlySet<string> = new Set(['zo', 'hermes', 'anthropic']);
+/** Source names the library already uses, and 'all' (the "All sources" filter in Settings → Skills). */
+export const RESERVED_KEYS: ReadonlySet<string> = new Set(['zo', 'hermes', 'anthropic', 'all']);
 const KEY = /^[a-z][a-z0-9-]{1,23}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const REL = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
@@ -74,6 +74,7 @@ export function validatePacks(raw: unknown): SkillPack[] {
     if (typeof rel !== 'string' || (rel !== '.' && (!REL.test(rel) || rel.split('/').includes('..')))) bad('path must be "." or a plain folder path inside the repo');
     const exclude = p.exclude ?? [];
     if (!Array.isArray(exclude) || exclude.some((x: unknown) => typeof x !== 'string' || !REL.test(x) || x.split('/').includes('..'))) bad('exclude must be a list of plain folder paths');
+    else if (rel === '.' && exclude.length) bad('exclude does not apply to a one-skill pack (path ".")');
     if (p.license !== 'MIT' && p.license !== 'Apache-2.0') bad('license must be "MIT" or "Apache-2.0"');
     if (typeof p.reviewed !== 'string' || !DATE.test(p.reviewed)) bad('reviewed must be the date the skills were read, YYYY-MM-DD');
     if ([p.key, p.label, p.repo].some((v) => typeof v === 'string' && MONEY_KIT.test(v))) bad('trading, exchange and betting kits need the owner\'s go-ahead first (see docs/SKILL-PACKS.md)');
@@ -111,10 +112,14 @@ export function checkoutCommit(dir: string): string | null {
   } catch { return null; }
 }
 
-const OPEN_LICENSE = /\b(apache license|mit license)\b/i;
+const LICENSE_TEXT: Record<SkillPack['license'] | 'open', RegExp> = {
+  MIT: /\bmit license\b/i,
+  'Apache-2.0': /\bapache license\b/i,
+  open: /\b(apache license|mit license)\b/i,
+};
 
-/** True when the folder has a LICENSE file that is Apache or MIT. */
-export function hasOpenLicense(dir: string): boolean {
+/** True when the folder has a LICENSE file of that kind ('open': Apache or MIT). */
+export function hasLicense(dir: string, kind: SkillPack['license'] | 'open'): boolean {
   let names: string[];
   try { names = fs.readdirSync(dir); } catch { return false; }
   for (const n of names) {
@@ -124,7 +129,7 @@ export function hasOpenLicense(dir: string): boolean {
       fd = fs.openSync(path.join(dir, n), 'r');
       const buf = Buffer.alloc(2048);
       const len = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (OPEN_LICENSE.test(buf.subarray(0, len).toString('utf8'))) return true;
+      if (LICENSE_TEXT[kind].test(buf.subarray(0, len).toString('utf8'))) return true;
     } catch { /* unreadable (or a folder named LICENSE): not a license */ } finally {
       if (fd !== null) try { fs.closeSync(fd); } catch { /* already gone */ }
     }
@@ -132,43 +137,101 @@ export function hasOpenLicense(dir: string): boolean {
   return false;
 }
 
-export type PackState = 'ready' | 'missing' | 'wrong-commit' | 'no-license';
-
-/** Whether a pack's checkout is exactly the reviewed commit with an open license. */
-export function packState(packsDir: string, p: SkillPack): PackState {
-  const dir = packCheckoutDir(packsDir, p);
-  const at = checkoutCommit(dir);
-  if (!at) return fs.existsSync(dir) ? 'wrong-commit' : 'missing';
-  if (at !== p.commit) return 'wrong-commit';
-  return hasOpenLicense(dir) ? 'ready' : 'no-license';
-}
-
-export interface PackRoot { root: string; label: string; exclude: string[] }
-
-/** The packs the library may offer: synced, at their pinned commit, open-licensed. */
-export function readyPackRoots(packsDir: string, packs: SkillPack[]): Record<string, PackRoot> {
-  const out: Record<string, PackRoot> = {};
-  for (const p of packs) {
-    if (packState(packsDir, p) === 'ready') out[p.key] = { root: packSkillsRoot(packsDir, p), label: p.label, exclude: p.exclude };
-  }
-  return out;
-}
+/** True when the folder has a LICENSE file that is Apache or MIT. */
+export const hasOpenLicense = (dir: string) => hasLicense(dir, 'open');
 
 type Git = (args: string[], cwd: string) => { ok: boolean; out: string };
 const runGit: Git = (args, cwd) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 180_000 });
-  return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
+  return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? ` ${r.error.message}` : ''}`.trim() };
+};
+
+/**
+ * - wrong-commit: not at the pinned commit (or not a detached checkout)
+ * - changed: files edited, added or left over in the checkout (git status is not empty, ignored files included)
+ * - unsafe: the skills folder leads outside the checkout (a symlink), or a one-skill pack's folder holds anything else
+ * - no-license: the repo root has no LICENSE of the kind the list declares
+ */
+export type PackState = 'ready' | 'missing' | 'wrong-commit' | 'changed' | 'unsafe' | 'no-license';
+
+const realOrNull = (p: string) => { try { return fs.realpathSync(p); } catch { return null; } };
+
+/** Whether a pack's checkout is exactly the reviewed commit, unchanged, contained, and licensed as declared. */
+export function packState(packsDir: string, p: SkillPack, git: Git = runGit): PackState {
+  const dir = packCheckoutDir(packsDir, p);
+  const at = checkoutCommit(dir);
+  if (!at) return fs.existsSync(dir) ? 'wrong-commit' : 'missing';
+  if (at !== p.commit) return 'wrong-commit';
+  const dirReal = realOrNull(dir);
+  const rootReal = realOrNull(packSkillsRoot(packsDir, p));
+  if (!dirReal || !rootReal) return 'unsafe';
+  if (p.path === '.') {
+    // The walk starts one level up, so that folder must hold the checkout and nothing else.
+    if (rootReal !== path.dirname(dirReal)) return 'unsafe';
+    let names: string[] = [];
+    try { names = fs.readdirSync(rootReal).filter((n) => !n.startsWith('.')); } catch { return 'unsafe'; }
+    if (names.length !== 1 || names[0] !== p.key) return 'unsafe';
+  } else if (!rootReal.startsWith(dirReal + path.sep)) return 'unsafe';
+  const status = git(['status', '--porcelain', '--ignored', '--untracked-files=all'], dir);
+  if (!status.ok || status.out) return 'changed';
+  return hasLicense(dir, p.license) ? 'ready' : 'no-license';
+}
+
+export interface PackRoot { root: string; label: string; exclude: string[] }
+
+/** The packs the library may offer: those whose state is ready. */
+export function readyPackRoots(packsDir: string, packs: SkillPack[], git: Git = runGit): Record<string, PackRoot> {
+  const out: Record<string, PackRoot> = {};
+  for (const p of packs) {
+    if (packState(packsDir, p, git) === 'ready') out[p.key] = { root: packSkillsRoot(packsDir, p), label: p.label, exclude: p.exclude };
+  }
+  return out;
+}
+
+/** A SKILL.md bigger than this is not offered (the library's limit). */
+export const MAX_SKILL_FILE = 256 * 1024;
+/** One folder name in a skill id (the library's rule). */
+export const SKILL_SEGMENT = '[A-Za-z0-9][A-Za-z0-9._-]*';
+const SEGMENT_ONLY = new RegExp(`^${SKILL_SEGMENT}$`);
+
+/** How many skills the library would offer from a ready pack: same depth, size, name and exclude rules as its walk. */
+export function countPackSkills(packsDir: string, p: SkillPack): number {
+  const visit = (at: string, rel: string, depth: number): number => {
+    if (rel && p.exclude.some((x) => rel === x || rel.startsWith(`${x}/`))) return 0;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(at, { withFileTypes: true }); } catch { return 0; }
+    if (depth > 0 && entries.some((e) => e.isFile() && e.name === 'SKILL.md')) {
+      try { return fs.statSync(path.join(at, 'SKILL.md')).size <= MAX_SKILL_FILE ? 1 : 0; } catch { return 0; }
+    }
+    if (depth >= 4) return 0;
+    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && SEGMENT_ONLY.test(e.name))
+      .reduce((n, e) => n + visit(path.join(at, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1), 0);
+  };
+  return visit(packSkillsRoot(packsDir, p), '', 0);
+}
+
+const STATE_MESSAGE: Record<Exclude<PackState, 'ready'>, (p: SkillPack) => string> = {
+  missing: () => 'not synced',
+  'wrong-commit': (p) => `checkout is not at ${p.commit}`,
+  changed: () => 'the checkout has changed or extra files',
+  unsafe: () => 'the skills folder leads outside the checkout, or the pack folder holds something else',
+  'no-license': (p) => `no ${p.license} LICENSE at the repo root: the pack will not be offered`,
 };
 
 /**
  * Brings one pack's checkout to its pinned commit: a shallow fetch of exactly that commit, a forced detached
- * checkout, and a clean of anything else in the folder. A folder that exists but is not a git checkout is left alone.
+ * checkout, and a clean of untracked files inside the checkout. A pack folder is never deleted: one that exists but
+ * is not a git checkout (or is in the other layout) is left alone with a message.
  * The URL is not re-checked here (validatePacks does that), so tests can use a local repo.
  */
 export function syncPack(packsDir: string, p: SkillPack, git: Git = runGit): { state: PackState; message: string } {
   const dir = packCheckoutDir(packsDir, p);
+  const packFolder = path.join(packsDir, p.key);
+  if (p.path === '.' && fs.existsSync(path.join(packFolder, '.git'))) {
+    return { state: packState(packsDir, p, git), message: `${packFolder} is a checkout in the old layout (path was not "."); move it away first` };
+  }
   if (fs.existsSync(dir) && !fs.existsSync(path.join(dir, '.git'))) {
-    return { state: packState(packsDir, p), message: `${dir} exists and is not a git checkout; move it away first` };
+    return { state: packState(packsDir, p, git), message: `${dir} exists and is not a git checkout; move it away first` };
   }
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -182,10 +245,8 @@ export function syncPack(packsDir: string, p: SkillPack, git: Git = runGit): { s
   ];
   for (const s of steps) {
     const r = git(s, dir);
-    if (!r.ok) return { state: packState(packsDir, p), message: `git ${s.find((x) => !x.startsWith('-'))} failed: ${r.out.slice(0, 400)}` };
+    if (!r.ok) return { state: packState(packsDir, p, git), message: `git ${s.find((x) => !x.startsWith('-'))} failed: ${r.out.slice(0, 400) || 'no output'}` };
   }
-  const state = packState(packsDir, p);
-  if (state === 'wrong-commit') return { state, message: `checkout is not at ${p.commit}` };
-  if (state === 'no-license') return { state, message: `no ${p.license} LICENSE at the repo root: the pack will not be offered` };
-  return { state, message: `at ${p.commit.slice(0, 12)}` };
+  const state = packState(packsDir, p, git);
+  return { state, message: state === 'ready' ? `at ${p.commit.slice(0, 12)}` : STATE_MESSAGE[state](p) };
 }
