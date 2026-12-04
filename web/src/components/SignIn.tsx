@@ -6,6 +6,8 @@ import { TrafficLights } from './Sidebar';
 
 export function SignIn() {
   const devLogin = useStore((s) => s.devLogin);
+  const passwordLogin = useStore((s) => s.passwordLogin);
+  const [password, setPassword] = useState('');
   const checkAuth = useStore((s) => s.checkAuth);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -22,6 +24,13 @@ export function SignIn() {
     try { await api.devLogin(email.trim(), name.trim() || undefined); await checkAuth(); } catch (err) { setError((err as Error).message); setBusy(false); }
   };
 
+  const withPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.includes('@') || !password) { setError('Enter your email and password'); return; }
+    setBusy(true); setError(null);
+    try { await api.passwordLogin(email.trim(), password); setPassword(''); await checkAuth(); } catch (err) { setError((err as Error).message); setBusy(false); }
+  };
+
   return (
     <div className="signin">
       <div className="signin__chrome"><TrafficLights /></div>
@@ -34,7 +43,15 @@ export function SignIn() {
         <a className="btn btn--primary signin__google" href="/api/auth/google/start">
           <GoogleG /> Sign in with Google
         </a>
-        {devLogin && (
+        {passwordLogin && (
+          <form className="signin__dev" onSubmit={withPassword}>
+            <div className="signin__divider"><span>or with email</span></div>
+            <input className="text-input" type="email" autoComplete="username" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
+            <input className="text-input" type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
+            <button type="submit" className="btn btn--secondary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          </form>
+        )}
+        {devLogin && !passwordLogin && (
           <form className="signin__dev" onSubmit={dev}>
             <div className="signin__divider"><span>Dev sign-in</span></div>
             <input className="text-input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />

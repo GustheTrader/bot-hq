@@ -7,6 +7,8 @@ import { db, now } from './db.js';
 import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
+import { checkPassword, passwordLoginOn } from './password-login.js';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { createSession, destroySession, isOwnerKey, requireUser, screenTicket, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, clearPendingQuestion, describeCron, emitBot, getBot, getBotRow, getLive, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
 import { TemplateError, planFromTemplate, publicTemplates, type Requirement } from './bot-templates.js';
@@ -103,7 +105,24 @@ export function findOrCreateUser(email: string, name?: string, preferId?: string
 
 api.get('/auth/me', (c) => {
   const user = userFromCookieHeader(c.req.header('cookie'));
-  return c.json({ user, devLogin: env.devLogin });
+  return c.json({ user, devLogin: env.devLogin, passwordLogin: passwordLoginOn() });
+});
+
+// Email and password, for an address the owner gave a password on the computer (password-login.ts).
+api.post('/auth/password', async (c) => {
+  const body = await c.req.json<{ email?: string; password?: string }>().catch(() => ({} as { email?: string; password?: string }));
+  // Behind Cloudflare every request comes from the tunnel, so its header names the person's address.
+  let ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+  if (!ip) { try { ip = getConnInfo(c).remote.address; } catch { /* app.request() in tests */ } }
+  const r = checkPassword(String(body.email ?? ''), String(body.password ?? ''), ip ?? 'unknown');
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  try {
+    const { id } = findOrCreateUser(r.email);
+    createSession(c, id);
+    return c.json({ ok: true });
+  } catch (e: any) {
+    return c.json({ error: e instanceof UserError ? e.message : 'could not sign in' }, 403);
+  }
 });
 
 api.get('/auth/google/start', async (c) => {
