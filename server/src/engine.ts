@@ -356,6 +356,33 @@ function noteJailPid(botId: string, pid: number | undefined) {
   else fs.rmSync(jailPidFile(botId), { force: true });
 }
 
+/** Written once a bot's engine has run in the sandbox: from then on its home holds what the bot wrote there. */
+const jailRanFile = (botId: string) => path.join(env.enginesDir, '.jails', `${botId}.ran`);
+
+/**
+ * Hermes keeps each home's Python environment in <home>/installs, and only builds one when it runs as the owner of its
+ * install (root), so a sandboxed engine cannot build its own. A home that has never run in the sandbox (a new bot, or
+ * one that ran as root until now) gets it built here first, as root: nothing in it is the bot's own work yet. Once
+ * the bot has run there, Bot HQ never runs Hermes as root in its home again. After a Hermes update the environment is
+ * out of date and the sandboxed engine keeps running on the one it has (Hermes says so in its log).
+ */
+async function ensureHermesEnvironment(botId: string, home: string): Promise<void> {
+  if (fs.existsSync(path.join(home, 'installs'))) return;
+  if (fs.existsSync(jailRanFile(botId))) {
+    throw new Error("This agent's Python environment is missing. Remove the bot and add it again.");
+  }
+  await new Promise<void>((resolve, reject) => {
+    execFile(env.hermesBin, ['pm', 'repair'], {
+      cwd: home,
+      timeout: 10 * 60_000,
+      env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: path.join(home, 'home'), LANG: 'C.UTF-8', HERMES_HOME: home },
+    }, (err, _out, stderr) => {
+      if (err) reject(new Error(`could not set up the agent's Python environment: ${String(stderr || err.message).trim().split('\n').pop()}`));
+      else resolve();
+    });
+  });
+}
+
 /** The folders of its account's that a sandboxed bot's home links to (its own sign-ins). */
 function accountPaths(userId: string): string[] {
   return [accountGhDir(userId), claudeDir(userId), codexDir(userId), path.dirname(signInFile(userId, 'grok'))];
@@ -463,6 +490,7 @@ async function startGateway(botId: string): Promise<void> {
   let command = env.hermesBin;
   let args = ['gateway', 'run', '--no-supervise'];
   if (sandboxed) {
+    await ensureHermesEnvironment(botId, home);
     const uid = sandboxUid(b.user_id);
     const mine = [home, libDir, ...accountPaths(b.user_id)].filter((p) => fs.existsSync(p));
     for (const p of mine) chownTree(p, uid, uid);
@@ -504,7 +532,7 @@ async function startGateway(botId: string): Promise<void> {
     },
   });
   fs.closeSync(log);
-  if (sandboxed) noteJailPid(botId, child.pid);
+  if (sandboxed) { noteJailPid(botId, child.pid); fs.writeFileSync(jailRanFile(botId), new Date().toISOString(), { mode: 0o600 }); }
   let exited: string | null = null;
   child.once('error', (e) => { exited = `could not run ${env.hermesBin}: ${e.message}`; });
   child.once('exit', (code) => { exited = `the agent stopped while starting (exit ${code}). See ${path.join(home, 'logs', 'gateway.out.log')}`; });
@@ -634,6 +662,7 @@ export async function removeEngine(botId: string): Promise<void> {
   failures.delete(botId);
   optionsCache.delete(botId);
   if (path.resolve(home).startsWith(path.resolve(env.enginesDir) + path.sep)) fs.rmSync(home, { recursive: true, force: true });
+  for (const f of [jailPidFile(botId), jailRanFile(botId)]) fs.rmSync(f, { force: true });
 }
 
 /** On server start: give older bots an engine, then bring the managed gateways up. */
