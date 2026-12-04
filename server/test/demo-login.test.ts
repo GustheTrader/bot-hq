@@ -15,6 +15,10 @@ const { db } = await import('../src/db.js');
 const { api } = await import('../src/routes.js');
 const { ownsComputer } = await import('../src/computer-owner.js');
 
+// The computer already has its owner (the first account's main bot takes the computer's own agent), as on a real server.
+const { findOrCreateUser } = await import('../src/routes.js');
+findOrCreateUser('owner@example.com', 'Owner');
+
 const demo = () => api.request('/auth/demo', { method: 'POST' });
 
 test('the sign-in screen offers the demo, and one click signs in to its own outside account', async () => {
@@ -31,7 +35,7 @@ test('the sign-in screen offers the demo, and one click signs in to its own outs
   assert.equal((db.prepare('SELECT count(*) n FROM users WHERE email=?').get('demo@example.com') as any).n, 1, 'the same account each time');
 });
 
-test('refused if the demo account ever became the owner', async () => {
+test('a fresh server never hands the computer to the demo: refused if it would be the owner', async () => {
   const id = (db.prepare('SELECT id FROM users WHERE email=?').get('demo@example.com') as any).id;
   db.prepare("UPDATE bots SET engine='primary' WHERE user_id=?").run(id);
   assert.equal((await demo()).status, 403);
