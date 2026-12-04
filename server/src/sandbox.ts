@@ -10,8 +10,12 @@ import { fileURLToPath } from 'node:url';
  * Its processes run as an unprivileged uid of that account's own, and see only the paths named here: the system's
  * programs and libraries read-only, the Hermes install read-only, and their own home, Library folder and the account's
  * sign-in folders writable. /root, Bot HQ's folder (its .env, grokbot.db, other bots' homes), /opt and the rest of the
- * workspace are not there at all. The network is shared, so the bot still reaches Bot HQ's MCP (MCP_BASE_URL), the
- * free-model relay and its screen's Chrome.
+ * workspace are not there at all.
+ *
+ * It has a network of its own with nothing on it but loopback (JailSpec.net). What it may reach is forwarded in by
+ * bot-jail.py: its own paths of Bot HQ (its MCP and its free-model relay, nothing else of Bot HQ's API), its own
+ * screen's Chrome, and the internet through a proxy that refuses every private address. Zo's local services
+ * (Postgres, Supabase, 9router, other bots' Chromes and gateways) are not there.
  */
 
 /** Where an account's sandbox uids start. Above any login user, so no file on the computer already belongs to one. */
@@ -37,7 +41,109 @@ export interface JailSpec {
   tmpShared: string[];
   /** Root-only files inside a read-only path, shown as readable copies (the host's file is left as it is). */
   copies: string[];
+  /**
+   * Folders inside the private /tmp, each showing a host folder read-only: its screen's X socket folder at
+   * /tmp/.X11-unix (connecting to a socket needs no write access; replacing it with a fake X server would).
+   */
+  tmpBinds?: Record<string, string>;
+  /** The same, writable: only the X server's own jail, which makes the socket. */
+  tmpBindsRw?: Record<string, string>;
   cwd: string;
+  /** A network of its own (see JailNet). Without it the jail shares the computer's network. */
+  net?: JailNet;
+}
+
+/** A port inside the jail that leads to `to` on the computer. With `paths`, only HTTP requests for those paths pass. */
+export interface JailOut { port: number; to: string; paths?: string[] }
+
+/**
+ * The jail's own network. `out`: ports inside that lead out (see JailOut). `in`: ports of the computer's 127.0.0.1
+ * that lead to the same port inside (its gateway, its Chrome's DevTools), reachable from the computer only: other
+ * jails have networks of their own. `proxy`: an HTTP proxy inside, to public addresses only (`blocked` refuses more).
+ */
+export interface JailNet { out: JailOut[]; in: number[]; proxy?: number; blocked?: string[] }
+
+/** The proxy's port inside every jail (HTTP_PROXY and HTTPS_PROXY point there). */
+export const JAIL_PROXY_PORT = 3128;
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export interface BotNetInput {
+  /** Bot HQ's URL as bots are given it (MCP_BASE_URL). */
+  hqUrl: string;
+  /** Path prefixes of Bot HQ it may use, below the URL's own path (its MCP, its free-model relay). */
+  hqPaths: string[];
+  /** Its screen's Chrome DevTools port, when it drives one. */
+  cdpPort?: number | null;
+  /** Ports it serves to the computer (see JailNet.in). */
+  publish?: number[];
+  /** More ports of the computer's 127.0.0.1 it may reach as they are (the screen's home page). */
+  local?: number[];
+  blocked?: string[];
+}
+
+/**
+ * The network of a bot's jail. Bot HQ on this computer is reached through a filter that passes only the bot's own
+ * paths; a Bot HQ elsewhere (a public URL) goes through the proxy like the rest of the internet.
+ */
+export function botNet(i: BotNetInput): JailNet {
+  const out: JailOut[] = [];
+  let u: URL | null = null;
+  try { u = new URL(i.hqUrl); } catch { /* not a URL: nothing to forward */ }
+  if (u && u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname)) {
+    const port = Number(u.port || 80);
+    const base = u.pathname.replace(/\/+$/, '');
+    out.push({ port, to: `127.0.0.1:${port}`, paths: [...new Set(i.hqPaths.map((p) => `${base}${p}`))] });
+  }
+  const taken = new Set(out.map((o) => o.port));
+  for (const port of [...(i.cdpPort ? [i.cdpPort] : []), ...(i.local ?? [])]) {
+    if (taken.has(port)) continue;
+    taken.add(port);
+    out.push({ port, to: `127.0.0.1:${port}` });
+  }
+  return { out, in: [...new Set(i.publish ?? [])].filter((p) => !taken.has(p)), proxy: JAIL_PROXY_PORT, blocked: i.blocked ?? [] };
+}
+
+/** The paths of Bot HQ a bot uses: its MCP (Macro included, below it) and its free-model relay. */
+export const botHqPaths = (botId: string) => [`/mcp/${botId}`, `/api/free-llm/${botId}/`];
+
+/**
+ * Where a sandboxed screen's X server keeps its socket. The computer reaches it through a link at /tmp/.X11-unix/X<n>;
+ * the account's own jails see this folder as their /tmp/.X11-unix, and so no other screen's socket.
+ */
+export const X_SOCKET_BASE = '/run/bot-x';
+export const xSocketDir = (display: number) => `${X_SOCKET_BASE}/${display}`;
+
+/**
+ * The jail an outside account's X server (and its window manager) runs in: the system read-only, nothing else of the
+ * computer's files, no network but loopback. Its socket goes to its own folder, which the computer reaches through a
+ * link and the account's other jails see read-only.
+ */
+export function displayJailSpec(userId: string, display: number, extraRo: string[] = [], fsx: FsLike = realFs): JailSpec {
+  const uid = sandboxUid(userId);
+  const { ro, symlinks } = systemView(fsx);
+  for (const p of extraRo) if (path.isAbsolute(p) && fsx.exists(p)) ro.push(p);
+  return {
+    uid, gid: uid, root: '/mnt', ro: [...new Set(ro)], rw: [], hide: [...DEFAULT_HIDE], symlinks, tmpShared: [],
+    tmpBindsRw: { '/tmp/.X11-unix': xSocketDir(display) }, copies: [], cwd: '/', net: { out: [], in: [] },
+  };
+}
+
+/** The X socket folder of display ":N" when that screen runs sandboxed (the folder exists), else null. */
+export function jailXDir(display: string, fsx: FsLike = realFs): string | null {
+  const m = /^:(\d+)$/.exec(display);
+  if (!m) return null;
+  const d = xSocketDir(Number(m[1]));
+  return fsx.exists(d) && !fsx.readlink(d) ? d : null;
+}
+
+/** The port of an http URL on this computer's loopback, else null (a Chrome elsewhere is reached through the proxy). */
+export function loopbackPort(url: string | null | undefined): number | null {
+  try {
+    const u = new URL(url ?? '');
+    if (u.protocol !== 'http:' || !LOOPBACK_HOSTS.has(u.hostname)) return null;
+    return Number(u.port || 80);
+  } catch { return null; }
 }
 
 /**
@@ -77,24 +183,32 @@ export interface EngineJailInput {
   privateRoots: string[];
   /** Whether it drives a screen: the X server's socket folder is shared. */
   display: boolean;
+  /** Its screen's own X socket folder (xSocketDir), shown as /tmp/.X11-unix instead of the computer's. */
+  xDir?: string | null;
+  net?: JailNet;
   /** Root-only files the programs read (see JailSpec.copies). Only metadata: never a file holding a key. */
   copies?: string[];
   extraRo?: string[];
   extraHide?: string[];
 }
 
-/** The sandbox for a managed Hermes engine of an outside account. Pure apart from `fsx`. */
-export function engineJailSpec(i: EngineJailInput, fsx: FsLike = realFs): JailSpec {
-  const uid = sandboxUid(i.userId);
+/** The system's programs and libraries, read-only; a merged /usr's links (/bin -> usr/bin) recreated as links. */
+function systemView(fsx: FsLike): { ro: string[]; symlinks: Record<string, string> } {
   const ro: string[] = [];
   const symlinks: Record<string, string> = {};
   for (const d of SYSTEM_DIRS) {
     if (!fsx.exists(d)) continue;
     const to = fsx.readlink(d);
-    // A merged-/usr system: /bin -> usr/bin. Recreate the link rather than bind it twice.
     if (to) symlinks[d] = to;
     else ro.push(d);
   }
+  return { ro, symlinks };
+}
+
+/** The sandbox for a managed Hermes engine of an outside account. Pure apart from `fsx`. */
+export function engineJailSpec(i: EngineJailInput, fsx: FsLike = realFs): JailSpec {
+  const uid = sandboxUid(i.userId);
+  const { ro, symlinks } = systemView(fsx);
   const writable = [i.home, i.cwd, ...i.accountPaths];
   for (const p of i.programs) if (fsx.exists(p)) ro.push(p);
   for (const d of i.pathEnv.split(':')) {
@@ -111,9 +225,11 @@ export function engineJailSpec(i: EngineJailInput, fsx: FsLike = realFs): JailSp
     rw: [...new Set(writable.filter((p) => fsx.exists(p)))],
     hide: [...new Set([...DEFAULT_HIDE, ...(i.extraHide ?? [])])],
     symlinks,
-    tmpShared: i.display ? ['/tmp/.X11-unix'] : [],
+    tmpShared: i.display && !i.xDir ? ['/tmp/.X11-unix'] : [],
+    ...(i.display && i.xDir ? { tmpBinds: { '/tmp/.X11-unix': i.xDir } } : {}),
     copies: (i.copies ?? []).filter((p) => path.isAbsolute(p) && fsx.exists(p) && ro.some((r) => within(p, r))),
     cwd: i.cwd,
+    ...(i.net ? { net: i.net } : {}),
   };
 }
 

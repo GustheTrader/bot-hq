@@ -515,6 +515,17 @@ def build_root(spec, net_dir=None):
         if os.path.isdir(p):
             os.makedirs(target(p), exist_ok=True)
             mount(p, target(p), None, MS_BIND | MS_REC)
+    # A host folder shown at a place in the private /tmp: its screen's own X socket folder as /tmp/.X11-unix. Read-only
+    # (connecting to a socket needs no write access) except in the X server's own jail, which makes the socket.
+    tmp_binds = [(i, s, False) for i, s in spec.get("tmpBinds", {}).items()]
+    tmp_binds += [(i, s, True) for i, s in spec.get("tmpBindsRw", {}).items()]
+    for inside, src, writable in tmp_binds:
+        inside = os.path.normpath(inside)
+        if inside.startswith("/tmp/") and os.path.isdir(src) and not os.path.islink(src):
+            dst = target(inside)
+            os.makedirs(dst, exist_ok=True)
+            mount(src, dst, None, MS_BIND)
+            mount(None, dst, None, MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | (0 if writable else MS_RDONLY))
     # Folders inside a bound path that must stay out of sight (e.g. /etc/zo, which holds service configs with keys).
     for p in spec.get("hide", []):
         if os.path.isdir(target(p)):
