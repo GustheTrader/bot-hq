@@ -35,6 +35,8 @@ export interface JailSpec {
   hide: string[];
   symlinks: Record<string, string>;
   tmpShared: string[];
+  /** Root-only files inside a read-only path, shown as readable copies (the host's file is left as it is). */
+  copies: string[];
   cwd: string;
 }
 
@@ -75,6 +77,8 @@ export interface EngineJailInput {
   privateRoots: string[];
   /** Whether it drives a screen: the X server's socket folder is shared. */
   display: boolean;
+  /** Root-only files the programs read (see JailSpec.copies). Only metadata: never a file holding a key. */
+  copies?: string[];
   extraRo?: string[];
   extraHide?: string[];
 }
@@ -108,6 +112,7 @@ export function engineJailSpec(i: EngineJailInput, fsx: FsLike = realFs): JailSp
     hide: [...new Set([...DEFAULT_HIDE, ...(i.extraHide ?? [])])],
     symlinks,
     tmpShared: i.display ? ['/tmp/.X11-unix'] : [],
+    copies: (i.copies ?? []).filter((p) => path.isAbsolute(p) && fsx.exists(p) && ro.some((r) => within(p, r))),
     cwd: i.cwd,
   };
 }
@@ -178,6 +183,15 @@ export function insideReal(dir: string, file: string): boolean {
     const f = fs.realpathSync(file);
     return within(f, d) && f !== d;
   } catch { return false; }
+}
+
+/**
+ * Hermes' install keeps two root-only files of version metadata (which commit, how it updates). Without them a fresh
+ * home cannot set up its own Python environment ("No module named ruamel"), so the sandbox shows readable copies.
+ */
+export function hermesInstallCopies(hermesHome: string): string[] {
+  const agent = path.join(hermesHome, 'hermes-agent');
+  return ['install-stamp.json', '.hermes-bootstrap-complete'].map((f) => path.join(agent, f));
 }
 
 /** Folders whose PATH entries are never shown to a sandboxed bot. */

@@ -119,6 +119,19 @@ def build_root(spec):
     binds = [(p, False) for p in spec.get("ro", [])] + [(p, True) for p in spec.get("rw", [])]
     for p, w in sorted(binds, key=lambda b: (b[0].count("/"), b[0])):
         bind(p, w)
+    # Root-only files inside a read-only path that the program must read (Hermes' install stamp): a readable copy is
+    # mounted over each, so the computer's own file keeps its owner and mode.
+    for n, p in enumerate(spec.get("copies", [])):
+        dst = target(p)
+        if not os.path.isfile(p) or not os.path.exists(dst):
+            continue
+        copy = target(f"/.jail-copies/{n}")
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
+        with open(p, "rb") as src, open(copy, "wb") as out:
+            out.write(src.read())
+        os.chmod(copy, 0o444)
+        mount(copy, dst, None, MS_BIND)
+        mount(None, dst, None, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV)
     for link, to in spec.get("symlinks", {}).items():
         dst = target(link)
         os.makedirs(os.path.dirname(dst), exist_ok=True)

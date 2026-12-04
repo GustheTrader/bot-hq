@@ -15,7 +15,7 @@ import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
 import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
-import { chownTree, defaultPrivateRoots, engineJailSpec, jailCommand, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
+import { chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, jailCommand, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -475,6 +475,7 @@ async function startGateway(botId: string): Promise<void> {
       pathEnv: process.env.PATH ?? '',
       privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
       display: !!display,
+      copies: hermesInstallCopies(env.hermesHome),
       extraRo: list(process.env.SANDBOX_RO),
       extraHide: list(process.env.SANDBOX_HIDE),
     });

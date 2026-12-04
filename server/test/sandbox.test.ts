@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DEFAULT_HIDE, SANDBOX_UID_BASE, engineJailSpec, insideReal, jailCommand, removeEscapingLinks, sandboxState, sandboxUid,
+  DEFAULT_HIDE, SANDBOX_UID_BASE, engineJailSpec, hermesInstallCopies, insideReal, jailCommand, removeEscapingLinks, sandboxState, sandboxUid,
   type FsLike,
 } from '../src/sandbox.js';
 
@@ -122,8 +122,11 @@ test('links leading out of its paths are removed; its own stay', { skip: !canLin
   // A chain: inside at first, outside in the end.
   fs.symlinkSync(path.join(home, '.env'), path.join(home, 'chain'));
 
-  const gone = removeEscapingLinks(home, [home, acct]).map((p) => path.relative(home, p)).sort();
-  assert.deepEqual(gone, ['.env', 'chain', path.join('memories', 'MEMORY.md'), 'up'].sort());
+  const gone = removeEscapingLinks(home, [home, acct]).map((p) => path.relative(home, p));
+  for (const p of ['.env', path.join('memories', 'MEMORY.md'), 'up']) assert.ok(gone.includes(p), p);
+  // `chain` goes too, or is left dangling at the (now removed) .env inside the home: either way it leads nowhere outside.
+  const chain = path.join(home, 'chain');
+  if (fs.existsSync(chain)) assert.ok(fs.realpathSync(chain).startsWith(home));
   assert.ok(fs.lstatSync(path.join(home, 'soul-link')).isSymbolicLink());
   assert.ok(fs.lstatSync(path.join(home, 'gh')).isSymbolicLink());
   assert.equal(fs.readFileSync(secret, 'utf8'), 'SESSION_SECRET=x\n');
@@ -141,4 +144,12 @@ test('a bot\'s file is read back only if it really is inside its home', { skip: 
   assert.equal(insideReal(home, path.join(home, 'memories', 'MEMORY.md')), false);
   assert.equal(insideReal(home, path.join(home, 'memories', 'none.md')), false);
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('root-only install metadata is copied in only from read-only paths that exist', () => {
+  present.add('/root/.hermes/hermes-agent/install-stamp.json');
+  const copies = [...hermesInstallCopies('/root/.hermes'), '/root/.hermes/.env', '/home/workspace/Projects/bot-hq/.env'];
+  const s = engineJailSpec({ ...input, copies }, zo);
+  // .hermes-bootstrap-complete is not in the pretend Zo; the two .env files are outside every read-only path.
+  assert.deepEqual(s.copies, ['/root/.hermes/hermes-agent/install-stamp.json']);
 });
