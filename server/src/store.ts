@@ -115,9 +115,17 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   if (opts.afterRev !== undefined) {
     return (db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND updated_seq>? ORDER BY seq ASC').all(botId, b.generation, opts.afterRev) as any[]).map(toRow);
   }
-  const limit = Math.min(opts.limit ?? 200, 500);
-  const rows = (opts.beforeSeq
-    ? db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, opts.beforeSeq, limit)
+  // A query string is not a number: `limit=-5` used to reach SQLite as LIMIT -5, which means no limit
+  // at all, and `limit=abc` reached it as NaN, which made better-sqlite3 throw. A missing, unusable or
+  // non-positive page size now gets the default; anything else is clamped to 1..500.
+  const pageSize = (v: number | undefined) => {
+    if (typeof v !== 'number' || Number.isNaN(v) || v <= 0) return 200;
+    return Math.min(Math.max(Math.trunc(v), 1), 500);
+  };
+  const limit = pageSize(opts.limit);
+  const cursor = typeof opts.beforeSeq === 'number' && Number.isFinite(opts.beforeSeq) && opts.beforeSeq > 0 ? Math.trunc(opts.beforeSeq) : undefined;
+  const rows = (cursor
+    ? db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, cursor, limit)
     : db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, limit)) as any[];
   return rows.reverse().map(toRow);
 }
