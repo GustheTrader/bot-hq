@@ -38,7 +38,8 @@ export interface CodeAppsResponse { domain: string | null; owner: boolean; apps:
 export const api = {
   codeApps: () => req<CodeAppsResponse>('GET', '/code/apps'),
   codeEnter: (id: CodeAppInfo['id']) => req<{ url: string }>('POST', `/code/apps/${id}/enter`),
-  me: () => req<{ user: User | null; devLogin: boolean }>('GET', '/auth/me'),
+  me: () => req<{ user: User | null; devLogin: boolean; passwordLogin?: boolean }>('GET', '/auth/me'),
+  passwordLogin: (email: string, password: string) => req<{ ok: true }>('POST', '/auth/password', { email, password }),
   devLogin: (email: string, name?: string) => req<{ ok: true }>('POST', '/auth/dev', { email, name }),
   logout: () => req<{ ok: true }>('POST', '/auth/logout'),
 
