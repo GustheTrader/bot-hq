@@ -470,9 +470,9 @@ const ownsComputer = (u: { id: string; actorId?: string }) =>
   (u.actorId ?? u.id) === u.id && !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(u.id);
 const KEYS_ELSEWHERE = 'Keys can be saved once the app runs on the Bots’ computer.';
 
+// The DeepSeek and OpenRouter keys also open the DeepSeek Harness, named only where this server offers it (HIDDEN_HARNESSES).
+const keyNote = (p: (typeof KEY_PROVIDERS)[number]) => ((p.id === 'deepseek' || p.id === 'openrouter') && !harnessHidden('deepseek') ? `${p.note} Also the DeepSeek Harness.` : p.note);
 /** Which providers have a key saved. A saved key is never sent back. */
-// The DeepSeek key also opens the DeepSeek Harness, named only where this server offers it (HIDDEN_HARNESSES).
-const keyNote = (p: (typeof KEY_PROVIDERS)[number]) => (p.id === 'deepseek' && !harnessHidden('deepseek') ? `${p.note} Also the DeepSeek Harness.` : p.note);
 const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: keyNote(p), saved: !!saved[p.id] })); };
 
 configApi.get('/computer/provider-keys', (c) => {

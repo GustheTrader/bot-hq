@@ -19,6 +19,8 @@ process.env.XAI_API_KEY = 'OWNERXAIKEY'; process.env.COMPOSIO_API_KEY = 'test'; 
 delete process.env.OPENROUTER_API_KEY; delete process.env.DEEPSEEK_API_KEY; delete process.env.ANTHROPIC_API_KEY; delete process.env.OPENAI_API_KEY;
 process.env.DB_PATH = path.join(tmp, 'test.db');
 process.env.ALLOWED_EMAILS = '';
+// The DeepSeek Harness offered on this test server, whatever the machine running the tests hides.
+process.env.HIDDEN_HARNESSES = '';
 
 const { db, now } = await import('../src/db.js');
 (await import('../src/agent/subagents.js')).initSubagents();
