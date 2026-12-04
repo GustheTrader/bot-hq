@@ -557,11 +557,22 @@ const EFFORT_OPTION = (o: any) => o?.category === 'thought_level' || o?.id === '
 function choicesOf(session: any, which: (o: any) => boolean): { option: any; values: { value: string; name: string }[] } | null {
   const options: any[] = Array.isArray(session?.configOptions) ? session.configOptions : [];
   const option = options.find(which);
-  if (!option) return null;
+  if (!option) return which === MODEL_OPTION ? legacyModels(session) : null;
   const values = (Array.isArray(option.options) ? option.options : [])
     .map((x: any) => ({ value: String(x?.value ?? x?.id ?? ''), name: String(x?.name ?? x?.value ?? x?.id ?? '') }))
     .filter((x: { value: string }) => x.value);
   return { option, values };
+}
+
+/**
+ * Models in the older ACP shape (Gemini CLI): `models.availableModels` and `currentModelId`, changed with
+ * session/set_model, as the same choice the newer config options give.
+ */
+function legacyModels(session: any): { option: any; values: { value: string; name: string }[] } | null {
+  const list: any[] = Array.isArray(session?.models?.availableModels) ? session.models.availableModels : [];
+  const values = list.map((m: any) => ({ value: String(m?.modelId ?? ''), name: String(m?.name ?? m?.modelId ?? '') })).filter((m) => m.value);
+  if (!values.length) return null;
+  return { option: { id: 'model', legacy: true, currentValue: session.models.currentModelId ?? null }, values };
 }
 
 /** Set one session option to `want` if the harness offers that value and it differs from what is set. */
@@ -569,6 +580,10 @@ async function applyOption(a: Agent, sessionId: string, session: any, which: (o:
   const c = choicesOf(session, which);
   const now = current ?? c?.option.currentValue ?? null;
   if (!want || !c || !c.values.some((v) => v.value === want) || now === want) return now;
+  if (c.option.legacy) {
+    const ok = await call(a, 'session/set_model', { sessionId, modelId: want }).then(() => { if (session?.models) session.models.currentModelId = want; return true; }, () => false);
+    return ok ? want : now;
+  }
   const ok = await call(a, 'session/set_config_option', { sessionId, configId: c.option.id, value: want }).then((res) => {
     // The answer carries the session's options as they are now (a new model can bring other effort levels).
     if (Array.isArray(res?.configOptions) && session) session.configOptions = res.configOptions;

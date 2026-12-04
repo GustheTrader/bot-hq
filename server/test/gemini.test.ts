@@ -16,7 +16,7 @@ process.env.BH_HOME_ROOT = path.join(tmp, 'homes');
 process.env.GITHUB_BACKUP_DIR = path.join(tmp, 'accounts');
 process.env.PROVIDER_KEYS_FILE = path.join(tmp, 'provider-keys.json');
 process.env.GEMINI_API_KEY = 'OWNERGEMINIKEY'; process.env.GOOGLE_API_KEY = 'OWNERGEMINIKEY';
-process.env.COMPOSIO_API_KEY = 'test'; process.env.SESSION_SECRET = 'test'; process.env.COMPUTER_PROVIDER = 'local';
+process.env.XAI_API_KEY = 'OWNERXAIKEY'; process.env.COMPOSIO_API_KEY = 'test'; process.env.SESSION_SECRET = 'test'; process.env.COMPUTER_PROVIDER = 'local';
 process.env.DB_PATH = path.join(tmp, 'test.db');
 process.env.ALLOWED_EMAILS = '';
 process.env.HIDDEN_HARNESSES = '';
