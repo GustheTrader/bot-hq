@@ -20,7 +20,7 @@ import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engi
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
-import { cancelSignIn, finishClaude, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
+import { cancelSignIn, finishWithCode, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
 import { accountKeyList, deepseekShown, isAccountKeyProvider, setAccountKey } from './account-keys.js';
 import { KeyError } from './provider-keys.js';
 import { orgo } from './orgo.js';
@@ -586,12 +586,14 @@ api.post('/me/models/:provider/start', async (c) => {
   catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
 });
 
-api.post('/me/models/claude/finish', async (c) => {
-  const id = c.get('user').id;
+// Claude and Google show a code after sign-in, pasted back here.
+api.post('/me/models/:provider/finish', async (c) => {
+  const id = c.get('user').id, p = c.req.param('provider');
+  if (p !== 'claude' && p !== 'gemini') return c.json({ error: 'unknown provider' }, 400);
   const no = modelRefusal(c.get('user'));
   if (no) return c.json({ error: no }, 409);
   const { code } = ((await c.req.json().catch(() => null)) ?? {}) as { code?: string };
-  try { await finishClaude(id, String(code ?? '')); return c.json({ models: modelSignIns(id) }); }
+  try { await finishWithCode(id, p, String(code ?? '')); return c.json({ models: modelSignIns(id) }); }
   catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 400); }
 });
 

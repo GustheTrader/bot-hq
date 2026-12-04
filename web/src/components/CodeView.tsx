@@ -15,6 +15,15 @@ export const CODE_TABS: readonly { id: CodeAppId; name: string; about: string }[
   { id: 'cloudroom', name: 'Cloudroom', about: 'Cloud work on the bots’ computer, off this machine' },
 ];
 
+/**
+ * Code tools on other sites, opened in a new tab. Google AI Studio refuses to be shown inside another page
+ * (X-Frame-Options: DENY), so it cannot sit edge to edge like the tools above. Gemini CLI, signed in under
+ * Settings → Subscriptions, runs in herdr and as a Bot harness.
+ */
+export const CODE_LINKS: readonly { id: string; name: string; about: string; url: string }[] = [
+  { id: 'aistudio', name: 'Google AI Studio', about: 'Gemini models, prompts and app builds, on Google’s site (opens a new tab)', url: 'https://aistudio.google.com/' },
+];
+
 export function CodeView() {
   const active = useConfigUI((s) => s.codeApp);
   const openCode = useConfigUI((s) => s.openCode);
@@ -67,6 +76,11 @@ export function CodeView() {
           {CODE_TABS.map((t) => (
             <button key={t.id} type="button" aria-pressed={t.id === active} title={t.about}
               className={`code-view__tab${t.id === active ? ' is-active' : ''}`} onClick={() => openCode(t.id)}>{t.name}</button>
+          ))}
+          {CODE_LINKS.map((l) => (
+            <a key={l.id} className="code-view__tab code-view__tab--link" href={l.url} target="_blank" rel="noreferrer noopener" title={l.about}>
+              {l.name} <ExternalLink size={12} aria-hidden />
+            </a>
           ))}
         </div>
         <div className="code-view__actions">

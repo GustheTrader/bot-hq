@@ -7,6 +7,7 @@ import { accountDir } from './account-github.js';
 import { ownsComputer } from './computer-owner.js';
 import { cancelClaudeLogin, claudeLoginPending, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { claims, planName } from './plan-names.js';
+import { cancelGeminiLogin, finishGeminiLogin, geminiCredsFile, geminiDir, geminiLoginPending, startGeminiLogin } from './gemini-login.js';
 
 /**
  * Model subscriptions signed in from the browser (Settings → Subscriptions): Claude, ChatGPT (Codex) and Grok.
@@ -22,8 +23,8 @@ import { claims, planName } from './plan-names.js';
  * the person the link and code and never reads a token; only plan names leave this module.
  */
 
-export type ModelProvider = 'claude' | 'codex' | 'grok';
-export const MODEL_PROVIDERS: ModelProvider[] = ['claude', 'codex', 'grok'];
+export type ModelProvider = 'claude' | 'codex' | 'grok' | 'gemini';
+export const MODEL_PROVIDERS: ModelProvider[] = ['claude', 'codex', 'grok', 'gemini'];
 export const isModelProvider = (v: unknown): v is ModelProvider => MODEL_PROVIDERS.includes(v as ModelProvider);
 
 /** Beside the account's GitHub sign-in; disconnecting GitHub removes only its own folders (github-backup.ts). */
@@ -36,12 +37,15 @@ export const claudeDir = (userId: string) => (ownsComputer(userId) ? computerCla
 export const codexDir = (userId: string) => (ownsComputer(userId) ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : path.join(root(userId), 'codex'));
 /** The Hermes home holding the Grok sign-in: the main one for the owner, else one holding only this account's. */
 export const grokHome = (userId: string) => (ownsComputer(userId) ? env.hermesHome : path.join(root(userId), 'hermes'));
+/** Gemini CLI's home (GEMINI_CLI_HOME; its files are in .gemini there): the computer's for its owner, else the account's own. */
+export const geminiHome = (userId: string) => (ownsComputer(userId) ? process.env.GEMINI_CLI_HOME || os.homedir() : path.join(root(userId), 'gemini'));
 
 const readJson = (file: string): any => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
 /** The sign-in file each provider writes, which bots link to. */
 export const signInFile = (userId: string, p: ModelProvider) =>
-  p === 'claude' ? path.join(claudeDir(userId), '.credentials.json') : p === 'codex' ? path.join(codexDir(userId), 'auth.json') : path.join(grokHome(userId), 'auth.json');
+  p === 'claude' ? path.join(claudeDir(userId), '.credentials.json') : p === 'codex' ? path.join(codexDir(userId), 'auth.json')
+    : p === 'gemini' ? geminiCredsFile(geminiHome(userId)) : path.join(grokHome(userId), 'auth.json');
 
 /** Whether this account is signed in to `p` (a usable sign-in file is there). */
 export function signedIn(userId: string, p: ModelProvider): boolean {
@@ -49,6 +53,7 @@ export function signedIn(userId: string, p: ModelProvider): boolean {
   if (!f) return false;
   if (p === 'claude') return !!f.claudeAiOauth?.accessToken;
   if (p === 'codex') return !!f.tokens?.access_token;
+  if (p === 'gemini') return !!(f.refresh_token || f.access_token);
   return !!(f.providers?.['xai-oauth'] || (Array.isArray(f.credential_pool?.['xai-oauth']) && f.credential_pool['xai-oauth'].length));
 }
 
@@ -74,12 +79,13 @@ export type Pending =
 
 interface Device { child: ChildProcess; state: Pending; timer: NodeJS.Timeout }
 const devices = new Map<string, Device>();
-const claudeWaiting = new Map<string, Pending>();
+/** Sign-ins that end with a code pasted back (Claude, Google), by `user:provider`. */
+const codeWaiting = new Map<string, Pending>();
 const key = (userId: string, p: ModelProvider) => `${userId}:${p}`;
 const LIFETIME_MS = 15 * 60_000;
 const ANSI = /\u001b\[[0-9;]*m/g;
 
-const NAMES: Record<ModelProvider, string> = { claude: 'Claude', codex: 'ChatGPT', grok: 'Grok' };
+const NAMES: Record<ModelProvider, string> = { claude: 'Claude', codex: 'ChatGPT', grok: 'Grok', gemini: 'Google Gemini' };
 
 /** The device-code sign-ins: the command, its environment, how to read the link and code, how long it may take to show them. */
 function deviceCommand(userId: string, p: 'codex' | 'grok') {
@@ -158,25 +164,37 @@ function stopDevice(k: string) {
 
 /** Starts a sign-in and returns what to show: the link, and the code to type there (Claude gives its code after). */
 export async function startSignIn(userId: string, p: ModelProvider): Promise<Pending> {
-  if (p !== 'claude') return startDevice(userId, p);
-  fs.mkdirSync(claudeDir(userId), { recursive: true, mode: 0o700 });
-  // The computer's sign-in goes where every Claude Code on it looks: no CLAUDE_CONFIG_DIR unless the computer sets one.
-  const url = ownsComputer(userId)
-    ? await startClaudeLogin(`user:${userId}`, os.homedir(), process.env.CLAUDE_CONFIG_DIR || undefined)
-    : await startClaudeLogin(`user:${userId}`, claudeDir(userId), claudeDir(userId));
+  if (p === 'codex' || p === 'grok') return startDevice(userId, p);
+  let url: string;
+  if (p === 'gemini') {
+    // Gemini CLI's own Google sign-in, in the folder every Gemini CLI on the computer reads (or the account's own).
+    fs.mkdirSync(geminiDir(geminiHome(userId)), { recursive: true, mode: 0o700 });
+    url = await startGeminiLogin(`user:${userId}`, geminiHome(userId));
+  } else {
+    fs.mkdirSync(claudeDir(userId), { recursive: true, mode: 0o700 });
+    // The computer's sign-in goes where every Claude Code on it looks: no CLAUDE_CONFIG_DIR unless the computer sets one.
+    url = ownsComputer(userId)
+      ? await startClaudeLogin(`user:${userId}`, os.homedir(), process.env.CLAUDE_CONFIG_DIR || undefined)
+      : await startClaudeLogin(`user:${userId}`, claudeDir(userId), claudeDir(userId));
+  }
   const state: Pending = { state: 'waiting', url, code: null, needsCode: true, startedAt: Date.now() };
-  claudeWaiting.set(userId, state);
+  codeWaiting.set(key(userId, p), state);
   return state;
 }
 
-/** Claude's page shows a code after sign-in; this hands it to Claude Code, which finishes the sign-in. */
-export async function finishClaude(userId: string, code: string): Promise<void> {
-  try { await finishClaudeLogin(`user:${userId}`, code); changed(userId); }
-  finally { claudeWaiting.delete(userId); }
+/** Claude's and Google's pages show a code after sign-in; this hands it to Claude Code or Gemini CLI, which finish. */
+export async function finishWithCode(userId: string, p: 'claude' | 'gemini', code: string): Promise<void> {
+  try {
+    if (p === 'gemini') await finishGeminiLogin(`user:${userId}`, code);
+    else await finishClaudeLogin(`user:${userId}`, code);
+    changed(userId);
+  } finally { codeWaiting.delete(key(userId, p)); }
 }
+export const finishClaude = (userId: string, code: string) => finishWithCode(userId, 'claude', code);
 
 export function cancelSignIn(userId: string, p: ModelProvider) {
-  if (p === 'claude') { cancelClaudeLogin(`user:${userId}`); claudeWaiting.delete(userId); return; }
+  if (p === 'claude') { cancelClaudeLogin(`user:${userId}`); codeWaiting.delete(key(userId, p)); return; }
+  if (p === 'gemini') { cancelGeminiLogin(`user:${userId}`); codeWaiting.delete(key(userId, p)); return; }
   stopDevice(key(userId, p));
 }
 
@@ -190,6 +208,8 @@ export function signOut(userId: string, p: ModelProvider) {
   else {
     const files = [signInFile(userId, p)];
     if (p === 'claude' && !ownsComputer(userId)) files.push(path.join(claudeDir(userId), '.claude.json'));
+    // Gemini CLI also notes which Google account is signed in; the computer's other Gemini settings stay.
+    if (p === 'gemini') files.push(path.join(geminiDir(geminiHome(userId)), 'google_accounts.json'));
     for (const f of files) fs.rmSync(f, { force: true });
   }
   changed(userId);
@@ -212,8 +232,9 @@ export function status(userId: string): ModelSignIn[] {
   return MODEL_PROVIDERS.map((p) => {
     const on = signedIn(userId, p);
     // Claude Code's own sign-in ends after 10 minutes unanswered: then it is no longer waiting, and Sign in shows again.
-    if (p === 'claude' && claudeWaiting.has(userId) && !claudeLoginPending(`user:${userId}`)) claudeWaiting.delete(userId);
-    const pending = on ? null : p === 'claude' ? claudeWaiting.get(userId) ?? null : devices.get(key(userId, p))?.state ?? null;
+    if (p === 'claude' && codeWaiting.has(key(userId, p)) && !claudeLoginPending(`user:${userId}`)) codeWaiting.delete(key(userId, p));
+    if (p === 'gemini' && codeWaiting.has(key(userId, p)) && !geminiLoginPending(`user:${userId}`)) codeWaiting.delete(key(userId, p));
+    const pending = on ? null : p === 'claude' || p === 'gemini' ? codeWaiting.get(key(userId, p)) ?? null : devices.get(key(userId, p))?.state ?? null;
     return { provider: p, name: NAMES[p], signedIn: on, plan: on ? plan(userId, p) : null, pending: pending && !(pending.state === 'error' && pending.error === 'Starting…') ? pending : null };
   });
 }
@@ -229,6 +250,10 @@ export function linkHarnessSignIns(dirs: Record<string, string>, userId: string)
     [path.join(dirs.CLAUDE_CONFIG_DIR, '.credentials.json'), signInFile(userId, 'claude')],
     [path.join(dirs.CLAUDE_CONFIG_DIR, '.claude.json'), path.join(claudeDir(userId), '.claude.json')],
     [path.join(dirs.CODEX_HOME, 'auth.json'), signInFile(userId, 'codex')],
+    ...(dirs.GEMINI_CLI_HOME ? [
+      [geminiCredsFile(dirs.GEMINI_CLI_HOME), signInFile(userId, 'gemini')],
+      [path.join(geminiDir(dirs.GEMINI_CLI_HOME), 'google_accounts.json'), path.join(geminiDir(geminiHome(userId)), 'google_accounts.json')],
+    ] as [string, string][] : []),
   ];
   for (const [to, from] of links) {
     if (!fs.existsSync(from)) continue;
