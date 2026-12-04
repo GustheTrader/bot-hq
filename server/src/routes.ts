@@ -85,7 +85,7 @@ function createMainBot(userId: string) {
   return createBot(userId, { name: env.primaryBotName, label: env.primaryBotLabel, description: 'Your main point of contact. Checks in proactively and coordinates work with your other Bots.', avatarShape: 'blob', avatarColor: 'black', isPrimary: true });
 }
 
-export function findOrCreateUser(email: string, name?: string, preferId?: string) {
+export function findOrCreateUser(email: string, name?: string, preferId?: string, anyEmail = false) {
   const existing = db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').get(email) as any;
   if (existing) {
     // An account whose first sign-in could not make its main bot (the computer was full) gets one now, if there is room.
@@ -93,7 +93,7 @@ export function findOrCreateUser(email: string, name?: string, preferId?: string
     if (lone) { try { createMainBot(existing.id); } catch (e: any) { console.warn('[auth] main bot still not made:', e?.message ?? e); } }
     return { id: existing.id as string, isNew: false };
   }
-  if (env.allowedEmails.length && !env.allowedEmails.includes(email.toLowerCase())) throw new UserError('This account is not allowed to sign in here.');
+  if (!anyEmail && env.allowedEmails.length && !env.allowedEmails.includes(email.toLowerCase())) throw new UserError('This account is not allowed to sign in here.');
   const id = preferId ?? newId('usr');
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, email, name ?? email.split('@')[0], now());
   // Account and main bot together: if the bot cannot be made, no half-made account is left behind.
@@ -105,7 +105,22 @@ export function findOrCreateUser(email: string, name?: string, preferId?: string
 
 api.get('/auth/me', (c) => {
   const user = userFromCookieHeader(c.req.header('cookie'));
-  return c.json({ user, devLogin: env.devLogin, passwordLogin: passwordLoginOn() });
+  return c.json({ user, devLogin: env.devLogin, passwordLogin: passwordLoginOn(), demoLogin: !!env.demoEmail });
+});
+
+// The demo account (DEMO_EMAIL), one click, no password. It is an outside account like any other new one: its own bots
+// on the free model, none of the owner's keys or sign-ins, no Code tools. It is refused if it ever became the owner or a
+// member of the owner's workspace, since then one click would open the owner's work to anyone.
+api.post('/auth/demo', (c) => {
+  if (!env.demoEmail) return c.json({ error: 'There is no demo account on this server.' }, 404);
+  try {
+    const { id } = findOrCreateUser(env.demoEmail, 'Demo', undefined, true);
+    if (ownsComputer(id) || workspaceOf(db, id) !== id) return c.json({ error: 'The demo account is not available.' }, 403);
+    createSession(c, id);
+    return c.json({ ok: true });
+  } catch (e: any) {
+    return c.json({ error: e instanceof UserError ? e.message : 'could not open the demo' }, 403);
+  }
 });
 
 // Email and password, for an address the owner gave a password on the computer (password-login.ts).
