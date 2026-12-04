@@ -12,7 +12,8 @@ export const ownsComputer = (userId: string) => !!db.prepare("SELECT 1 FROM bots
  * The model a bot of another account starts on: the free open-weight one this computer serves (FREE_PROVIDER /
  * FREE_MODEL), copied from the primary agent's provider list, and nothing else of the owner's model settings.
  */
-export function freeModelConfig(primary: any, provider = env.freeProvider, model = env.freeModel): Record<string, unknown> {
-  const entry = primary?.providers?.[provider];
+export function freeModelConfig(primary: any, provider = env.freeProvider, model = env.freeModel, served?: Record<string, unknown>): Record<string, unknown> {
+  // Served through Bot HQ (free-llm.ts): an entry made for this bot, not one copied from the owner's settings.
+  const entry = served ?? primary?.providers?.[provider];
   return entry ? { providers: { [provider]: entry }, model: { default: model, provider } } : {};
 }
