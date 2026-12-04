@@ -538,8 +538,11 @@ def drop(spec):
 
 
 def init(spec, argv):
-    """P2: pid 1 of the sandbox. Unprivileged from here on."""
+    """P2: pid 1 of the sandbox. Unprivileged once it has dropped."""
     mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV)
+    if spec.get("net"):
+        # Here and not in P1: whatever P1 forks first would become pid 1 of the new pid namespace.
+        loopback_up()
     drop(spec)
     try:
         os.chdir(spec.get("cwd") or "/")
@@ -607,8 +610,6 @@ def main():
         if os.read(go_r, 1) != b"g":
             fail("the uid map was not written")
         os.close(go_r)
-        if net:
-            loopback_up()
         build_root(spec, net_dir)
         p2 = os.fork()  # the first child in the new pid namespace is its pid 1
         if p2 == 0:
