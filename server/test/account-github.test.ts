@@ -76,7 +76,7 @@ test('links to the owner’s identity left in a home from before are removed', (
 });
 
 test('another account’s bots stay on Hermes; the owner may switch', () => {
-  assert.match(harnessRefusalFor('usr_out', 'claude-code') ?? '', /owner’s subscription/);
+  assert.match(harnessRefusalFor('usr_out', 'claude-code') ?? '', /model plan of your own/);
   assert.equal(harnessRefusalFor('usr_out', 'hermes'), null);
   assert.equal(harnessRefusalFor('usr_owner', 'claude-code'), null);
 });

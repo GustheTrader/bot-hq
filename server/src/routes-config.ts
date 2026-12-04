@@ -25,7 +25,7 @@ import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
-import { HARNESSES, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
+import { HARNESSES, harnessHidden, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
 import { interrupt } from './agent/loop.js';
 import { checkBot } from './engine-check.js';
 import type { LibraryFile, Skill } from './types.js';
@@ -185,12 +185,12 @@ configApi.patch('/bots/:id/harness', async (c) => {
   return c.json({ ok: true, harness, model });
 });
 
-/** The models a harness offers with its sign-in on this computer (see harness.ts harnessModels). */
+/** The models a harness offers this account's Bots: the computer's plans for its owner, the account's own otherwise (harness.ts harnessModels). */
 configApi.get('/harnesses/:id/models', requireUser, async (c) => {
   const id = c.req.param('id');
   if (!isHarnessId(id) || id === 'hermes') return c.json({ error: 'unknown harness' }, 400);
   if (!box.local) return c.json({ models: [], current: null });
-  try { return c.json(await harnessModels(id)); }
+  try { return c.json(await harnessModels(id, c.get('user').id)); }
   catch (e: any) { return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502); }
 });
 
@@ -470,8 +470,10 @@ const ownsComputer = (u: { id: string; actorId?: string }) =>
   (u.actorId ?? u.id) === u.id && !!db.prepare("SELECT 1 FROM bots WHERE user_id=? AND engine='primary'").get(u.id);
 const KEYS_ELSEWHERE = 'Keys can be saved once the app runs on the Bots’ computer.';
 
+// The DeepSeek and OpenRouter keys also open the DeepSeek Harness, named only where this server offers it (HIDDEN_HARNESSES).
+const keyNote = (p: (typeof KEY_PROVIDERS)[number]) => ((p.id === 'deepseek' || p.id === 'openrouter') && !harnessHidden('deepseek') ? `${p.note} Also the DeepSeek Harness.` : p.note);
 /** Which providers have a key saved. A saved key is never sent back. */
-const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: p.note, saved: !!saved[p.id] })); };
+const keyList = () => { const saved = savedKeys(); return KEY_PROVIDERS.map((p) => ({ id: p.id, name: p.name, keyUrl: p.keyUrl, note: keyNote(p), saved: !!saved[p.id] })); };
 
 configApi.get('/computer/provider-keys', (c) => {
   if (!box.local || !ownsComputer(c.get('user'))) return c.json({ providers: [], manage: false });

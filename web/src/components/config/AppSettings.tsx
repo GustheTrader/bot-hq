@@ -18,6 +18,7 @@ import { SkillsSection } from './SkillsSection';
 import { BackupsSection } from './BackupsSection';
 import { GrokPanelSection } from './GrokPanelSection';
 import { MySignIns } from './MySignIns';
+import { MyKeys } from './MyKeys';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -273,7 +274,7 @@ function ApiKeysSection({ onChanged }: { onChanged: () => void }) {
           </form>
         ))}
       </div>
-      <div className="cfg-field__hint">Keys go to your main Bot and every Bot that runs on Hermes; pick each Bot’s model in its Engine panel. Bots restart once idle to read a change, and your main Bot reads it when its agent next restarts. A Bot with a terminal on the computer could read a saved key. Bots on Codex, Claude Code, Pi or OpenCode keep their own sign-ins.</div>
+      <div className="cfg-field__hint">Keys go to your main Bot and every Bot that runs on Hermes; pick each Bot’s model in its Engine panel. Bots restart once idle to read a change, and your main Bot reads it when its agent next restarts. A Bot with a terminal on the computer could read a saved key. Pi, OpenCode and the DeepSeek Harness read them too; Codex and Claude Code keep their sign-ins.</div>
     </section>
   );
 }
@@ -286,8 +287,8 @@ function SubscriptionsSection() {
 
   return (
     <>
-      <PageHead title="Subscriptions" sub={data?.own ? 'Your own model plans: sign in to Claude, ChatGPT or Grok for your Bots.' : 'The model plans and keys on your Bots’ computer, and which agent programs use each one.'} />
-      {data?.own ? <MySignIns /> : <>
+      <PageHead title="Subscriptions" sub={data?.own ? 'Your own model plans: sign in to Claude, ChatGPT or Grok, or add API keys, for your Bots.' : 'The model plans and keys on your Bots’ computer, and which agent programs use each one.'} />
+      {data?.own ? <><MySignIns /><MyKeys /></> : <>
       <ApiKeysSection onChanged={load} />
       <section className="cfg-section">
         <div className="cfg-card">

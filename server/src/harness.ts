@@ -9,7 +9,9 @@ import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
 import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
-import { linkHarnessSignIns, signedIn } from './user-models.js';
+import { linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
+import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
+import { keysStamp } from './provider-keys.js';
 
 /**
  * Harnesses: the agent program that runs a bot's turns. Hermes is the built-in one (agent/loop.ts
@@ -46,18 +48,25 @@ export function harnessSwitchRefusal(current: string, next: HarnessId): string |
 }
 
 /**
- * Why a bot of `userId` may not run on `next`, or null when it may. The agent programs other than Hermes use the
- * computer's own subscriptions (Claude, ChatGPT…), which are its owner's, so another account's bots stay on Hermes
- * with the free open-weight model.
+ * Why a bot of `userId` may not run on `next`, or null when it may. The computer's own subscriptions and keys are its
+ * owner's, so another account's bots run a harness only on what the account brings: its own Claude or ChatGPT sign-in,
+ * its own API keys (Settings → Subscriptions), or OpenCode's free models. Without, they stay on Hermes with the free
+ * open-weight model.
  */
 export function harnessRefusalFor(userId: string, next: HarnessId): string | null {
   if (next === 'hermes' || ownsComputer(userId)) return null;
-  // With its own Claude or ChatGPT sign-in (Settings → Subscriptions), an account's bots may run on that program,
-  // but only with homes per bot: in shared mode (BH_BOT_HOME=shared) every harness reads the owner's sign-ins.
-  if (BOT_HOME_MODE !== 'shared' && next === 'claude-code' && signedIn(userId, 'claude')) return null;
-  if (BOT_HOME_MODE !== 'shared' && next === 'codex' && signedIn(userId, 'codex')) return null;
-  const own = next === 'claude-code' ? ' Sign in to your own Claude under Settings → Subscriptions to use it.' : next === 'codex' ? ' Sign in to your own ChatGPT under Settings → Subscriptions to use it.' : '';
-  return `${HARNESSES.find((h) => h.id === next)!.name} would run on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.${own}`;
+  const name = HARNESSES.find((h) => h.id === next)!.name;
+  // Per-bot homes keep the owner's sign-ins out; in shared mode (BH_BOT_HOME=shared) every harness reads them.
+  if (BOT_HOME_MODE === 'shared') return `${name} would run on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.`;
+  if (next === 'opencode') return null; // its free models, or the account's own keys
+  if (next === 'claude-code' && signedIn(userId, 'claude')) return null;
+  if (next === 'codex' && signedIn(userId, 'codex')) return null;
+  if ((HARNESS_PROVIDERS[next] ?? []).some((id) => hasKey(userId, id))) return null;
+  const need = next === 'claude-code' ? 'Sign in to your own Claude, or add an Anthropic API key,'
+    : next === 'codex' ? 'Sign in to your own ChatGPT, or add an OpenAI API key,'
+    : next === 'deepseek' ? 'Add a DeepSeek or OpenRouter API key'
+    : 'Add an API key (Anthropic, OpenAI, Gemini, xAI, OpenRouter or DeepSeek)';
+  return `${name} needs a model plan of your own: this computer owner’s stays theirs. ${need} under Settings → Subscriptions to use it.`;
 }
 
 /** The account a bot belongs to, when that account does not own the computer. */
@@ -80,7 +89,7 @@ export interface HarnessEvent { type: string; data: any }
 // ---------- one ACP agent process per bot ----------
 
 interface Session { id: string; conversation: string; info: any; defaultModel: string | null; applied: { model: string | null; effort: string | null } }
-interface Agent { child: ChildProcess; botId: string; harness: HarnessId; nextId: number; waiting: Map<number, (m: any) => void>; session: Session | null; onUpdate: ((u: any) => void) | null; dead: boolean }
+interface Agent { child: ChildProcess; botId: string; harness: HarnessId; nextId: number; waiting: Map<number, (m: any) => void>; session: Session | null; onUpdate: ((u: any) => void) | null; dead: boolean; stamp: string }
 
 const agents = new Map<string, Agent>();
 
@@ -247,7 +256,7 @@ const SHAREABLE = /\/(skills|plugins)$/;
  * turn can read anything in its own config dir, including another bot's transcripts. Credentials are
  * symlinked from the shared dirs, so one sign-in still serves every bot.
  */
-export function botEnvDirs(botId: string): Record<string, string> {
+export function botEnvDirs(botId: string, account?: string | null): Record<string, string> {
   if (BOT_HOME_MODE === 'shared') return {};
   const root = `${HOME_ROOT}/${botId}`;
   const home = `${root}/home`;
@@ -263,7 +272,7 @@ export function botEnvDirs(botId: string): Record<string, string> {
   };
   // A bot of an account that does not own the computer shares only skills and plugins: no sign-ins, keys or model
   // settings of the owner's, and GitHub is the account's own.
-  const outside = outsideOwner(botId);
+  const outside = account !== undefined ? account : outsideOwner(botId);
   try {
     for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
@@ -280,20 +289,46 @@ export function botEnvDirs(botId: string): Record<string, string> {
   return dirs;
 }
 
-const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG',
-  // Model keys the harness itself reads from the environment (the DeepSeek Harness); the ACP
-  // agents that keep keys in files get them through their config dirs instead.
-  'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY'];
-function harnessEnv(screenId: string | null, harness?: HarnessId, botId?: string): NodeJS.ProcessEnv {
+const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG'];
+
+/**
+ * Whose plans a harness process runs on: null for the computer's (its owner's bots, and the model lists read for
+ * them), else the account (another account's bot, or a model list read for that account).
+ */
+const accountOf = (botId: string, account?: string | null) => (account !== undefined ? account : outsideOwner(botId));
+
+/**
+ * The keys a harness process starts with. Model keys reach a harness only from here (account-keys.ts): the computer's
+ * for its owner's bots, the account's own for another account's, so nobody's bot runs on someone else's key.
+ */
+function keyEnv(account: string | null, harness: HarnessId): Record<string, string> {
+  const subscribed = account ? { claude: signedIn(account, 'claude'), codex: signedIn(account, 'codex') } : { claude: true, codex: true };
+  return harnessKeyEnv(account, harness, subscribed);
+}
+
+/** Changes when the keys or sign-ins a process started with do, so the next turn starts a fresh one that reads them. */
+// The owner's sign-ins are the computer's: a change to them counts under OWNER, with the computer's saved keys.
+const OWNER = '~owner';
+const accountVersions = new Map<string, number>();
+const bump = (userId: string) => {
+  const who = ownsComputer(userId) ? OWNER : userId;
+  accountVersions.set(who, (accountVersions.get(who) ?? 0) + 1);
+};
+onAccountKeyChange(bump);
+onSignInChange(bump);
+const stampFor = (account: string | null) => (account ? `a:${account}:${accountVersions.get(account) ?? 0}` : `o:${keysStamp()}:${accountVersions.get(OWNER) ?? 0}`);
+
+function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, account?: string | null): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
-  // The model keys are the owner's.
-  if (botId && outsideOwner(botId)) { delete out.DEEPSEEK_API_KEY; delete out.OPENROUTER_API_KEY; }
+  for (const k of HARNESS_KEY_VARS) delete out[k];
+  const who = accountOf(botId, account);
+  Object.assign(out, keyEnv(who, harness));
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
   // Its windows and browser land on the bot's own screen.
-  return { ...out, ...(botId ? botEnvDirs(botId) : {}), DISPLAY: displayFor(screenId), NO_COLOR: '1' };
+  return { ...out, ...botEnvDirs(botId, account), DISPLAY: displayFor(screenId), NO_COLOR: '1' };
 }
 
 /**
@@ -338,7 +373,7 @@ function piHqConfig(cwd: string, botId: string) {
 }
 
 /** `key` names the process in `agents`: the bot's id, or a separate one for a settings check. */
-function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null): Agent {
+function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null, account?: string | null): Agent {
   const [cmd, ...args] = harness.command!;
   const cwd = `${LIB_ROOT}/${botId}`;
   fs.mkdirSync(cwd, { recursive: true });
@@ -348,9 +383,9 @@ function startAgent(key: string, botId: string, harness: HarnessDef, screenId: s
     stdio: ['pipe', 'pipe', 'pipe'],
     // Its own process group, so stopping it also stops what it started (Codex runs a helper process).
     detached: true,
-    env: harnessEnv(screenId, harness.id, botId),
+    env: harnessEnv(screenId, harness.id, botId, account),
   });
-  const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false };
+  const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false, stamp: stampFor(accountOf(botId, account)) };
   let buf = '';
   child.stdout?.on('data', (d: Buffer) => {
     buf += d.toString('utf8');
@@ -378,12 +413,13 @@ function startAgent(key: string, botId: string, harness: HarnessDef, screenId: s
   return a;
 }
 
-async function agentFor(key: string, botId: string, harness: HarnessDef, screenId: string | null): Promise<Agent> {
+async function agentFor(key: string, botId: string, harness: HarnessDef, screenId: string | null, account?: string | null): Promise<Agent> {
   if (retired.has(botId)) throw new Error('this Bot is being removed');
   const have = agents.get(key);
-  if (have && !have.dead && have.harness === harness.id) return have;
+  // A process started before a key or sign-in changed still holds the old ones: the next turn starts a fresh one.
+  if (have && !have.dead && have.harness === harness.id && have.stamp === stampFor(accountOf(botId, account))) return have;
   if (have) stopHarness(key);
-  const a = startAgent(key, botId, harness, screenId);
+  const a = startAgent(key, botId, harness, screenId, account);
   agents.set(key, a);
   await call(a, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
   return a;
@@ -400,38 +436,45 @@ export function retireHarness(botId: string) {
 const checkKey = (botId: string) => `${botId}~check`;
 
 export interface HarnessModels { models: { value: string; name: string }[]; current: string | null }
-const modelLists = new Map<HarnessId, { at: number; data: HarnessModels }>();
-const modelListing = new Map<HarnessId, Promise<HarnessModels>>();
+/** By `harness:account`, the account being `owner` for the computer's own plans. */
+const modelLists = new Map<string, { at: number; stamp: string; data: HarnessModels }>();
+const modelListing = new Map<string, Promise<HarnessModels>>();
 const MODEL_LIST_TTL = 10 * 60_000;
 
 /**
- * The models a harness offers with its sign-in on this computer, as it lists them when a session
- * starts. Read from a short-lived process of its own (no bot, no tools) and kept for ten minutes.
+ * The models a harness offers to bots of `userId`, as it lists them when a session starts: with the computer's
+ * sign-ins and keys for its owner, with the account's own for another account. Read from a short-lived process of
+ * its own (no bot, no tools) and kept for ten minutes, or until that account's keys or sign-ins change.
  */
-export function harnessModels(harness: HarnessId): Promise<HarnessModels> {
-  const hit = modelLists.get(harness);
-  if (hit && Date.now() - hit.at < MODEL_LIST_TTL) return Promise.resolve(hit.data);
-  const going = modelListing.get(harness);
+export function harnessModels(harness: HarnessId, userId?: string): Promise<HarnessModels> {
+  const account = userId && !ownsComputer(userId) ? userId : null;
+  const cacheKey = `${harness}:${account ?? 'owner'}`;
+  // A list read before a key or sign-in changed is stale at once, the owner's (the computer's) included.
+  const stamp = stampFor(account);
+  const hit = modelLists.get(cacheKey);
+  if (hit && hit.stamp === stamp && Date.now() - hit.at < MODEL_LIST_TTL) return Promise.resolve(hit.data);
+  const going = modelListing.get(cacheKey);
   if (going) return going;
   const p = (async () => {
     const def = HARNESSES.find((h) => h.id === harness);
     if (!def?.command) return { models: [], current: null };
     if (!harnessInstalled(def)) throw new Error(`${def.name} is not installed on the computer`);
-    const key = `~models~${harness}`;
+    const key = `~models~${cacheKey}`;
+    const home = account ? `_models-${account}` : '_models';
     const timer = setTimeout(() => stopHarness(key), 60_000);
     try {
-      const a = await agentFor(key, '_models', def, null);
-      const r = await call(a, 'session/new', { cwd: `${LIB_ROOT}/_models`, mcpServers: [] });
+      const a = await agentFor(key, home, def, null, account);
+      const r = await call(a, 'session/new', { cwd: `${LIB_ROOT}/${home}`, mcpServers: [] });
       const c = choicesOf(r, MODEL_OPTION);
       const data: HarnessModels = { models: c?.values ?? [], current: c?.option.currentValue ?? null };
-      modelLists.set(harness, { at: Date.now(), data });
+      modelLists.set(cacheKey, { at: Date.now(), stamp, data });
       return data;
     } finally {
       clearTimeout(timer);
       stopHarness(key);
     }
-  })().finally(() => modelListing.delete(harness));
-  modelListing.set(harness, p);
+  })().finally(() => modelListing.delete(cacheKey));
+  modelListing.set(cacheKey, p);
   return p;
 }
 
