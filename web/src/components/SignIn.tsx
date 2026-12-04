@@ -7,6 +7,7 @@ import { TrafficLights } from './Sidebar';
 export function SignIn() {
   const devLogin = useStore((s) => s.devLogin);
   const passwordLogin = useStore((s) => s.passwordLogin);
+  const demoLogin = useStore((s) => s.demoLogin);
   const [password, setPassword] = useState('');
   const checkAuth = useStore((s) => s.checkAuth);
   const [email, setEmail] = useState('');
@@ -31,6 +32,11 @@ export function SignIn() {
     try { await api.passwordLogin(email.trim(), password); setPassword(''); await checkAuth(); } catch (err) { setError((err as Error).message); setBusy(false); }
   };
 
+  const demo = async () => {
+    setBusy(true); setError(null);
+    try { await api.demoLogin(); await checkAuth(); } catch (err) { setError((err as Error).message); setBusy(false); }
+  };
+
   return (
     <div className="signin">
       <div className="signin__chrome"><TrafficLights /></div>
@@ -43,6 +49,9 @@ export function SignIn() {
         <a className="btn btn--primary signin__google" href="/api/auth/google/start">
           <GoogleG /> Sign in with Google
         </a>
+        {demoLogin && (
+          <button type="button" className="btn btn--secondary signin__demo" onClick={demo} disabled={busy}>Try the demo</button>
+        )}
         {passwordLogin && (
           <form className="signin__dev" onSubmit={withPassword}>
             <div className="signin__divider"><span>or with email</span></div>

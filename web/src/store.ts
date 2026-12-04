@@ -10,6 +10,7 @@ interface State {
   user: User | null;
   devLogin: boolean;
   passwordLogin: boolean;
+  demoLogin: boolean;
   authChecked: boolean;
 
   bots: Bot[];
@@ -64,6 +65,7 @@ export const useStore = create<State>((set, get) => ({
   user: null,
   devLogin: false,
   passwordLogin: false,
+  demoLogin: false,
   authChecked: false,
   bots: [],
   spaces: [],
@@ -85,8 +87,8 @@ export const useStore = create<State>((set, get) => ({
 
   async checkAuth() {
     try {
-      const { user, devLogin, passwordLogin } = await api.me();
-      set({ user, devLogin, passwordLogin: !!passwordLogin, authChecked: true });
+      const { user, devLogin, passwordLogin, demoLogin } = await api.me();
+      set({ user, devLogin, passwordLogin: !!passwordLogin, demoLogin: !!demoLogin, authChecked: true });
     } catch {
       set({ user: null, authChecked: true });
     }

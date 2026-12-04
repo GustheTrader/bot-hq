@@ -179,5 +179,7 @@ export const env = {
   freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash').trim(),
   /** Comma-separated emails allowed to sign in; empty = anyone who can reach the app. */  /** RevOpt Admin: the Macro desktop frontend to embed beside the task catalog, if it is reachable. */
   macroTeamUrl: process.env.MACRO_TEAM_URL ?? process.env.VITE_MACRO_TEAM_URL ?? '',
+  /** A shared demo account anyone can open with one click on the sign-in screen (off when empty). An outside account. */
+  demoEmail: (process.env.DEMO_EMAIL ?? '').trim().toLowerCase(),
   allowedEmails: (process.env.ALLOWED_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 };
