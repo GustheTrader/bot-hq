@@ -7,7 +7,7 @@ import { cleanKey, decidedEnv, keyProvider, savedKeys } from './provider-keys.js
 
 /**
  * Model API keys of an account that does not own the computer (Settings → Subscriptions → Your API keys), for its
- * own Bots' harnesses: Claude Code and Codex without a subscription sign-in, Pi, OpenCode and the DeepSeek Harness.
+ * own Bots' harnesses: Claude Code, Codex and Gemini CLI without a subscription sign-in, Pi, OpenCode and the DeepSeek Harness.
  * Kept in one private file beside the account's sign-ins, handed to its harness processes as environment variables,
  * and never sent back to a browser or a log. The owner's keys are the computer's (provider-keys.ts).
  */
@@ -26,6 +26,7 @@ export const HARNESS_PROVIDERS: Record<string, readonly AccountKeyProvider[]> = 
   pi: ACCOUNT_KEY_PROVIDERS,
   opencode: ACCOUNT_KEY_PROVIDERS,
   deepseek: ['deepseek', 'openrouter'],
+  gemini: ['gemini'],
 };
 
 /** The saved keys, read strictly: a missing file is none, any other failure throws. */
@@ -78,7 +79,7 @@ export const deepseekShown = () => !env.hiddenHarnesses.includes('deepseek');
 const USES: Record<AccountKeyProvider, string> = {
   anthropic: 'Claude models on Pi and OpenCode, and Claude Code without a Claude sign-in. Billed to the key.',
   openai: 'GPT models on Pi and OpenCode, and Codex without a ChatGPT sign-in. Billed to the key.',
-  gemini: 'Gemini models on Pi and OpenCode.',
+  gemini: 'Gemini models on Pi and OpenCode, and Gemini CLI without a Google sign-in.',
   xai: 'Grok models on Pi and OpenCode.',
   openrouter: 'Many labs through one key, on Pi, OpenCode and the DeepSeek Harness.',
   deepseek: 'DeepSeek models on the DeepSeek Harness, Pi and OpenCode.',
@@ -95,7 +96,7 @@ const WITHOUT_DSH: Partial<Record<AccountKeyProvider, string>> = {
  * A subscription comes first: Claude Code and Codex get no Anthropic or OpenAI key when that sign-in is there, so use
  * is not billed to a key by surprise. The owner's Claude Code and Codex keep their sign-ins and get no keys at all.
  */
-export function harnessKeyEnv(account: string | null, harness: string, subscribed: { claude: boolean; codex: boolean }): Record<string, string> {
+export function harnessKeyEnv(account: string | null, harness: string, subscribed: { claude: boolean; codex: boolean; gemini?: boolean }): Record<string, string> {
   const ids: readonly string[] = HARNESS_PROVIDERS[harness] ?? [];
   const out: Record<string, string> = {};
   if (account) {
@@ -113,6 +114,8 @@ export function harnessKeyEnv(account: string | null, harness: string, subscribe
   }
   if (harness === 'claude-code') { for (const [k] of Object.entries(out)) if (k !== 'ANTHROPIC_API_KEY' || subscribed.claude) delete out[k]; }
   if (harness === 'codex') { for (const [k] of Object.entries(out)) if (k !== 'OPENAI_API_KEY' || subscribed.codex) delete out[k]; }
+  // Gemini CLI reads GEMINI_API_KEY, and warns or turns to Vertex AI with GOOGLE_API_KEY beside it; a Google sign-in comes first.
+  if (harness === 'gemini') { for (const [k] of Object.entries(out)) if (k !== 'GEMINI_API_KEY' || subscribed.gemini) delete out[k]; }
   return out;
 }
 

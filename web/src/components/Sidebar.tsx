@@ -1,7 +1,7 @@
-import { Activity, Braces, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Activity, Braces, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
-import { CODE_TABS } from './CodeView';
+import { CODE_LINKS, CODE_TABS } from './CodeView';
 import { TasksIsland } from './config/TasksView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
@@ -148,6 +148,13 @@ export function Sidebar() {
               </button>
             );
           })}
+          {CODE_LINKS.map((l) => (
+            <a key={l.id} className="sidebar-island is-sub" href={l.url} target="_blank" rel="noreferrer noopener" title={l.about}>
+              <span className="sidebar-island__icon"><Sparkles size={16} aria-hidden /></span>
+              <span className="sidebar-island__label">{l.name}</span>
+              <ExternalLink size={12} aria-hidden className="sidebar-island__ext" />
+            </a>
+          ))}
         </SidebarGroup>
         <TasksIsland />
         <button type="button" className={`sidebar-island${view === 'teams' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('teams')} title="Teams" aria-pressed={view === 'teams'}>

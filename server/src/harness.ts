@@ -10,6 +10,7 @@ import { engineKind, mcpToken } from './engine.js';
 import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
 import { linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
+import { geminiCredsFile, geminiDir, selectGeminiAuth } from './gemini-login.js';
 import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
 import { keysStamp } from './provider-keys.js';
 
@@ -20,7 +21,7 @@ import { keysStamp } from './provider-keys.js';
  * events Hermes streams, so the turn loop treats every harness alike.
  */
 
-export type HarnessId = 'hermes' | 'codex' | 'claude-code' | 'pi' | 'opencode' | 'deepseek';
+export type HarnessId = 'hermes' | 'codex' | 'claude-code' | 'pi' | 'opencode' | 'deepseek' | 'gemini';
 
 interface HarnessDef { id: HarnessId; name: string; subscription: string; command?: string[] }
 
@@ -31,6 +32,7 @@ export const HARNESSES: HarnessDef[] = [
   { id: 'pi', name: 'Pi', subscription: 'Its own providers', command: ['pi-acp'] },
   { id: 'opencode', name: 'OpenCode', subscription: 'Its own providers', command: ['opencode', 'acp'] },
   { id: 'deepseek', name: 'DeepSeek Harness', subscription: 'Its own providers', command: ['dsh', '--profile', 'acp'] },
+  { id: 'gemini', name: 'Gemini CLI', subscription: 'Google', command: ['gemini', '--acp'] },
 ];
 
 export const isHarnessId = (v: unknown): v is HarnessId => HARNESSES.some((h) => h.id === v);
@@ -61,10 +63,12 @@ export function harnessRefusalFor(userId: string, next: HarnessId): string | nul
   if (next === 'opencode') return null; // its free models, or the account's own keys
   if (next === 'claude-code' && signedIn(userId, 'claude')) return null;
   if (next === 'codex' && signedIn(userId, 'codex')) return null;
+  if (next === 'gemini' && signedIn(userId, 'gemini')) return null;
   if ((HARNESS_PROVIDERS[next] ?? []).some((id) => hasKey(userId, id))) return null;
   const need = next === 'claude-code' ? 'Sign in to your own Claude, or add an Anthropic API key,'
     : next === 'codex' ? 'Sign in to your own ChatGPT, or add an OpenAI API key,'
     : next === 'deepseek' ? 'Add a DeepSeek or OpenRouter API key'
+    : next === 'gemini' ? 'Sign in with Google, or add a Gemini API key,'
     : 'Add an API key (Anthropic, OpenAI, Gemini, xAI, OpenRouter or DeepSeek)';
   return `${name} needs a model plan of your own: this computer owner’s stays theirs. ${need} under Settings → Subscriptions to use it.`;
 }
@@ -220,6 +224,7 @@ const SHARED_CONFIG = {
   codex: process.env.CODEX_HOME ?? `${os.homedir()}/.codex`,
   claude: process.env.CLAUDE_CONFIG_DIR ?? `${os.homedir()}/.claude`,
   pi: process.env.PI_CODING_AGENT_DIR ?? `${os.homedir()}/.pi/agent`,
+  gemini: geminiDir(process.env.GEMINI_CLI_HOME || os.homedir()),
   claudeJson: `${os.homedir()}/.claude.json`,
 };
 /** What stays shared per tool: the sign-in, the model list, the skills. Everything else is per-bot. */
@@ -239,6 +244,8 @@ function sharedLinks(dirs: Record<string, string>): [to: string, from: string][]
     [`${dirs.PI_CODING_AGENT_DIR}/models-store.json`, `${SHARED_CONFIG.pi}/models-store.json`],
     [`${dirs.PI_CODING_AGENT_DIR}/settings.json`, `${SHARED_CONFIG.pi}/settings.json`],
     [`${dirs.PI_CODING_AGENT_DIR}/skills`, `${SHARED_CONFIG.pi}/skills`],
+    [geminiCredsFile(dirs.GEMINI_CLI_HOME), `${SHARED_CONFIG.gemini}/oauth_creds.json`],
+    [`${geminiDir(dirs.GEMINI_CLI_HOME)}/google_accounts.json`, `${SHARED_CONFIG.gemini}/google_accounts.json`],
     // Identity, not config: a bot that cannot see these cannot push or sign a commit, and it could
     // see them anyway when HOME was the server's own (the behaviour this replaces).
     [`${dirs.HOME}/.gitconfig`, `${os.homedir()}/.gitconfig`],
@@ -269,6 +276,8 @@ export function botEnvDirs(botId: string, account?: string | null): Record<strin
     CODEX_HOME: `${root}/codex`,
     CLAUDE_CONFIG_DIR: `${root}/claude`,
     PI_CODING_AGENT_DIR: `${root}/pi`,
+    // Gemini CLI keeps its folder at $GEMINI_CLI_HOME/.gemini.
+    GEMINI_CLI_HOME: `${root}/gemini`,
   };
   // A bot of an account that does not own the computer shares only skills and plugins: no sign-ins, keys or model
   // settings of the owner's, and GitHub is the account's own.
@@ -276,6 +285,7 @@ export function botEnvDirs(botId: string, account?: string | null): Record<strin
   try {
     for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(geminiDir(dirs.GEMINI_CLI_HOME), { recursive: true, mode: 0o700 });
     for (const [to, from] of sharedLinks(dirs)) {
       if (outside && !SHAREABLE.test(to)) {
         try { if (fs.lstatSync(to).isSymbolicLink()) fs.unlinkSync(to); } catch { /* not there */ }
@@ -289,7 +299,7 @@ export function botEnvDirs(botId: string, account?: string | null): Record<strin
   return dirs;
 }
 
-const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG'];
+const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG', 'GEMINI_CLI_HOME'];
 
 /**
  * Whose plans a harness process runs on: null for the computer's (its owner's bots, and the model lists read for
@@ -302,7 +312,9 @@ const accountOf = (botId: string, account?: string | null) => (account !== undef
  * for its owner's bots, the account's own for another account's, so nobody's bot runs on someone else's key.
  */
 function keyEnv(account: string | null, harness: HarnessId): Record<string, string> {
-  const subscribed = account ? { claude: signedIn(account, 'claude'), codex: signedIn(account, 'codex') } : { claude: true, codex: true };
+  const subscribed = account
+    ? { claude: signedIn(account, 'claude'), codex: signedIn(account, 'codex'), gemini: signedIn(account, 'gemini') }
+    : { claude: true, codex: true, gemini: fs.existsSync(`${SHARED_CONFIG.gemini}/oauth_creds.json`) };
   return harnessKeyEnv(account, harness, subscribed);
 }
 
@@ -327,8 +339,20 @@ function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, 
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
+  const dirs = botEnvDirs(botId, account);
+  if (harness === 'gemini') geminiAuthFor(dirs.GEMINI_CLI_HOME ?? out.GEMINI_CLI_HOME ?? process.env.GEMINI_CLI_HOME ?? os.homedir(), !!out.GEMINI_API_KEY);
   // Its windows and browser land on the bot's own screen.
-  return { ...out, ...botEnvDirs(botId, account), DISPLAY: displayFor(screenId), NO_COLOR: '1' };
+  return { ...out, ...dirs, DISPLAY: displayFor(screenId), NO_COLOR: '1' };
+}
+
+/**
+ * How the bot's Gemini CLI signs in: with Google only where a sign-in is really saved in its folder (with Google
+ * selected and none saved, Gemini CLI starts a sign-in of its own and would read the app's messages as the code),
+ * else with the key it was given, else neither (it then says a key is missing rather than hang).
+ */
+export function geminiAuthFor(home: string, hasKey: boolean) {
+  try { selectGeminiAuth(home, fs.existsSync(geminiCredsFile(home)) ? 'oauth-personal' : hasKey ? 'gemini-api-key' : null); }
+  catch { /* the turn reports what Gemini CLI says */ }
 }
 
 /**

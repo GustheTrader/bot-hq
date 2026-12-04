@@ -103,6 +103,7 @@
 .code-view__tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
 .code-view__tab { padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--color-text-secondary); white-space: nowrap; }
 .code-view__tab:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.code-view__tab--link { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .code-view__tab.is-active { background: var(--color-bg-active); color: var(--color-text-primary); }
 .code-view__actions { display: flex; gap: 4px; flex-shrink: 0; }
 .code-view__action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; color: var(--color-text-secondary); }

@@ -98,7 +98,7 @@ export interface RouterTest { ok: boolean; detail: string }
 
 /** An account's own model sign-in (server/src/user-models.ts). */
 export type ModelSignIn = {
-  provider: 'claude' | 'codex' | 'grok'; name: string; signedIn: boolean; plan: string | null;
+  provider: 'claude' | 'codex' | 'grok' | 'gemini'; name: string; signedIn: boolean; plan: string | null;
   pending: { state: 'waiting'; url: string; code: string | null; needsCode: boolean; startedAt: number } | { state: 'error'; error: string } | null;
 };
 
@@ -234,7 +234,7 @@ export const configApi = {
   /** `computer`: these are the computer's sign-ins (its owner's workspace); `manage`: this person may change them. */
   myModels: () => req<{ computer: boolean; manage: boolean; models: ModelSignIn[] }>('GET', '/me/models'),
   startMyModel: (p: ModelSignIn['provider']) => req<{ pending: ModelSignIn['pending'] }>('POST', `/me/models/${p}/start`),
-  finishClaude: (code: string) => req<{ models: ModelSignIn[] }>('POST', '/me/models/claude/finish', { code }),
+  finishMyModel: (p: 'claude' | 'gemini', code: string) => req<{ models: ModelSignIn[] }>('POST', `/me/models/${p}/finish`, { code }),
   cancelMyModel: (p: ModelSignIn['provider']) => req<{ ok: true }>('DELETE', `/me/models/${p}/start`),
   signOutMyModel: (p: ModelSignIn['provider']) => req<{ models: ModelSignIn[] }>('DELETE', `/me/models/${p}`),
   wake: () => req<{ computer: ComputerState }>('POST', '/computer/ensure'),
