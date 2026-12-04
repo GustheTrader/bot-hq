@@ -31,6 +31,7 @@ export const KEY_PROVIDERS: KeyProvider[] = [
   { id: 'gemini', name: 'Google Gemini', env: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], keyUrl: 'https://aistudio.google.com/apikey', note: 'Gemini models.' },
   { id: 'openrouter', name: 'OpenRouter', env: ['OPENROUTER_API_KEY'], keyUrl: 'https://openrouter.ai/keys', note: 'Many labs through one key.' },
   { id: 'deepseek', name: 'DeepSeek', env: ['DEEPSEEK_API_KEY'], keyUrl: 'https://platform.deepseek.com/api_keys', note: 'DeepSeek models.' },
+  { id: 'ollama-cloud', name: 'Ollama Cloud', env: ['OLLAMA_API_KEY'], keyUrl: 'https://ollama.com/settings/keys', note: 'Open models (DeepSeek, Qwen, Kimi…) on Ollama’s cloud. With FREE_PROVIDER=hq-free it also serves other accounts’ bots, such as the demo, through Bot HQ, so the key stays on the server.' },
   { id: 'opencode-zen', name: 'OpenCode Zen', env: ['OPENCODE_ZEN_API_KEY'], keyUrl: 'https://opencode.ai/auth', note: 'OpenCode’s model gateway.' },
   { id: CHEAPER, name: 'Cheaper Inference', env: ['CHEAPER_INFERENCE_API_KEY'], keyUrl: 'https://www.cheaperinference.com/', note: 'A marketplace that resells model capacity: what a bot sends passes through it. Also adds its tools, which ask before running.' },
 ];

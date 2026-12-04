@@ -8,6 +8,8 @@ import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
+import { freeLlm } from './free-llm.js';
+import { mcpToken } from './engine.js';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { createSession, destroySession, isOwnerKey, requireUser, screenTicket, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, clearPendingQuestion, describeCron, emitBot, getBot, getBotRow, getLive, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
@@ -214,6 +216,9 @@ api.get('/auth/link/:token', (c) => {
   createSession(c, l.userId);
   return c.redirect('/');
 });
+
+// The free model for other accounts' bots, through Bot HQ (free-llm.ts). The bot's own token, not a session.
+api.all('/free-llm/:botId/v1/*', (c) => freeLlm(c, mcpToken));
 
 api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true }); });
 

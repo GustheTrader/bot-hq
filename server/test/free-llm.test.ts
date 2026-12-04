@@ -1,0 +1,67 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+// A stand-in for Ollama Cloud that remembers what it was sent.
+let seen: { auth?: string; body?: any } = {};
+const fake = http.createServer((req, res) => {
+  let data = '';
+  req.on('data', (c) => (data += c));
+  req.on('end', () => {
+    seen = { auth: req.headers.authorization, body: JSON.parse(data || '{}') };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
+  });
+});
+await new Promise<void>((r) => fake.listen(0, '127.0.0.1', () => r()));
+after(() => fake.close());
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'free-llm-test-'));
+process.env.DB_PATH = path.join(tmp, 'test.db');
+process.env.PROVIDER_KEYS_FILE = path.join(tmp, 'provider-keys.json');
+process.env.XAI_API_KEY = 'test'; process.env.COMPOSIO_API_KEY = 'test'; process.env.SESSION_SECRET = 'test'; process.env.COMPUTER_PROVIDER = 'local';
+process.env.FREE_PROVIDER = 'hq-free';
+process.env.FREE_MODEL = 'deepseek-v4-pro:0813';
+process.env.OLLAMA_API_KEY = 'OWNEROLLAMAKEY';
+process.env.OLLAMA_CLOUD_URL = `http://127.0.0.1:${(fake.address() as any).port}/v1`;
+
+const { db, now } = await import('../src/db.js');
+(await import('../src/agent/subagents.js')).initSubagents();
+const { api } = await import('../src/routes.js');
+const { mcpToken } = await import('../src/engine.js');
+const { hqFreeEntry } = await import('../src/free-llm.js');
+const { freeModelConfig } = await import('../src/computer-owner.js');
+
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_demo', 'demo@example.com', 'Demo', now());
+db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('bot_doug', 'usr_demo', 'Doug', now(), now());
+
+const call = (token: string, body: object) => api.request('/free-llm/bot_doug/v1/chat/completions', {
+  method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+
+test('a bot’s own token gets the free model, with the owner’s key added on the server and the model held', async () => {
+  const r = await call(mcpToken('bot_doug'), { model: 'some-expensive-model', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as any).choices[0].message.content, 'ok');
+  assert.equal(seen.auth, 'Bearer OWNERCLOUDKEY'.replace('CLOUD', 'OLLAMA'), 'the owner’s key, added here');
+  assert.equal(seen.body.model, 'deepseek-v4-pro:0813', 'held to FREE_MODEL');
+});
+
+test('a wrong token, or another bot’s, is refused before anything is sent', async () => {
+  seen = {};
+  assert.equal((await call('nope', { messages: [] })).status, 401);
+  assert.equal((await call(mcpToken('bot_other'), { messages: [] })).status, 401);
+  assert.equal(seen.auth, undefined);
+});
+
+test('the bot’s settings name Bot HQ and its own token, never the key', () => {
+  const e = hqFreeEntry('bot_doug', mcpToken('bot_doug'));
+  assert.match(e.api, /\/api\/free-llm\/bot_doug\/v1$/);
+  assert.ok(!JSON.stringify(e).includes('OWNEROLLAMAKEY'));
+  const cfg: any = freeModelConfig({}, 'hq-free', 'deepseek-v4-pro:0813', e);
+  assert.deepEqual(cfg.model, { default: 'deepseek-v4-pro:0813', provider: 'hq-free' });
+  assert.equal(cfg.providers['hq-free'].api, e.api);
+});

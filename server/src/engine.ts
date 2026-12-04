@@ -12,6 +12,7 @@ import { profile } from './profile.js';
 import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
+import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { useAccountGithub } from './account-github.js';
 import { linkEngineSignIns, onSignInChange } from './user-models.js';
 
@@ -178,11 +179,19 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   const cfgFile = path.join(home, 'config.yaml');
   const fresh = !fs.existsSync(cfgFile);
   const cfg = fresh ? {} : readYaml(cfgFile);
+  const served = outside && env.freeProvider === HQ_FREE ? hqFreeEntry(botId, mcpToken(botId)) : undefined;
   if (fresh) {
     const primary = readYaml(path.join(env.hermesHome, 'config.yaml'));
-    if (outside) Object.assign(cfg, freeModelConfig(primary));
+    if (outside) Object.assign(cfg, freeModelConfig(primary, env.freeProvider, env.freeModel, served));
     else for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
     cfg.agent = { reasoning_effort: 'medium' };
+  } else if (served) {
+    // An outside bot made before the free model moved to Bot HQ moves to it too (its old free entry stays, unused).
+    cfg.providers = { ...(cfg.providers ?? {}), [HQ_FREE]: served };
+    cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
+  }
+  if (served && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {
+    db.prepare('UPDATE bots SET provider=?, model=? WHERE id=?').run(HQ_FREE, env.freeModel, botId);
   }
   cfg.platform_toolsets = { ...(cfg.platform_toolsets ?? {}), api_server: ['hermes-api-server', ...(display ? ['computer_use'] : [])] };
   cfg.terminal = { ...(cfg.terminal ?? {}), cwd };
