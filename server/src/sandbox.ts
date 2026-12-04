@@ -190,8 +190,8 @@ export function insideReal(dir: string, file: string): boolean {
  * home cannot set up its own Python environment ("No module named ruamel"), so the sandbox shows readable copies.
  */
 export function hermesInstallCopies(hermesHome: string): string[] {
-  const agent = path.join(hermesHome, 'hermes-agent');
-  return ['install-stamp.json', '.hermes-bootstrap-complete'].map((f) => path.join(agent, f));
+  const agent = path.posix.join(hermesHome, 'hermes-agent');
+  return ['install-stamp.json', '.hermes-bootstrap-complete'].map((f) => path.posix.join(agent, f));
 }
 
 /** Folders whose PATH entries are never shown to a sandboxed bot. */
