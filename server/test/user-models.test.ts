@@ -50,14 +50,14 @@ signIn.get('/:id', (c) => { createSession(c, c.req.param('id')); return c.text('
 const cookieFor = async (id: string) => (await signIn.request(`/${id}`)).headers.get('set-cookie')!.split(';')[0];
 
 test('a new account is signed in to none of its own plans, and none of the owner’s count', () => {
-  assert.deepEqual(M.status('usr_out').map((m) => [m.provider, m.signedIn, m.plan, m.pending]), [['claude', false, null, null], ['codex', false, null, null], ['grok', false, null, null]]);
+  assert.deepEqual(M.status('usr_out').map((m) => [m.provider, m.signedIn, m.plan, m.pending]), [['claude', false, null, null], ['codex', false, null, null], ['grok', false, null, null], ['gemini', false, null, null]]);
 });
 
 test('its own sign-ins are read from its own folder, plan names only', () => {
   write(M.signInFile('usr_out', 'claude'), { claudeAiOauth: { accessToken: 'MINE', subscriptionType: 'pro' } });
   write(M.signInFile('usr_out', 'codex'), { tokens: { access_token: 'MINE', id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } });
   write(M.signInFile('usr_out', 'grok'), { version: 1, credential_pool: { 'xai-oauth': [{ id: 'a' }] } });
-  assert.deepEqual(M.status('usr_out').map((m) => [m.provider, m.signedIn, m.plan]), [['claude', true, 'Pro'], ['codex', true, 'Plus'], ['grok', true, null]]);
+  assert.deepEqual(M.status('usr_out').map((m) => [m.provider, m.signedIn, m.plan]), [['claude', true, 'Pro'], ['codex', true, 'Plus'], ['grok', true, null], ['gemini', false, null]]);
   assert.doesNotMatch(JSON.stringify(M.status('usr_out')), /MINE/);
 });
 
@@ -94,7 +94,7 @@ test('the routes: an outside account sees its own sign-ins, not the computer’s
   const out = await cookieFor('usr_out'), owner = await cookieFor('usr_owner');
   const mine = (await (await api.request('/me/models', { headers: { cookie: out } })).json()) as any;
   assert.equal(mine.computer, false);
-  assert.deepEqual(mine.models.map((m: any) => m.provider), ['claude', 'codex', 'grok']);
+  assert.deepEqual(mine.models.map((m: any) => m.provider), ['claude', 'codex', 'grok', 'gemini']);
   const theirs = (await (await api.request('/me/models', { headers: { cookie: owner } })).json()) as any;
   assert.equal(theirs.computer, true);
   assert.equal(theirs.manage, true);
@@ -133,11 +133,11 @@ test('a sign-in change tells the engines, and disconnecting GitHub keeps the mod
   // All three signed in when GitHub goes: none of them may go with it.
   write(M.signInFile('usr_out', 'codex'), { tokens: { access_token: 'MINE4' } });
   write(M.signInFile('usr_out', 'grok'), { version: 1, credential_pool: { 'xai-oauth': [{ id: 'b' }] } });
-  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true]);
+  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true, false]);
   await G.disconnect('usr_out');
   assert.equal(fs.existsSync(G.ghDir('usr_out')), false, 'GitHub is gone');
   assert.equal(fs.existsSync(G.repoDir('usr_out')), false);
-  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true], 'Claude, ChatGPT and Grok all stay');
+  assert.deepEqual(M.MODEL_PROVIDERS.map((p) => M.signedIn('usr_out', p)), [true, true, true, false], 'Claude, ChatGPT and Grok all stay (no Google sign-in here)');
   G.setRunnerForTests(null);
 });
 
