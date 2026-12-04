@@ -98,7 +98,7 @@ test('the routes: an outside account sees its own sign-ins, not the computer’s
   const theirs = (await (await api.request('/me/models', { headers: { cookie: owner } })).json()) as any;
   assert.equal(theirs.computer, true);
   assert.equal(theirs.manage, true);
-  assert.deepEqual(theirs.models.map((m: any) => [m.provider, m.signedIn, m.plan]), [['claude', true, 'Max'], ['codex', true, null], ['grok', false, null]], 'the owner sees the computer’s own sign-ins');
+  assert.deepEqual(theirs.models.map((m: any) => [m.provider, m.signedIn, m.plan]), [['claude', true, 'Max'], ['codex', true, null], ['grok', false, null], ['gemini', false, null]], 'the owner sees the computer’s own sign-ins');
   const member = await cookieFor('usr_member');
   const seen = (await (await api.request('/me/models', { headers: { cookie: member } })).json()) as any;
   assert.equal(seen.computer, true);
