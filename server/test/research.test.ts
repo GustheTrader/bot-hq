@@ -97,8 +97,14 @@ test('citations to evidence that does not exist are removed and counted', () => 
 });
 
 test('a run goes plan → search → read → write → deliver, and a restart never repeats finished steps', async () => {
-  const calls = { plan: 0, papers: 0, web: 0, read: 0, page: 0, write: 0 };
+  const calls = { principles: 0, plan: 0, papers: 0, web: 0, read: 0, page: 0, write: 0 };
   runs.setResearchModelForTests(async (messages, opts) => {
+    if (opts?.json && messages[0]!.content.includes('first principles')) {
+      calls.principles++;
+      return JSON.stringify({ deconstruction: ['insulin', 'fasting'], assumptions_removed: [{ assumption: 'Skipping meals is always bad', why: 'habit, not physiology' }],
+        axioms: [{ statement: 'Lower intake lowers insulin', kind: 'empirical', evidence: ['E1'] }, { statement: 'Made-up fact', kind: 'empirical', evidence: ['E77'] }, { statement: 'Sensitivity is a ratio', kind: 'definitional' }],
+        reconstruction: 'From [A1] and [A3]…' });
+    }
     if (opts?.json) { calls.plan++; db.prepare("UPDATE research_runs SET status='paused'").run(); return JSON.stringify({ sub_questions: ['q1'], paper_queries: ['p1', 'p2'], web_queries: ['w1'] }); }
     calls.write++;
     return '## Answer\nFasting helps insulin [E1].\n## Key findings\n- Lower insulin [E1][E3]\n- Made up [E99]\n## Where the evidence disagrees or is weak\nSmall studies [E2].\n## Open questions\nLong term.';
@@ -135,6 +141,10 @@ test('a run goes plan → search → read → write → deliver, and a restart n
   assert.equal(d.run.status, 'done', JSON.stringify(d.steps));
   assert.equal(calls.plan, 1, 'the plan was not made again after the restart');
   assert.equal(calls.write, 1);
+  assert.equal(calls.principles, 1);
+  assert.match(d.report!, /## First principles \(audit trail\)/);
+  assert.match(d.report!, /A2\*\* Made-up fact _\(empirical, ⚠ unsupported/);
+  assert.equal((d.checks as any).unsupportedAxioms, 1);
   assert.equal(calls.papers, 3, 'p1 once, p2 twice (one blip, one retry)');
   assert.ok(d.report!.includes('[citation removed]'));
   assert.ok(d.report!.includes('## Sources'));
@@ -153,4 +163,14 @@ test('another account cannot read or start runs on someone else’s bot', () => 
   assert.throws(() => runs.startRun('usr_out', 'bot_lab', 'A long enough research question?'), /Bot not found/);
   const mine = runs.listRuns('usr_owner')[0]!;
   assert.equal(runs.runDetail('usr_out', mine.id), null);
+});
+
+test('first principles: an empirical axiom without real evidence is unsupported; logic needs none', () => {
+  const fp = runs.checkPrinciples({ axioms: [
+    { statement: 'a', kind: 'empirical', evidence: ['[E1]', 'E9'] },
+    { statement: 'b', kind: 'empirical', evidence: [] },
+    { statement: 'c', kind: 'logical' },
+  ] }, ['E1']);
+  assert.deepEqual(fp.axioms.map((a) => [a.id, a.status, a.evidence]), [['A1', 'supported', ['E1']], ['A2', 'unsupported', []], ['A3', 'reasoned', []]]);
+  assert.throws(() => runs.checkPrinciples({ axioms: [] }, []), /no axioms/);
 });
