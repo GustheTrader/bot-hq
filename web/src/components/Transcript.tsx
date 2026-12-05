@@ -3,7 +3,7 @@ import type { Bot, LiveState, MessageBody, Row, ToolCallBody } from '@shared/typ
 import { BotAvatar, BotAvatarFor } from '../avatar/BotAvatar';
 import { isWaitingForYou } from '../lib/phrases';
 import { clock, dividerLabel, duration } from '../lib/time';
-import { useStore } from '../store';
+import { displayName, useStore } from '../store';
 import { ThinkingBlock } from './ActivityLine';
 import { CardRow } from './cards/Cards';
 import { Icon } from './Icon';
@@ -60,12 +60,9 @@ function cornerClass(i: number, n: number) {
   return ' is-mid';
 }
 
-function botName(botId: string): string {
-  return useStore.getState().bots.find((b) => b.id === botId)?.name ?? 'a bot';
-}
-
 const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left' | 'right'; pos: string }) {
   const b = row.body as MessageBody;
+  const botLabel = useStore((s) => { const x = s.bots.find((y) => y.id === row.botId); return x ? displayName(x) : 'a bot'; });
   return (
     <>
     {b.author && side === 'right' && (pos === '' || pos === ' is-first') && <div className="bubble__author">{b.author}</div>}
@@ -84,7 +81,7 @@ const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left'
       </div>
       <span className="bubble__meta">
         <span className="bubble__time">{clock(row.createdAt)}</span>
-        {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? 'me' : (b.from?.name ?? botName(row.botId))} />}
+        {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? (b.author ?? 'me') : (b.from?.name ?? botLabel)} />}
       </span>
     </div>
     </>

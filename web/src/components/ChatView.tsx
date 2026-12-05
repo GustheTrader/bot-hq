@@ -68,17 +68,23 @@ export function ChatView() {
           <span className="share-anchor">
             <button type="button" className="share-btn" onClick={() => setShareMenu(!shareMenu)} aria-expanded={shareMenu}>Share</button>
             {shareMenu && (() => {
-              const text = conversationText(rows, displayName(bot));
               const name = `${bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-chat.md`;
-              const empty = () => flash('Nothing to share yet');
+              // The screen holds only the newest rows, so older pages are fetched first and the whole chat goes out.
+              const withText = (act: (text: string) => void | Promise<void>) => () => {
+                setShareMenu(false);
+                void wholeConversation(bot.id, rows)
+                  .then((all) => { const text = conversationText(all, displayName(bot)); return text ? act(text) : flash('Nothing to share yet'); })
+                  .catch((e) => flash(`Couldn’t load the conversation: ${(e as Error).message}`));
+              };
               return (
                 <Menu
                   align="right"
+                  ignoreAnchor
                   onClose={() => setShareMenu(false)}
                   items={[
-                    { label: 'Copy conversation', onSelect: () => { setShareMenu(false); if (!text) return empty(); void copyText(text).then((ok) => flash(ok ? 'Conversation copied' : 'Couldn’t copy')); } },
-                    { label: 'Download as Markdown', onSelect: () => { setShareMenu(false); if (!text) return empty(); downloadText(text, name); } },
-                    ...(canShareNatively() ? [{ label: 'Share…', hint: 'Mail, messages, other apps', onSelect: () => { setShareMenu(false); if (!text) return empty(); void shareNatively(`Chat with ${bot.name}`, text); } }] : []),
+                    { label: 'Copy conversation', onSelect: withText(async (text) => flash((await copyText(text)) ? 'Conversation copied' : 'Couldn’t copy')) },
+                    { label: 'Download as Markdown', onSelect: withText((text) => downloadText(text, name)) },
+                    ...(canShareNatively() ? [{ label: 'Share…', hint: 'Mail, messages, other apps', onSelect: withText(async (text) => { if ((await shareNatively(`Chat with ${bot.name}`, text)) === 'failed') flash('Couldn’t share'); }) }] : []),
                   ]}
                 />
               );
@@ -90,6 +96,19 @@ export function ChatView() {
       {openCodeBot && <OpenCodeModal key={openCodeBot.id} bot={openCodeBot} onClose={() => setOpenCodeBot(null)} />}
     </main>
   );
+}
+
+/** Every row of the current conversation: the loaded ones plus older pages, oldest first (up to 20,000 rows). */
+async function wholeConversation(botId: string, loaded: import('@shared/types').Row[]): Promise<import('@shared/types').Row[]> {
+  const bySeq = new Map(loaded.map((r) => [r.seq, r]));
+  let before = loaded.length ? loaded[0]!.seq : Number.MAX_SAFE_INTEGER;
+  for (let page = 0; page < 40 && before > 1; page++) {
+    const { rows } = await api.rowsBefore(botId, before);
+    if (!rows.length) break;
+    for (const r of rows) if (!bySeq.has(r.seq)) bySeq.set(r.seq, r);
+    before = Math.min(...rows.map((r) => r.seq));
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
 /** The conversation as Markdown: who said what, messages only (steps and cards left out). */

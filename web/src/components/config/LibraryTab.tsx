@@ -17,6 +17,8 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const botId = useRef(bot.id);
+  botId.current = bot.id;
 
   const load = useCallback(async (wake = false) => {
     setLoading(true); setError(null);
@@ -43,9 +45,15 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   const upload = async (picked: FileList | null) => {
     const files = Array.from(picked ?? []);
     if (!files.length) return;
+    const target = bot.id;
     setUploading(true); setError(null);
-    try { await configApi.uploadFiles(bot.id, files); setPath('uploads'); await load(); }
-    catch (e) { setError(`Upload failed: ${(e as Error).message}`); }
+    try {
+      await configApi.uploadFiles(target, files);
+      if (botId.current !== target) return; // another bot is open now: leave its listing alone
+      // Already in uploads/: reload it. Otherwise moving there makes the listing load the new folder by itself.
+      if (path === 'uploads') await load(); else setPath('uploads');
+    }
+    catch (e) { if (botId.current === target) setError(`Upload failed: ${(e as Error).message}`); }
     finally { setUploading(false); if (fileRef.current) fileRef.current.value = ''; }
   };
 

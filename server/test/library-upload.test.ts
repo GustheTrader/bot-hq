@@ -70,3 +70,19 @@ test('a link planted in the Library is never followed', async () => {
   assert.deepEqual(((await r.json()) as any).saved, ['uploads/secret (2).txt']);
   assert.equal(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8'), 'keep');
 });
+
+test('a bad name anywhere in a batch saves nothing', async () => {
+  const before = fs.readdirSync(path.join(lib, 'uploads')).length;
+  const r = await upload('usr_a', [{ name: 'fine.txt', body: 'a' }, { name: '..', body: 'b' }]);
+  assert.equal(r.status, 400);
+  assert.equal(fs.readdirSync(path.join(lib, 'uploads')).length, before);
+});
+
+test('a body larger than a whole batch may be is refused before it is read', async () => {
+  const r = await configApi.request('/bots/bot_a/files/upload', {
+    method: 'POST',
+    headers: { cookie: await cookieFor('usr_a'), 'content-length': String(300 * 1024 * 1024), 'content-type': 'multipart/form-data; boundary=x' },
+    body: '--x--',
+  });
+  assert.equal(r.status, 413);
+});

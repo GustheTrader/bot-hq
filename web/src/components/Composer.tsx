@@ -21,6 +21,8 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const setModal = useStore((s) => s.setModal);
+  const botId = useRef(bot.id);
+  botId.current = bot.id;
 
   // Per-bot drafts.
   useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
@@ -82,14 +84,17 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const upload = async (list: FileList | File[] | null) => {
     const files = Array.from(list ?? []);
     if (!files.length || uploading) return;
+    const target = bot.id;
     setUploading(true); setError(null);
     try {
-      const { saved } = await configApi.uploadFiles(bot.id, files);
+      const { saved } = await configApi.uploadFiles(target, files);
       const line = saved.length === 1 ? `I uploaded a file to your Library: ${saved[0]}` : `I uploaded files to your Library:\n${saved.map((p) => `- ${p}`).join('\n')}`;
-      setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${line}` : `${line}\n\n`));
-      requestAnimationFrame(() => ref.current?.focus());
+      const add = (cur: string) => (cur.trim() ? `${cur.trimEnd()}\n\n${line}` : `${line}\n\n`);
+      // Another bot may be open by now: the note then goes into the draft of the bot that got the files.
+      if (botId.current === target) { setText(add); requestAnimationFrame(() => ref.current?.focus()); }
+      else drafts.set(target, add(drafts.get(target) ?? ''));
     } catch (e) {
-      setError(`Upload failed: ${(e as Error).message}`);
+      if (botId.current === target) setError(`Upload failed: ${(e as Error).message}`);
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -119,7 +124,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
                 placement="above"
                 onClose={() => setMenu(false)}
                 items={[
-                  { label: uploading ? 'Uploading…' : 'Upload files', hint: 'Up to 10 files, 25 MB each', onSelect: () => { setMenu(false); fileRef.current?.click(); } },
+                  { label: uploading ? 'Uploading…' : 'Upload files', hint: uploading ? 'Wait for this upload to finish' : 'Up to 10 files, 25 MB each', onSelect: () => { setMenu(false); if (!uploading) fileRef.current?.click(); } },
                   { label: 'New conversation', onSelect: fresh },
                   { label: 'Connect apps', onSelect: () => setModal('apps') },
                 ]}

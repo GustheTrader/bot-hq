@@ -2,14 +2,10 @@
 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
-  try {
-    const t = document.createElement('textarea');
-    t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
-    document.body.appendChild(t); t.select();
-    const ok = document.execCommand('copy');
-    t.remove();
-    return ok;
-  } catch { return false; }
+  const field = document.createElement('textarea');
+  field.value = text; field.setAttribute('readonly', ''); field.style.position = 'fixed'; field.style.opacity = '0';
+  document.body.appendChild(field); field.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { field.remove(); }
 }
 
 /** A file name from the first words of the text. */
@@ -30,6 +26,8 @@ export function downloadText(text: string, name: string): void {
 /** The device's own share sheet (mail, messages, other apps), where the browser has one. */
 export const canShareNatively = () => typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
-export async function shareNatively(title: string, text: string): Promise<boolean> {
-  try { await navigator.share({ title, text }); return true; } catch { return false; }
+/** 'cancelled' when the person closed the share sheet (nothing to report), 'failed' for a real error. */
+export async function shareNatively(title: string, text: string): Promise<'shared' | 'cancelled' | 'failed'> {
+  try { await navigator.share({ title, text }); return 'shared'; }
+  catch (e) { return (e as Error)?.name === 'AbortError' ? 'cancelled' : 'failed'; }
 }
