@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bot, LibraryFile } from '@shared/types';
 import { configApi, type LibraryListing } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
@@ -15,6 +15,8 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   const [loading, setLoading] = useState(false);
   const [busyFile, setBusyFile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async (wake = false) => {
     setLoading(true); setError(null);
@@ -38,6 +40,15 @@ export function LibraryTab({ bot }: { bot: Bot }) {
     finally { setBusyFile(null); }
   };
 
+  const upload = async (picked: FileList | null) => {
+    const files = Array.from(picked ?? []);
+    if (!files.length) return;
+    setUploading(true); setError(null);
+    try { await configApi.uploadFiles(bot.id, files); setPath('uploads'); await load(); }
+    catch (e) { setError(`Upload failed: ${(e as Error).message}`); }
+    finally { setUploading(false); if (fileRef.current) fileRef.current.value = ''; }
+  };
+
   const crumbs = path ? path.split('/') : [];
 
   return (
@@ -57,6 +68,10 @@ export function LibraryTab({ bot }: { bot: Bot }) {
               </>
             ) : 'Files'}
           </span>
+          <input ref={fileRef} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} aria-label="Upload files to the Library" />
+          <button type="button" className="link-btn link-btn--small" onClick={() => fileRef.current?.click()} disabled={uploading} title="Upload files to uploads/">
+            {uploading ? 'Uploading…' : 'Upload'}
+          </button>
           <button type="button" className="link-btn link-btn--small" onClick={() => load()} disabled={loading} aria-label="Refresh files" title="Refresh">
             <Icon name="refresh" size={12} opacity={0.7} style={loading ? { animation: 'cfg-spin 0.8s linear infinite' } : undefined} />
           </button>

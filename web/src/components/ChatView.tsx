@@ -7,6 +7,7 @@ import { useConfigUI } from '../configStore';
 import { Composer } from './Composer';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
+import { canShareNatively, copyText, downloadText, shareNatively } from '../lib/share';
 import { Transcript } from './Transcript';
 import { VoiceCallBar } from './VoiceCallBar';
 import { OpenCodeModal } from './modals/OpenCodeModal';
@@ -19,6 +20,7 @@ export function ChatView() {
   const set = useStore((s) => s.set);
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [shareMenu, setShareMenu] = useState(false);
   const [openCodeBot, setOpenCodeBot] = useState<NonNullable<typeof bot> | null>(null);
   const rows = useMemo(() => sortedRows(transcript), [transcript]);
 
@@ -63,11 +65,41 @@ export function ChatView() {
               <Icon name="sidebar" opacity={0.66} style={{ transform: 'scaleX(-1)' }} />
             </button>
           )}
-          <button type="button" className="share-btn" onClick={() => flash('Sharing isn’t available in GnoesisBots yet')}>Share</button>
+          <span className="share-anchor">
+            <button type="button" className="share-btn" onClick={() => setShareMenu(!shareMenu)} aria-expanded={shareMenu}>Share</button>
+            {shareMenu && (() => {
+              const text = conversationText(rows, displayName(bot));
+              const name = `${bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-chat.md`;
+              const empty = () => flash('Nothing to share yet');
+              return (
+                <Menu
+                  align="right"
+                  onClose={() => setShareMenu(false)}
+                  items={[
+                    { label: 'Copy conversation', onSelect: () => { setShareMenu(false); if (!text) return empty(); void copyText(text).then((ok) => flash(ok ? 'Conversation copied' : 'Couldn’t copy')); } },
+                    { label: 'Download as Markdown', onSelect: () => { setShareMenu(false); if (!text) return empty(); downloadText(text, name); } },
+                    ...(canShareNatively() ? [{ label: 'Share…', hint: 'Mail, messages, other apps', onSelect: () => { setShareMenu(false); if (!text) return empty(); void shareNatively(`Chat with ${bot.name}`, text); } }] : []),
+                  ]}
+                />
+              );
+            })()}
+          </span>
         </div>
       </header>
       {toast && <div className="toast" role="status">{toast}</div>}
       {openCodeBot && <OpenCodeModal key={openCodeBot.id} bot={openCodeBot} onClose={() => setOpenCodeBot(null)} />}
     </main>
   );
+}
+
+/** The conversation as Markdown: who said what, messages only (steps and cards left out). */
+export function conversationText(rows: import('@shared/types').Row[], botName: string): string {
+  const parts: string[] = [];
+  for (const r of rows) {
+    const b = r.body as any;
+    if (b.type !== 'message' || !b.text || b.streaming) continue;
+    const who = b.role === 'user' ? (b.from?.name ?? b.author ?? 'Me') : (b.from?.name ?? botName);
+    parts.push(`**${who}** (${new Date(r.createdAt).toLocaleString()}):\n\n${b.text}`);
+  }
+  return parts.length ? `# Chat with ${botName}\n\n${parts.join('\n\n---\n\n')}\n` : '';
 }

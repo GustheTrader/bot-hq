@@ -222,6 +222,18 @@ export const configApi = {
 
   files: (botId: string, path = '', wake = false) => req<LibraryListing>('GET', `/bots/${botId}/files?path=${encodeURIComponent(path)}${wake ? '&wake=1' : ''}`),
   downloadFile: (botId: string, path: string) => req<{ url: string }>('POST', `/bots/${botId}/files/download`, { path }),
+  /** Files into the bot's Library, under uploads/; returns the Library paths they were saved as. */
+  uploadFiles: async (botId: string, files: File[]): Promise<{ saved: string[] }> => {
+    const form = new FormData();
+    for (const f of files) form.append('file', f, f.name);
+    const res = await fetch(`/api/bots/${botId}/files/upload`, { method: 'POST', credentials: 'include', body: form });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* not json */ }
+      throw new ApiError(res.status, msg);
+    }
+    return res.json() as Promise<{ saved: string[] }>;
+  },
 
   computerDetails: () => req<ComputerDetails>('GET', '/computer/details'),
   modelsRouter: () => req<RouterInfo>('GET', '/computer/models-router'),

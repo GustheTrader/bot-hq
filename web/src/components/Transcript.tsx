@@ -9,6 +9,7 @@ import { CardRow } from './cards/Cards';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 import { showFileOnComputer } from '../lib/showFile';
+import { MessageActions } from './MessageActions';
 
 type Item =
   | { kind: 'divider'; key: string; ts: number }
@@ -59,6 +60,10 @@ function cornerClass(i: number, n: number) {
   return ' is-mid';
 }
 
+function botName(botId: string): string {
+  return useStore.getState().bots.find((b) => b.id === botId)?.name ?? 'a bot';
+}
+
 const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left' | 'right'; pos: string }) {
   const b = row.body as MessageBody;
   return (
@@ -77,7 +82,10 @@ const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left'
           </div>
         )}
       </div>
-      <span className="bubble__time">{clock(row.createdAt)}</span>
+      <span className="bubble__meta">
+        <span className="bubble__time">{clock(row.createdAt)}</span>
+        {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? 'me' : (b.from?.name ?? botName(row.botId))} />}
+      </span>
     </div>
     </>
   );

@@ -16,13 +16,14 @@ import { activeSkillIds, MAX_ACTIVE_SKILLS, setSkillActive } from './bot-skills.
 import { SkillError } from './skill-library.js';
 import { orgo } from './orgo.js';
 import { openTerminal } from './desk.js';
-import { engineHome, engineInfo, engineKind, forgetEngineOptions, restartEngine, stopOwnScreen } from './engine.js';
+import { engineHome, engineInfo, engineKind, engineSandboxed, forgetEngineOptions, restartEngine, stopOwnScreen } from './engine.js';
 import { listMemories } from './engine-memory.js';
 import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine-login.js';
 import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { HQ_FREE } from './free-llm.js';
+import { sandboxUid } from './sandbox.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
@@ -383,6 +384,78 @@ configApi.post('/bots/:id/files/download', async (c) => {
     return c.json({ url });
   } catch (e: any) {
     return c.json({ error: String(e?.message ?? e).slice(0, 300) }, 502);
+  }
+});
+
+/** A file name safe to save in a Library: its last part only, no control characters, no leading dots. */
+export function uploadName(raw: string): string | null {
+  const base = raw.split(/[\\/]/).pop() ?? '';
+  const name = base.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 180);
+  return name && name !== '.' && name !== '..' ? name : null;
+}
+
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_UPLOAD_FILES = 10;
+
+/**
+ * Upload files into the bot's Library, under uploads/. The bot (sandboxed or not) can write its own Library, so a
+ * name it planted there is never followed: the folder must be a real folder inside the Library, and each file is
+ * created new (O_EXCL | O_NOFOLLOW), with " (2)", " (3)"… added when the name is taken.
+ */
+configApi.post('/bots/:id/files/upload', async (c) => {
+  const user = c.get('user');
+  const b = ownBot(user.id, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  const form = await c.req.parseBody({ all: true }).catch(() => null);
+  if (!form) return c.json({ error: 'expected a form with files' }, 400);
+  const raw = form['file'];
+  const files = (Array.isArray(raw) ? raw : [raw]).filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f);
+  if (!files.length) return c.json({ error: 'no files' }, 400);
+  if (files.length > MAX_UPLOAD_FILES) return c.json({ error: `Up to ${MAX_UPLOAD_FILES} files at a time.` }, 400);
+  for (const f of files) if (f.size > MAX_UPLOAD_BYTES) return c.json({ error: `${f.name} is over 25 MB.` }, 413);
+  const root = `${LIB_ROOT}/${b.id}`;
+  const saved: string[] = [];
+  try {
+    if (!box.local) {
+      if (perAccountBoxes()) await ensureComputer(user.id);
+      const mine = boxFor(user.id);
+      for (const f of files) {
+        const name = uploadName(f.name);
+        if (!name) return c.json({ error: 'bad file name' }, 400);
+        await mine.writeFile(`${root}/uploads/${name}`, Buffer.from(await f.arrayBuffer()));
+        saved.push(`uploads/${name}`);
+      }
+      return c.json({ saved });
+    }
+    fs.mkdirSync(root, { recursive: true });
+    const dir = `${root}/uploads`;
+    try { fs.mkdirSync(dir); } catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
+    const st = fs.lstatSync(dir);
+    const realRoot = fs.realpathSync(root);
+    if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== `${realRoot}/uploads`) {
+      return c.json({ error: 'The Library’s uploads folder is not a plain folder.' }, 409);
+    }
+    const uid = engineSandboxed(b.id) ? sandboxUid(b.user_id) : null;
+    if (uid !== null) fs.chownSync(dir, uid, uid);
+    for (const f of files) {
+      const name = uploadName(f.name);
+      if (!name) return c.json({ error: 'bad file name' }, 400);
+      const buf = Buffer.from(await f.arrayBuffer());
+      const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+      let fd: number | null = null;
+      let chosen = name;
+      for (let n = 1; n < 100 && fd === null; n++) {
+        chosen = n === 1 ? name : `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
+        try { fd = fs.openSync(`${dir}/${chosen}`, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644); }
+        catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
+      }
+      if (fd === null) return c.json({ error: `Too many files named ${name}.` }, 409);
+      try { fs.writeSync(fd, buf); if (uid !== null) fs.fchownSync(fd, uid, uid); } finally { fs.closeSync(fd); }
+      saved.push(`uploads/${chosen}`);
+    }
+    return c.json({ saved });
+  } catch (e: any) {
+    return c.json({ error: clientBoxError(e, 'that upload') }, 502);
   }
 });
 
