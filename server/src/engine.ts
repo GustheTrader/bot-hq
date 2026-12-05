@@ -204,8 +204,9 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     else for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
     cfg.agent = { reasoning_effort: 'medium' };
   } else if (served) {
-    // An outside bot made before the free model moved to Bot HQ moves to it too (its old free entry stays, unused).
-    cfg.providers = { ...(cfg.providers ?? {}), [HQ_FREE]: served };
+    // An outside bot made before the free model moved to Bot HQ moves to it too. Its older entries (copied from the
+    // owner's settings) are dropped: their keys are out of its sandbox's reach, so they only showed as choices that fail.
+    cfg.providers = { [HQ_FREE]: served };
     cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
   }
   if (served && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {

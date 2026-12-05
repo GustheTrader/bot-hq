@@ -22,6 +22,7 @@ import { cancelClaudeLogin, finishClaudeLogin, startClaudeLogin } from './engine
 import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
+import { HQ_FREE } from './free-llm.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
@@ -200,6 +201,10 @@ configApi.patch('/bots/:id/engine', async (c) => {
   const p = await c.req.json<{ provider?: string | null; model?: string | null }>().catch(() => ({} as { provider?: string | null; model?: string | null }));
   const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
   const provider = p.provider !== undefined ? clean(p.provider) : b.provider ?? null;
+  // Another account's bots use the free model through Bot HQ (free-llm.ts): no other provider is open to them.
+  if (p.provider !== undefined && provider && provider !== HQ_FREE && env.freeProvider === HQ_FREE && !workspaceOwnsComputer(b.user_id)) {
+    return c.json({ error: 'Bots of this account use the free model.' }, 409);
+  }
   // A model belongs to its provider: a new provider without a model of its own goes to that provider's default.
   const model = p.model !== undefined ? clean(p.model) : provider !== (b.provider ?? null) ? null : b.model ?? null;
   db.prepare('UPDATE bots SET provider=?, model=?, updated_at=? WHERE id=?').run(provider, model, now(), b.id);
