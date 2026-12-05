@@ -11,7 +11,7 @@ import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
 import { accountSignInDirs, linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
 import { accountGhDir } from './account-github.js';
-import { botHqPaths, botNet, chownTree, engineJailSpec, jailCommand, jailXDir, removeEscapingLinks, sandboxUid, type JailSpec } from './sandbox.js';
+import { botHqPaths, botNet, chownTree, engineJailSpec, jailCommand, jailXDir, removeEscapingLinks, type JailSpec } from './sandbox.js';
 import { accountSandboxed } from './screen-jail.js';
 import { cdpPortFor } from './desk.js';
 import { jailCommon } from './engine.js';
@@ -415,28 +415,27 @@ export const JAIL_REFUSED = (name: string) => `${name} cannot run in the sandbox
  */
 function harnessJail(botId: string, cwd: string, screenId: string | null, who: string | null): JailSpec | null {
   if (!who || !accountSandboxed(who)) return null;
-  const uid = sandboxUid(who);
   const root = BOT_HOME_MODE === 'shared' ? null : `${HOME_ROOT}/${botId}`;
   const account = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
   const mine = [cwd, ...(root ? [root] : []), ...account];
-  // Bot HQ (root) writes into these next (sign-in links, Pi's settings): no link of the bot's may lead it elsewhere.
   const shared = [SHARED_CONFIG.codex, SHARED_CONFIG.claude, SHARED_CONFIG.pi].flatMap((d) => [`${d}/skills`, `${d}/plugins`]).filter((d) => fs.existsSync(d));
+  // Bot HQ (root) writes into these next (sign-in links, Pi's settings): no link of the bot's may lead it elsewhere.
   for (const p of [cwd, ...(root ? [root] : [])]) removeEscapingLinks(p, [...mine, ...shared]);
   const common = jailCommon();
   const display = screenId ? jailXDir(displayFor(screenId)) : null;
   return engineJailSpec({
-      userId: who,
-      home: root ?? cwd,
-      cwd,
-      accountPaths: account,
-      programs: [fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url))],
-      pathEnv: common.pathEnv,
-      privateRoots: common.privateRoots,
-      display: !!display,
-      xDir: display,
-      extraRo: [...shared, ...common.extraRo],
-      extraHide: common.extraHide,
-      net: botNet({ hqUrl: env.mcpBaseUrl, hqPaths: botHqPaths(botId), cdpPort: screenId && display ? cdpPortFor(screenId) : null, blocked: common.blocked }),
+    userId: who,
+    home: root ?? cwd,
+    cwd,
+    accountPaths: account,
+    programs: [fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url))],
+    pathEnv: common.pathEnv,
+    privateRoots: common.privateRoots,
+    display: !!display,
+    xDir: display,
+    extraRo: [...shared, ...common.extraRo],
+    extraHide: common.extraHide,
+    net: botNet({ hqUrl: env.mcpBaseUrl, hqPaths: botHqPaths(botId), cdpPort: screenId && display ? cdpPortFor(screenId) : null, blocked: common.blocked }),
   });
 }
 
