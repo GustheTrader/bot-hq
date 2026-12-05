@@ -498,7 +498,8 @@ async function startGateway(botId: string): Promise<void> {
     if (gatewayPid(botId)) await stopGateway(botId);
     const own = [home, libDir, ...accountPaths(b.user_id)];
     for (const p of own) {
-      const gone = await removeEscapingLinks(p, own);
+      // Hermes' Python environment (most of a home's files) is left out: Bot HQ never reads or writes in it.
+      const gone = await removeEscapingLinks(p, own, [path.join(home, 'installs')]);
       if (gone.length) console.warn(`[engine] ${b.name}: removed ${gone.length} link(s) leading out of its sandbox`);
     }
   }
@@ -518,7 +519,7 @@ async function startGateway(botId: string): Promise<void> {
     await ensureHermesEnvironment(botId, home);
     const uid = sandboxUid(b.user_id);
     const mine = [home, libDir, ...accountPaths(b.user_id)].filter((p) => fs.existsSync(p));
-    for (const p of mine) await chownTree(p, uid, uid);
+    for (const p of mine) await chownTree(p, uid, uid, [path.join(home, 'installs'), path.join(home, 'cache')]);
     const xDir = display ? jailXDir(display) : null;
     const common = jailCommon();
     const spec = engineJailSpec({
