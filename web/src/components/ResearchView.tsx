@@ -2,12 +2,53 @@ import { useCallback, useEffect, useState } from 'react';
 import { researchApi, type ResearchRun, type ResearchStatus, type RunDetail } from '../lib/researchApi';
 import { displayName, useStore } from '../store';
 import { Markdown } from './Markdown';
+import { RsiPanel } from './RsiPanel';
 import { relativeShort } from '../lib/time';
 import '../styles/config.css';
 import '../styles/research.css';
 
-const STATUS_TEXT: Record<ResearchRun['status'], string> = { queued: 'Queued', running: 'Running', paused: 'Paused', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
-const pillClass = (s: ResearchRun['status']) => (s === 'running' || s === 'queued' ? 'is-working' : s === 'failed' ? 'is-needs' : '');
+const STATUS_TEXT: Record<ResearchRun['status'], string> = { queued: 'Queued', running: 'Running', waiting: 'Needs you', paused: 'Paused', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
+const pillClass = (s: ResearchRun['status']) => (s === 'running' || s === 'queued' ? 'is-working' : s === 'failed' || s === 'waiting' ? 'is-needs' : '');
+const TIME_LIMITS = [{ v: 0, t: 'No limit' }, { v: 30, t: '30 min' }, { v: 120, t: '2 hours' }, { v: 480, t: '8 hours' }, { v: 1440, t: '1 day' }, { v: 4320, t: '3 days' }];
+const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+const timeLeft = (at: number) => { const m = Math.max(0, Math.round((at - Date.now()) / 60_000)); return m >= 120 ? `${Math.round(m / 60)}h` : `${m}m`; };
+const lines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean);
+
+/** A run waiting on a person: approve (or edit) its plan, or give it more budget. */
+function WaitingPanel({ detail, onDone, onError }: { detail: RunDetail; onDone: () => void; onError: (m: string) => void }) {
+  const { run, plan } = detail;
+  const [papers, setPapers] = useState((plan?.paper_queries ?? []).join('\n'));
+  const [web, setWeb] = useState((plan?.web_queries ?? []).join('\n'));
+  const [busy, setBusy] = useState(false);
+  const go = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await f(); onDone(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+  };
+  if (run.waiting === 'plan') {
+    return (
+      <div className="research-wait">
+        <strong>Approve the plan</strong>
+        {plan?.sub_questions?.length ? <ul className="research-wait__subq">{plan.sub_questions.map((q) => <li key={q}>{q}</li>)}</ul> : null}
+        <label>Paper searches, one per line<textarea rows={4} value={papers} onChange={(e) => setPapers(e.target.value)} /></label>
+        <label>Web searches, one per line<textarea rows={2} value={web} onChange={(e) => setWeb(e.target.value)} /></label>
+        <div className="research-wait__row">
+          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void go(() => researchApi.approve(run.id, { paper_queries: lines(papers), web_queries: lines(web) }))}>Approve and search</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="research-wait">
+      <strong>Out of budget</strong>
+      <div className="research-wait__row">
+        <button type="button" className="btn" disabled={busy} onClick={() => void go(() => researchApi.extend(run.id, { tokens: 200_000 }))}>+200k tokens</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void go(() => researchApi.extend(run.id, { calls: 20 }))}>+20 calls</button>
+        {run.deadline_at && <button type="button" className="btn" disabled={busy} onClick={() => void go(() => researchApi.extend(run.id, { minutes: 60 }))}>+1 hour</button>}
+        <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void go(() => researchApi.act(run.id, 'finish'))}>Write the report now</button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Research Lab: deep research runs that plan, search papers (Consensus, Firecrawl Research Index) and the web, read
@@ -23,6 +64,9 @@ export function ResearchView() {
   const [question, setQuestion] = useState('');
   const [botId, setBotId] = useState<string>('');
   const [budget, setBudget] = useState(30);
+  const [rounds, setRounds] = useState(1);
+  const [minutes, setMinutes] = useState(0);
+  const [approvePlan, setApprovePlan] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,12 +95,12 @@ export function ResearchView() {
     if (!question.trim() || !botId) return;
     setBusy(true); setError(null);
     try {
-      const { run } = await researchApi.start(botId, question.trim(), budget);
+      const { run } = await researchApi.start(botId, question.trim(), { budget, rounds, minutes: minutes || undefined, approvePlan });
       setQuestion(''); setOpenId(run.id); await loadRuns();
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
-  const act = async (id: string, action: 'cancel' | 'pause' | 'resume') => {
+  const act = async (id: string, action: 'cancel' | 'pause' | 'resume' | 'finish') => {
     setError(null);
     try { await researchApi.act(id, action); await loadRuns(); if (openId === id) setDetail(await researchApi.run(id)); }
     catch (e) { setError((e as Error).message); }
@@ -94,9 +138,12 @@ export function ResearchView() {
             <div className="research-new__row">
               <label>Bot <select value={botId} onChange={(e) => setBotId(e.target.value)}>{bots.map((b) => <option key={b.id} value={b.id}>{displayName(b)}</option>)}</select></label>
               <label title="Most paper, web and reading calls this run may make">Budget <input type="number" min={5} max={200} value={budget} onChange={(e) => setBudget(Number(e.target.value) || 30)} /> calls</label>
+              <label title="Each extra round searches again for what the last one left open">Rounds <select value={rounds} onChange={(e) => setRounds(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+              <label title="When it passes, the run stops searching and writes up what it has">Time <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{TIME_LIMITS.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</select></label>
+              <label className="research-new__check"><input type="checkbox" checked={approvePlan} onChange={(e) => setApprovePlan(e.target.checked)} /> Approve plan first</label>
               <button type="button" className="btn btn--primary" onClick={() => void start()} disabled={busy || question.trim().length < 8 || !botId}>{busy ? 'Starting…' : 'Start research'}</button>
             </div>
-            <p className="research-new__hint">The report is saved to the bot’s Library under research/ and handed to you as a card in Review. Runs keep going after a restart.</p>
+            <p className="research-new__hint">The report is saved to the bot’s Library under research/ and handed to you as a card in Review. Runs keep going after a restart, for as long as their budget and time allow.</p>
           </section>
           {error && <div className="research-view__error" role="alert">{error}</div>}
 
@@ -110,7 +157,7 @@ export function ResearchView() {
                       <span className="research-runs__q">{r.question}</span>
                       <span className="research-runs__meta">
                         <span className={`hq-view__pill ${pillClass(r.status)}`}>{STATUS_TEXT[r.status]}</span>
-                        <span>{r.used_calls}/{r.budget_calls} calls · {relativeShort(r.created_at)}</span>
+                        <span>{r.used_calls}/{r.budget_calls} calls · {kTokens(r.used_tokens)} tokens{r.max_rounds > 1 ? ` · round ${r.round}/${r.max_rounds}` : ''} · {relativeShort(r.created_at)}</span>
                       </span>
                     </button>
                   </li>
@@ -126,16 +173,24 @@ export function ResearchView() {
                 <span className="research-detail__actions">
                   {(run.status === 'queued' || run.status === 'running') && <button type="button" className="link-btn" onClick={() => void act(run.id, 'pause')}>Pause</button>}
                   {(run.status === 'paused' || run.status === 'failed') && <button type="button" className="link-btn" onClick={() => void act(run.id, 'resume')}>{run.status === 'failed' ? 'Retry' : 'Resume'}</button>}
-                  {(run.status === 'queued' || run.status === 'running' || run.status === 'paused') && <button type="button" className="link-btn" onClick={() => void act(run.id, 'cancel')}>Cancel</button>}
+                  {(run.status === 'queued' || run.status === 'running') && detail.steps.some((s) => s.kind === 'read') && !detail.steps.some((s) => s.kind === 'principles') && <button type="button" className="link-btn" onClick={() => void act(run.id, 'finish')}>Write it now</button>}
+                  {(run.status === 'queued' || run.status === 'running' || run.status === 'paused' || run.status === 'waiting') && <button type="button" className="link-btn" onClick={() => void act(run.id, 'cancel')}>Cancel</button>}
                 </span>
               </div>
-              {run.error && <div className="research-view__error">{run.error}</div>}
+              {run.error && <div className={run.status === 'waiting' ? 'research-view__note' : 'research-view__error'}>{run.error}</div>}
+              {run.status === 'waiting' && <WaitingPanel key={`${run.id}-${run.waiting}`} detail={detail} onError={setError} onDone={() => { void loadRuns(); void researchApi.run(run.id).then(setDetail); }} />}
+              <p className="research-detail__budget">
+                {run.used_calls}/{run.budget_calls} source calls · {kTokens(run.used_tokens)}/{kTokens(run.max_tokens)} tokens
+                {run.max_rounds > 1 && ` · round ${run.round} of ${run.max_rounds}`}
+                {run.deadline_at && ` · ${run.deadline_at > Date.now() ? `${timeLeft(run.deadline_at)} left` : 'time is up'}`}
+              </p>
               <ol className="research-steps">
                 {detail.steps.map((s) => (
                   <li key={s.seq} className={`is-${s.status}`}>
                     <span className="research-steps__dot" aria-hidden />
                     <span>{s.label}</span>
                     {s.status === 'running' && <span className="research-steps__note">working…</span>}
+                    {s.status === 'skipped' && <span className="research-steps__note">skipped</span>}
                     {s.error && s.status !== 'done' && <span className="research-steps__note">{s.error}</span>}
                   </li>
                 ))}
@@ -157,6 +212,8 @@ export function ResearchView() {
               )}
             </section>
           )}
+
+          <RsiPanel onError={setError} />
 
           {status && status.usage.length > 0 && (
             <section>

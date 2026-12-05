@@ -1,6 +1,7 @@
 import { db, now } from './db.js';
 import type { BotReview, BoardStage } from './types.js';
 import './board.js'; // creates board_moves
+import { researchStats } from './research-loop.js';
 
 /**
  * Performance reviews for bots, worked out from the board's history (board_moves): how much a bot picked up, how
@@ -100,6 +101,7 @@ export function listReviews(userId: string, days = 30, at = now(), onlyBotId?: s
       stuck: current.filter((c) => c.stage === 'doing' && at - c.updated_at >= STUCK_AFTER_MS).length,
       feedback: sendBacks.filter((m) => m.reason).slice(-FEEDBACK_SHOWN).reverse().map((m) => ({ cardId: m.card_id, title: m.title, reason: m.reason, at: m.at })),
       ...verdictFor(decisions, firstPassRate),
+      research: researchStats(userId, b.id, since),
     };
   });
   // Bots with the most reviewed work first, then by name.
@@ -128,6 +130,10 @@ export function reviewText(r: BotReview, days: number): string {
     `Average wait in Review: ${hours(r.avgReviewWaitMs)}. Average start to approval: ${hours(r.avgCycleMs)}.`,
     `Now: ${r.open} open, ${r.inReview} waiting for review, ${r.stuck} in progress with no change for 3+ days.`,
   ];
+  if (r.research) {
+    const x = r.research;
+    lines.push(`Research: ${x.runs} run${x.runs === 1 ? '' : 's'}, ${x.done} done, ${x.failed} failed, ${x.waiting} waiting for a person.${x.avgCited !== null ? ` On average ${x.avgCited} sources cited per report.` : ''}${x.madeUpCitations ? ` ${x.madeUpCitations} made-up citations were caught and removed.` : ''}${x.unsupportedAxioms ? ` ${x.unsupportedAxioms} first-principles axioms had no real evidence.` : ''}`);
+  }
   if (r.feedback.length) lines.push('', 'Why work was sent back (newest first):', ...r.feedback.map((f) => `- ${f.title}: ${f.reason}`));
   return lines.join('\n');
 }

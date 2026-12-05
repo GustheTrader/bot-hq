@@ -34,3 +34,27 @@
 .research-detail__evidence ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 @keyframes research-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .research-steps li.is-running .research-steps__dot { animation: none; } }
+
+/* Level 3: options, a run waiting on a person, budgets. */
+.research-new__check { display: inline-flex; align-items: center; gap: 6px; }
+.research-view__note { padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--color-text-primary); background: color-mix(in srgb, var(--color-warning, #b7791f) 14%, transparent); }
+.research-wait { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--color-border); border-radius: 10px; }
+.research-wait label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-text-secondary); }
+.research-wait textarea { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--color-border); background: var(--color-bg-primary, transparent); color: var(--color-text-primary); resize: vertical; }
+.research-wait__subq { margin: 0; padding-left: 18px; font-size: 13px; color: var(--color-text-secondary); }
+.research-wait__row { display: flex; flex-wrap: wrap; gap: 8px; }
+.research-detail__budget { margin: 0; font-size: 12px; color: var(--color-text-secondary); }
+.research-steps li.is-skipped { color: var(--color-text-tertiary, var(--color-text-secondary)); text-decoration: line-through; }
+
+/* Level 4: self-improvement. */
+.rsi { display: flex; flex-direction: column; gap: 10px; }
+.rsi__card { display: flex; flex-direction: column; gap: 10px; }
+.rsi__lead { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+.rsi__prompt { margin: 0; padding: 8px 12px; border-left: 3px solid var(--color-border); font-size: 13px; white-space: pre-wrap; color: var(--color-text-primary); }
+.rsi__table { border-collapse: collapse; font-size: 13px; }
+.rsi__table th, .rsi__table td { padding: 4px 12px 4px 0; text-align: left; }
+.rsi__table td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.rsi__rounds { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.rsi__why { color: var(--color-text-secondary); }
+.rsi__compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.rsi__limits { margin: 0; font-size: 11px; color: var(--color-text-secondary); }

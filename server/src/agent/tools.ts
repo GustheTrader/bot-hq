@@ -1,3 +1,4 @@
+import { activeProfile, experimentDetail, listExperiments, startExperiment } from '../research-rsi.js';
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
@@ -556,11 +557,17 @@ const RESEARCH_TOOLS: ToolDef[] = [
   },
   {
     name: 'research_start',
-    description: 'Start a deep research run on a question. It runs in the background and survives restarts: plans, searches papers and the web, reads the best sources, writes a report where every finding cites its sources, saves it to your Library (research/) and puts a card in Review on the board. Use research_status to follow it.',
-    parameters: obj({ question: { type: 'string' }, budget: { type: 'number', description: 'Most source calls it may make, 5-200 (default 30).' } }, ['question']),
+    description: 'Start a deep research run on a question. It runs in the background for minutes to days and survives restarts: plans, searches papers and the web in rounds until the gaps close, reads the best sources, reasons from first principles, writes a report where every finding cites its sources, saves it to your Library (research/) and puts a card in Review on the board. Use research_status to follow it. A run can stop to wait for a person (plan approval or more budget); only a person can answer that, in the Research Lab.',
+    parameters: obj({
+      question: { type: 'string' },
+      budget: { type: 'number', description: 'Most source calls it may make, 5-200 (default 30).' },
+      rounds: { type: 'number', description: 'Most search rounds, 1-4 (default 1). Each extra round goes after the gaps the last one left.' },
+      max_minutes: { type: 'number', description: 'Time limit in minutes (5 to 4320). When it passes the run stops searching and writes up what it has.' },
+      approve_plan: { type: 'boolean', description: 'Wait for a person to approve (or edit) the plan before searching.' },
+    }, ['question']),
     activity: 'working', label: 'Starting research',
     impl: researchImpl(async (a, ctx) => {
-      const r = startRun(ctx.userId, ctx.botId, a.question, a.budget);
+      const r = startRun(ctx.userId, ctx.botId, a.question, { budget: a.budget, rounds: a.rounds, minutes: a.max_minutes, approvePlan: a.approve_plan === true });
       return { output: `Research run ${r.id} started. Check it with research_status.`, summary: 'Research started' };
     }),
   },
@@ -574,10 +581,42 @@ const RESEARCH_TOOLS: ToolDef[] = [
         const d = runDetail(ctx.userId, String(a.run_id));
         if (!d) return { output: 'No such run.', summary: 'Not found' };
         const steps = (d.steps as any[]).map((s) => `${s.seq}. ${s.label}: ${s.status}${s.error ? ` (${s.error})` : ''}`).join('\n');
-        return { output: `${d.run.question}\nStatus: ${d.run.status}${d.run.report_path ? `\nReport: ${d.run.report_path}` : ''}\n\n${steps}${d.report ? `\n\n${d.report.slice(0, 12_000)}` : ''}`, summary: d.run.status };
+        const r = d.run;
+        const waiting = r.status === 'waiting' ? `\nWaiting for a person: ${r.error ?? r.waiting}` : '';
+        const spent = `\nSpent: ${r.used_calls}/${r.budget_calls} source calls, ${r.used_tokens}/${r.max_tokens} tokens, round ${r.round}/${r.max_rounds}`;
+        return { output: `${d.run.question}\nStatus: ${d.run.status}${waiting}${spent}${d.run.report_path ? `\nReport: ${d.run.report_path}` : ''}\n\n${steps}${d.report ? `\n\n${d.report.slice(0, 12_000)}` : ''}`, summary: d.run.status };
       }
       const runs = listRuns(ctx.userId, 10);
       return { output: runs.length ? runs.map((r) => `${r.id} · ${r.status} · ${r.question}${r.report_path ? ` · ${r.report_path}` : ''}`).join('\n') : 'No research runs yet.', summary: `${runs.length} runs` };
+    }),
+  },
+  {
+    name: 'rsi_start',
+    description: 'Start a Research Lab self-improvement experiment: it scores the research profile (the system prompt research reports are written with) on a frozen task suite, proposes better versions from the failures, keeps only real gains, and checks the winner on held-out tasks. Runs in the background. It never changes anything by itself: a person reviews the result and promotes it in the Research Lab.',
+    parameters: obj({ rounds: { type: 'number', description: 'Proposal rounds, 1-4 (default 2).' }, trials: { type: 'number', description: 'Trials per task, 2-3 (default 2).' } }),
+    activity: 'working', label: 'Starting an RSI experiment',
+    impl: researchImpl(async (a, ctx) => {
+      const e = startExperiment(ctx.userId, ctx.botId, { rounds: a.rounds, trials: a.trials });
+      return { output: `RSI experiment ${e.id} started. Check it with rsi_status. Only a person can promote its result.`, summary: 'Experiment started' };
+    }),
+  },
+  {
+    name: 'rsi_status',
+    description: 'Research Lab self-improvement: the profile research runs use now, and recent experiments with their scores (evolve and held-out), or one experiment (experiment_id) in detail.',
+    parameters: obj({ experiment_id: { type: 'string' } }),
+    activity: 'working', label: 'Checking RSI experiments',
+    impl: researchImpl(async (a, ctx) => {
+      const prof = activeProfile(ctx.userId);
+      const head = `Research profile in use: ${prof.id ? `promoted from ${prof.expId}` : 'the base profile'}.\n${prof.profile.systemPrompt}`;
+      const fmt = (e: any) => { const r = e.result ? JSON.parse(e.result) : null; return `${e.id} · ${e.status} · ${e.phase}${r ? ` · evolve ${r.baseline}→${r.final}, held-out ${r.baselineHoldout}→${r.finalHoldout}${r.recommend ? ' · ready for a person to promote' : ''}` : ''}${e.promoted_at ? ' · promoted' : ''}${e.error ? ` · ${e.error}` : ''}`; };
+      if (a.experiment_id) {
+        const d = experimentDetail(ctx.userId, String(a.experiment_id));
+        if (!d) return { output: 'No such experiment.', summary: 'Not found' };
+        const rounds = d.rounds.map((r: any) => `Round ${r.round + 1}: ${r.accepted ? 'kept' : `not kept (${r.rejected ?? 'scoring'})`}${r.score != null ? ` · score ${Math.round(r.score * 1000) / 1000}` : ''}${r.rationale ? ` · ${r.rationale}` : ''}`).join('\n');
+        return { output: `${head}\n\n${fmt(d.experiment)}\n${d.trialsDone} trials done\n${rounds}${d.result?.changed ? `\n\nCandidate system prompt:\n${d.result.profile.systemPrompt}` : ''}`, summary: d.experiment.status };
+      }
+      const list = listExperiments(ctx.userId, 5);
+      return { output: `${head}\n\n${list.length ? list.map(fmt).join('\n') : 'No experiments yet.'}`, summary: `${list.length} experiments` };
     }),
   },
 ];
