@@ -505,18 +505,15 @@ def build_root(spec, net_dir=None):
     # the computer has them, plus that one entry, mounted over the originals.
     if spec.get("user") and os.path.isdir(target("/etc")):
         uid, gid, name = int(spec["uid"]), int(spec["gid"]), spec["user"]
-        for f, line in (("passwd", f"{name}:x:{uid}:{gid}:bot:/tmp:/bin/bash
-"), ("group", f"{name}:x:{gid}:
-")):
+        nl = "\n"
+        for f, line in (("passwd", f"{name}:x:{uid}:{gid}:bot:/tmp:/bin/bash{nl}"), ("group", f"{name}:x:{gid}:{nl}")):
             src = f"/etc/{f}"
             if not os.path.isfile(target(src)):
                 continue
             with open(src) as h:
                 text = h.read()
-            if text and not text.endswith("
-"):
-                text += "
-"
+            if text and not text.endswith(nl):
+                text += nl
             copy = target(f"/.jail-copies/{f}")
             os.makedirs(os.path.dirname(copy), exist_ok=True)
             with open(copy, "w") as out:
