@@ -227,7 +227,7 @@ test('vault notes under Workspaces/<workspace>/ go to that workspace', () => {
 test('every template starts with its own preset portrait', () => {
   const images = TEMPLATES.map((t) => {
     const answers = Object.fromEntries(t.inputs.map((i) => [i.key, i.default ?? (i.key === 'repo' ? 'o/n' : 'x')]));
-    return planFromTemplate(t.id, answers, { available: new Set(['buildflow'] as const) }).bot.avatarImage;
+    return planFromTemplate(t.id, answers, { available: new Set(['buildflow', 'research'] as const) }).bot.avatarImage;
   });
   assert.ok(images.every(isPortraitPreset));
   assert.equal(new Set(images).size, TEMPLATES.length);

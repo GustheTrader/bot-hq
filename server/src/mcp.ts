@@ -7,11 +7,12 @@ import { getBotRow } from './store.js';
 import { COMPOSIO_OFF, composioEnabled, composioTools } from './composio.js';
 import { mcpToken, primaryBotId } from './engine.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, turnDepth } from './agent/loop.js';
-import { NEEDS_COMPOSIO, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
+import { NEEDS_COMPOSIO, RESEARCH_TOOL_NAMES, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
 import { macroRpc } from './macro-client.js';
 import { MAX_PROGRAM, macroProgramNeedsApproval } from './macro-guard.js';
 import { macroEnabled, macroToolReads } from './macro.js';
 import { listLibrarySkills, readLibrarySkill, SkillError } from './skill-library.js';
+import { researchAllowed } from './research.js';
 import { codeModeOn, noteInnerCall, RUN_CODE, runCode, runCodeTool, runForToken, splitTools, typesFor, type McpTool } from './codemode.js';
 
 /**
@@ -50,8 +51,10 @@ function caller(slug: string, auth: string | undefined): { botId: string | null 
 
 /** Every tool the bot could call, before Code Mode decides which ones it sees directly. */
 async function allTools(botId: string | null): Promise<McpTool[]> {
-  const own = offeredTools().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
   const bot = botId ? getBotRow(botId) : null;
+  // The research tools spend this computer's credits: only accounts allowed to use them see them.
+  const research = !!bot && researchAllowed(bot.user_id);
+  const own = offeredTools().filter((t) => research || !RESEARCH_TOOL_NAMES.has(t.name)).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
   if (!bot) return own;
   const apps = (await composioTools(bot.user_id))
     .filter((t: any) => t?.type === 'function' && typeof t.name === 'string' && !toolMap.has(t.name))
