@@ -47,6 +47,10 @@ test('only the owner and named accounts get the research tools; the demo never d
   assert.equal(research.researchAllowed('usr_out'), false);
   assert.equal(research.researchAllowed('usr_demo'), false, 'the demo is refused even when named');
   assert.equal(research.researchAllowed('usr_friend'), true);
+  // A workspace member works under the owner's id; they need their own place on the list.
+  assert.equal(research.researchAllowedFor({ id: 'usr_owner', actorId: 'usr_out' }), false);
+  assert.equal(research.researchAllowedFor({ id: 'usr_owner', actorId: 'usr_friend' }), true);
+  assert.equal(research.researchAllowedFor({ id: 'usr_owner', actorId: 'usr_owner' }), true);
   const names = async (b: string) => (await rpc(b, 'tools/list')).result.tools.map((t: any) => t.name) as string[];
   assert.ok((await names('bot_lab')).includes('papers_search'));
   assert.ok(!(await names('bot_out')).includes('papers_search'));
@@ -294,6 +298,8 @@ test('a rate-limited search is retried longer; a search that keeps failing is sk
       if (q === 'broken') throw new Error('server error');
       return [{ source: 'research-index', id: `id-${q}`, title: `Paper ${q}`, doi: `10.3/${q}`, passage: 'p' }];
     }) as any,
+    read: (async (_c: any, paperId: string) => { seen.read.push(paperId); return ['passage']; }) as any,
+    web: (async () => []) as any, webOn: () => false,
   });
   const run = runs.startRun('usr_owner', 'bot_lab', 'Does magnesium improve sleep quality?', {});
   assert.equal(await settle(run.id), 'done');

@@ -471,17 +471,17 @@ async function doStep(run: RunRow, step: any): Promise<unknown> {
       const failed: string[] = [];
       for (const p of papers) {
         if (!spend(run)) break;
-        mark.run(run.id, p.eid);
         try {
           const passages = await search.read(ctx, p.paper_id, run.question, 3);
+          mark.run(run.id, p.eid);
           if (passages.length) { db.prepare('UPDATE research_evidence SET excerpt=? WHERE run_id=? AND eid=?').run(passages.join('\n…\n').slice(0, 3000), run.id, p.eid); read.push(p.eid); }
         } catch { failed.push(p.eid); }
       }
       for (const w of pages) {
         if (!spend(run)) break;
-        mark.run(run.id, w.eid);
         try {
           const page = await search.page(w.url);
+          mark.run(run.id, w.eid);
           if (page.text) { db.prepare('UPDATE research_evidence SET excerpt=? WHERE run_id=? AND eid=?').run(page.text.slice(0, 3000), run.id, w.eid); read.push(w.eid); }
         } catch { failed.push(w.eid); }
       }

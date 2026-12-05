@@ -1,4 +1,4 @@
-import { activeProfile, experimentDetail, listExperiments, startExperiment } from '../research-rsi.js';
+import { activeProfile, experimentDetail, listExperiments, RsiError, startExperiment } from '../research-rsi.js';
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
@@ -491,7 +491,7 @@ const researchImpl = (f: Impl): Impl => async (a, ctx) => {
   if (!researchAllowed(ctx.userId)) return { output: NOT_ALLOWED, summary: 'Not available' };
   try { return await f(a, ctx); }
   catch (e) {
-    if (e instanceof ResearchError || e instanceof RunError) return { output: `Error: ${e.message}`, summary: 'Failed' };
+    if (e instanceof ResearchError || e instanceof RunError || e instanceof RsiError) return { output: `Error: ${e.message}`, summary: 'Failed' };
     throw e;
   }
 };

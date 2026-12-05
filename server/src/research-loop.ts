@@ -44,7 +44,7 @@ export function profileSkill(info: Pick<PromoteInfo, 'expId' | 'profile' | 'base
   const r = info.result;
   return `---
 name: research-profile
-description: How this bot writes research reports since ${date}: the system prompt promoted from Research Lab experiment ${info.expId}.
+description: ${JSON.stringify(`How this bot writes research reports since ${date}: the system prompt promoted from Research Lab experiment ${info.expId}.`)}
 ---
 
 # Research profile (promoted ${date})

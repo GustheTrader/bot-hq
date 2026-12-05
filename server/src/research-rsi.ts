@@ -147,9 +147,14 @@ export function criticReject(p: RsiProfile, base: RsiProfile): string | null {
     for (const ev of t.evidence) {
       for (const piece of ev.text.toLowerCase().split(/[.:]/).map((x) => x.trim()).filter((x) => x.length >= 25)) if (lower.includes(piece)) return 'It quotes task evidence.';
     }
-    for (const n of `${t.expected.needle} ${t.evidence.map((e) => e.text).join(' ')}`.match(/\b\d{2,}\b/g) ?? []) {
-      const re = new RegExp(`\\b${n}\\b`);
-      if (re.test(text) && !re.test(base.systemPrompt)) return `It contains ${n}, a number from the tasks.`;
+    // Task numbers: any of 2+ digits, and single digits with their unit (e.g. "4 mmHg"), unless the base prompt has them.
+    const facts = `${t.expected.needle} ${t.evidence.map((e) => e.text).join(' ')}`;
+    for (const m of facts.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)(?:\s*(%|[a-zA-Z]+))?/g)) {
+      const [num, unit] = [m[1]!, m[2]];
+      if (num.length < 2 && !unit) continue;
+      const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(num.length < 2 ? `(?<![\\d.])${esc(num)}\\s*${esc(unit!)}(?![a-zA-Z])` : `(?<![\\d.])${esc(num)}(?![\\d]|\\.\\d)`, 'i');
+      if (re.test(text) && !re.test(base.systemPrompt)) return `It contains ${m[0].trim()}, a number from the tasks.`;
     }
   }
   for (const k of ['responseInstruction', 'contextPolicy', 'contextMaxChars', 'includeSourceIds', 'toolPolicy'] as const) {
@@ -344,6 +349,7 @@ export function noiseOf(per: Record<string, { mean: number; scores: number[] }>)
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export async function driveExperiment(id: string) {
+  const live = () => { if (getExp(id)?.status !== 'running') throw new Stop(); };
   try {
     const e0 = getExp(id)!;
     const k = e0.trials;
@@ -358,6 +364,7 @@ export async function driveExperiment(id: string) {
     for (let t = 0; t < e0.rounds; t++) {
       touch(id, { phase: `round ${t + 1}` });
       let row = db.prepare('SELECT * FROM rsi_rounds WHERE exp_id=? AND round=?').get(id, t) as any;
+      live();
       if (!row) {
         const cand = await propose(id, incumbent.profile, incumbent.rows, base);
         db.prepare('INSERT OR IGNORE INTO rsi_rounds(exp_id,round,candidate,rationale,rejected) VALUES (?,?,?,?,?)').run(id, t, cand.profile ? JSON.stringify(cand.profile) : null, cand.rationale, cand.rejected);
@@ -367,6 +374,7 @@ export async function driveExperiment(id: string) {
       const cp = checkProfile(JSON.parse(row.candidate));
       const label = `r${t}`;
       const ev = await evaluate(id, label, cp, RSI_EVOLVE, k);
+      live();
       const regressed = Object.keys(incumbent.per).some((tid) => ev.per[tid]!.mean < incumbent.per[tid]!.mean - 0.25);
       const accepted = ev.S > incumbent.S + noise && !regressed;
       db.prepare('UPDATE rsi_rounds SET score=?, accepted=?, rejected=? WHERE exp_id=? AND round=?')
@@ -386,6 +394,7 @@ export async function driveExperiment(id: string) {
       recommend: changed && finalHold.S >= baseHold.S,
       limitations: [RSI_SUITE_DESCRIPTION, 'The held-out score is measured after selection and was never shown to the proposer.', 'Only the system prompt evolves; grader, tasks, model and answer format are frozen.'],
     };
+    live();
     touch(id, { status: 'done', phase: 'done', result: JSON.stringify(result), finished_at: now() });
     const e = getExp(id)!;
     if (result.recommend && !e.card_id) {
@@ -398,7 +407,7 @@ export async function driveExperiment(id: string) {
       } catch (err) { console.warn('[rsi] board card:', (err as Error).message); }
     }
   } catch (err) {
-    if (err instanceof Stop) return;
+    if (err instanceof Stop || getExp(id)?.status !== 'running') return;
     touch(id, { status: 'failed', error: String((err as Error)?.message ?? err).slice(0, 500), finished_at: now() });
   }
 }

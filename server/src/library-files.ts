@@ -53,10 +53,13 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
       `t=${q(tmp)}; trap 'rm -f -- "$t"' EXIT`,
       `mkdir -p -- ${q(root)} && r=$(realpath -e -- ${q(root)}) || exit 3`,
       `d="$r/${folder}"; [ -e "$d" ] || mkdir -- "$d" 2>/dev/null`,
+      `case "$r" in ${q(LIB_ROOT)}/*) ;; *) echo NOTPLAIN; exit 4;; esac`,
       `[ -d "$d" ] && [ ! -L "$d" ] && [ "$(realpath -e -- "$d")" = "$d" ] || { echo NOTPLAIN; exit 4; }`,
+      // From here the folder is held as the working directory, so a later swap of the path cannot redirect the write.
+      `cd -P -- "$d" && [ "$(pwd -P)" = "$d" ] || { echo NOTPLAIN; exit 4; }`,
       `set -C; n=1; while [ $n -lt 100 ]; do`,
       `  if [ $n -eq 1 ]; then f=${q(name)}; else f=${q(stem)}" ($n)"${q(ext)}; fi`,
-      `  if cat -- "$t" 2>/dev/null > "$d/$f"; then chmod 0644 -- "$d/$f"; printf 'SAVED:%s' "$f"; exit 0; fi`,
+      `  if cat -- "$t" 2>/dev/null > "./$f"; then chmod 0644 -- "./$f"; printf 'SAVED:%s' "$f"; exit 0; fi`,
       `  n=$((n+1)); done; echo TOOMANY; exit 5`,
     ].join('\n');
     const r = await mine.bash(script, 60);
@@ -71,10 +74,19 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
   const dir = `${root}/${folder}`;
   try { fs.mkdirSync(dir); } catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
   const st = fs.lstatSync(dir);
-  const realDir = `${fs.realpathSync(root)}/${folder}`;
+  const realRoot = fs.realpathSync(root);
+  if (realRoot !== `${fs.realpathSync(LIB_ROOT)}/${bot.id}`) throw new LibraryWriteError(NOT_PLAIN);
+  const realDir = `${realRoot}/${folder}`;
   if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== realDir) throw new LibraryWriteError(NOT_PLAIN);
   const uid = engineSandboxed(bot.id) ? sandboxUid(bot.user_id) : null;
-  if (uid !== null) fs.chownSync(dir, uid, uid);
+  if (uid !== null) {
+    // Through a handle opened without following links, and only if it is still the folder checked above.
+    const dfd = fs.openSync(realDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    try {
+      if (fs.readlinkSync(`/proc/self/fd/${dfd}`) !== realDir) throw new LibraryWriteError(NOT_PLAIN);
+      fs.fchownSync(dfd, uid, uid);
+    } finally { fs.closeSync(dfd); }
+  }
   let fd: number | null = null;
   let chosen = name;
   for (let n = 1; n < 100 && fd === null; n++) {
@@ -92,7 +104,7 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
       try { fs.unlinkSync(where); } catch { /* already gone */ }
       throw new LibraryWriteError(NOT_PLAIN);
     }
-    fs.writeSync(fd, buf);
+    fs.writeFileSync(fd, buf);
     if (uid !== null) fs.fchownSync(fd, uid, uid);
   } finally { fs.closeSync(fd); }
   return `${folder}/${chosen}`;

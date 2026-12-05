@@ -79,7 +79,8 @@ function makeBox(id: () => Promise<string> | string) {
     const pinned = remote37() ? await id() : null;
     if (env.localBox) {
       await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, buf);
+      // Created with its mode (and 0600 while a stricter one is pending), so it is never readable by others mid-write.
+      await fs.writeFile(file, buf, { mode: parseInt(mode, 8) & 0o600 });
       await fs.chmod(file, parseInt(mode, 8));
       return;
     }
@@ -92,10 +93,10 @@ function makeBox(id: () => Promise<string> | string) {
     // Orgo drops very long commands, so the file goes over in base64 pieces.
     const b64 = buf.toString('base64');
     const tmp = `${file}.b64`;
-    const first = await run(pinned, `mkdir -p ${q(path.dirname(file))} && : > ${q(tmp)} && echo ok`, 30);
+    const first = await run(pinned, `mkdir -p ${q(path.dirname(file))} && (umask 077; : > ${q(tmp)}) && echo ok`, 30);
     if (!first.output.includes('ok')) throw new Error(`could not write ${file}: ${first.output.slice(0, 200)}`);
     for (let i = 0; i < b64.length; i += 60000) await run(pinned, `printf '%s' '${b64.slice(i, i + 60000)}' >> ${q(tmp)}`, 30);
-    const done = await run(pinned, `base64 -d ${q(tmp)} > ${q(file)} && rm -f ${q(tmp)} && chmod ${mode} ${q(file)} && echo ok`, 30);
+    const done = await run(pinned, `(umask 077; base64 -d ${q(tmp)} > ${q(file)}) && rm -f ${q(tmp)} && chmod ${mode} ${q(file)} && echo ok`, 30);
     if (!done.output.includes('ok')) throw new Error(`could not write ${file}: ${done.output.slice(0, 200)}`);
   },
 

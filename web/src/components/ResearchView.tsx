@@ -73,7 +73,11 @@ export function ResearchView() {
   const loadRuns = useCallback(() => researchApi.runs().then((r) => setRuns(r.runs)).catch((e) => setError(e.message)), []);
   useEffect(() => { researchApi.status().then(setStatus).catch((e) => setError(e.message)); }, []);
   useEffect(() => { if (status?.allowed) void loadRuns(); }, [status?.allowed, loadRuns]);
-  useEffect(() => { if (!botId && bots.length) setBotId((bots.find((b) => b.isPrimary) ?? bots[0])!.id); }, [bots, botId]);
+  useEffect(() => {
+    // Pick a bot, and pick again if the chosen one is gone from the roster.
+    if (botId && bots.some((b) => b.id === botId)) return;
+    setBotId(bots.length ? (bots.find((b) => b.isPrimary) ?? bots[0])!.id : '');
+  }, [bots, botId]);
 
   // Follow the open run, and the list, while anything is going.
   const going = runs.some((r) => r.status === 'queued' || r.status === 'running');

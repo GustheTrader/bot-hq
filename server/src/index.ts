@@ -143,6 +143,6 @@ recoverGrokJobs();
 startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();
-startResearchRunner();
-startRsiRunner();
+// Research runs and RSI experiments make paid calls: only the server that runs schedules drives them.
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); }
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') startActivityFile();

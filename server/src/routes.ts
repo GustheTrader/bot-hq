@@ -13,7 +13,7 @@ import { mcpToken } from './engine.js';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { createSession, destroySession, isOwnerKey, requireUser, screenTicket, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, clearPendingQuestion, describeCron, emitBot, getBot, getBotRow, getLive, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
-import { researchAllowed } from './research.js';
+import { researchAllowedFor } from './research.js';
 import { TemplateError, planFromTemplate, publicTemplates, type Requirement } from './bot-templates.js';
 import { SpaceError, getSpace, makePrimary, moveBot, spaceIdFrom, unusedBotName } from './spaces.js';
 import { buildflowEnabled } from './buildflow.js';
@@ -320,10 +320,10 @@ const ownBot = (userId: string, id: string) => {
 api.get('/bots', (c) => c.json({ bots: listBots(c.get('user').id), live: allLive(c.get('user').id) }));
 
 /** Connections set up on this server that templates may require. */
-const templateConnections = (userId: string): ReadonlySet<Requirement> =>
-  new Set<Requirement>([...(buildflowEnabled() ? ['buildflow' as const] : []), ...(researchAllowed(userId) ? ['research' as const] : [])]);
+const templateConnections = (u: { id: string; actorId?: string }): ReadonlySet<Requirement> =>
+  new Set<Requirement>([...(buildflowEnabled() ? ['buildflow' as const] : []), ...(researchAllowedFor(u) ? ['research' as const] : [])]);
 
-api.get('/bot-templates', (c) => c.json({ templates: publicTemplates(templateConnections(c.get('user').id)) }));
+api.get('/bot-templates', (c) => c.json({ templates: publicTemplates(templateConnections(c.get('user'))) }));
 
 /**
  * The GitHub account a new Bot works with (the Connect GitHub step in Create New Bot). In the owner's workspace it
@@ -352,8 +352,9 @@ api.delete('/github-account/connect', (c) => {
 });
 
 /** A new Bot from a template: its persona and instructions, the agent program it runs on, and its first routine. */
-function createFromTemplate(userId: string, body: any) {
-  const plan = planFromTemplate(String(body.template), body.inputs ?? {}, { name: body.name, timezone: body.timezone, available: templateConnections(userId) });
+function createFromTemplate(user: { id: string; actorId?: string }, body: any) {
+  const userId = user.id;
+  const plan = planFromTemplate(String(body.template), body.inputs ?? {}, { name: body.name, timezone: body.timezone, available: templateConnections(user) });
   const outside = !ownsComputer(userId);
   // In the owner's workspace the bot uses the computer's GitHub; another account connects its own first.
   if (plan.needsGithub && outside && !accountGithubConnected(userId)) throw new TemplateError('Connect your GitHub account first: this Bot opens pull requests with it.');
@@ -385,7 +386,7 @@ api.post('/bots', async (c) => {
   const body = await c.req.json();
   try {
     const userId = c.get('user').id;
-    return c.json({ bot: body?.template ? createFromTemplate(userId, body) : createBot(userId, body) });
+    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, body) });
   } catch (e: any) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
     if (e instanceof TemplateError) return c.json({ error: e.message }, 400);

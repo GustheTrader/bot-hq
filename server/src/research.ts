@@ -43,6 +43,11 @@ export class ResearchError extends Error {}
 export const researchSourcesReady = () => ({ consensus: !!consensusKey(), firecrawl: !!env.firecrawlKey });
 
 /** Whether this account may use the research sources (and the Research Lab). */
+/** For a web request: the workspace (its id) must be allowed, and so must the signed-in person (a member's actorId). */
+export function researchAllowedFor(u: { id: string; actorId?: string }): boolean {
+  return researchAllowed(u.id) && (!u.actorId || u.actorId === u.id || researchAllowed(u.actorId));
+}
+
 export function researchAllowed(userId: string): boolean {
   const e = String((db.prepare('SELECT email FROM users WHERE id=?').get(userId) as any)?.email ?? '').toLowerCase();
   if (!e || (env.demoEmail && e === env.demoEmail)) return false;
@@ -176,7 +181,8 @@ export async function consensusSearch(ctx: UseCtx, query: string, f: ConsensusFi
     if (res.status === 429) throw new ResearchError('Consensus is rate limited or out of calls this month.');
     throw new ResearchError(`Consensus failed (${res.status}).`);
   }
-  const data: any = await res.json().catch(() => ({}));
+  const data: any = await res.json().catch(() => null);
+  if (!data || !Array.isArray(data.results)) { logUse(ctx, 'consensus', q, 0, false); throw new ResearchError('Consensus sent an answer that could not be read.'); }
   logUse(ctx, 'consensus', q, 1, true);
   return (Array.isArray(data?.results) ? data.results : []).map((p: any, i: number): Paper => ({
     source: 'consensus', id: String(p.doi ?? p.url ?? `c${i}`), title: String(p.title ?? '').slice(0, 300),

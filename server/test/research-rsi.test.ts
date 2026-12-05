@@ -72,6 +72,8 @@ test('the critic refuses task ids, quoted tasks or evidence, task numbers and ch
   assert.equal(rsi.criticReject(p(GOOD), rsi.BASE_PROFILE), null);
   assert.match(rsi.criticReject(p(`${GOOD} Watch out for e03.`), rsi.BASE_PROFILE)!, /task id/);
   assert.match(rsi.criticReject(p(`${GOOD} ${RSI_EVOLVE[0]!.query}`), rsi.BASE_PROFILE)!, /quotes a task/);
+  assert.match(rsi.criticReject(p(`${GOOD} Walking lowers pressure by about 4 mmHg.`), rsi.BASE_PROFILE)!, /4 mmHg/i, 'a single-digit answer with its unit is a leak');
+  assert.equal(rsi.criticReject(p(`${GOOD} Answer in 2 short sections.`), rsi.BASE_PROFILE), null, 'a bare single digit is not');
   assert.match(rsi.criticReject(p(`${GOOD} Remember: the answer is often 84.`), rsi.BASE_PROFILE)!, /number from the tasks/);
   assert.match(rsi.criticReject(p(GOOD, { toolPolicy: 'read-only' }), rsi.BASE_PROFILE)!, /frozen/);
   assert.throws(() => rsi.checkProfile({ ...rsi.BASE_PROFILE, extra: 1 }), /exactly the fields/);

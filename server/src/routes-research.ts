@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { researchAllowed, researchSourcesReady, usageSummary } from './research.js';
+import { researchAllowedFor, researchSourcesReady, usageSummary } from './research.js';
 import { activeProfile, BASE_PROFILE, cancelExperiment, experimentDetail, listExperiments, promoteExperiment, resumeExperiment, revertProfile, RsiError, startExperiment } from './research-rsi.js';
 import { approvePlan, cancelRun, extendRun, finishNow, listRuns, pauseRun, resumeRun, runDetail, RunError, startRun } from './research-runs.js';
 
@@ -10,12 +10,12 @@ researchApi.use('*', requireUser);
 
 researchApi.get('/status', (c) => {
   const id = c.get('user').id;
-  const allowed = researchAllowed(id);
+  const allowed = researchAllowedFor(c.get('user'));
   return c.json({ allowed, sources: allowed ? researchSourcesReady() : null, usage: allowed ? usageSummary(id) : [] });
 });
 
 researchApi.use('*', async (c, next) => {
-  if (!researchAllowed(c.get('user').id)) return c.json({ error: 'The Research Lab is not available on this account.' }, 403);
+  if (!researchAllowedFor(c.get('user'))) return c.json({ error: 'The Research Lab is not available on this account.' }, 403);
   await next();
 });
 
