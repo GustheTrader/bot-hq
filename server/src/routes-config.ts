@@ -16,6 +16,7 @@ import { activeSkillIds, MAX_ACTIVE_SKILLS, setSkillActive } from './bot-skills.
 import { SkillError } from './skill-library.js';
 import { orgo } from './orgo.js';
 import { agent37 } from './agent37.js';
+import { LibraryWriteError, libraryName, saveToLibrary } from './library-files.js';
 import { openTerminal } from './desk.js';
 import { engineHome, engineInfo, engineKind, engineSandboxed, forgetEngineOptions, restartEngine, stopOwnScreen } from './engine.js';
 import { listMemories } from './engine-memory.js';
@@ -389,11 +390,8 @@ configApi.post('/bots/:id/files/download', async (c) => {
 });
 
 /** A file name safe to save in a Library: its last part only, no control characters, no leading dots. */
-export function uploadName(raw: string): string | null {
-  const base = raw.split(/[\\/]/).pop() ?? '';
-  const name = base.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 180);
-  return name && name !== '.' && name !== '..' ? name : null;
-}
+/** A file name safe to save (see library-files.ts). */
+export const uploadName = libraryName;
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_UPLOAD_FILES = 10;
@@ -425,79 +423,12 @@ configApi.post('/bots/:id/files/upload', async (c) => {
   // Every name is checked before anything is written, so a bad name never leaves half a batch saved.
   const names = files.map((f) => uploadName(f.name));
   if (names.some((n) => !n)) return c.json({ error: 'bad file name' }, 400);
-  const root = `${LIB_ROOT}/${b.id}`;
   const saved: string[] = [];
   try {
-    if (!box.local) {
-      if (perAccountBoxes()) await ensureComputer(user.id);
-      const mine = boxFor(user.id);
-      const q = mine.quote;
-      for (let i = 0; i < files.length; i++) {
-        const name = names[i]!;
-        // Sent to a private temp file first, then moved in on the box: the folder must be a real folder inside the
-        // Library, and the file is created new (noclobber), with " (2)"… when the name is taken.
-        const tmp = `/tmp/bothq-upload-${newId('up')}`;
-        await mine.writeFile(tmp, Buffer.from(await files[i]!.arrayBuffer()), '0600');
-        const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
-        const stem = name.slice(0, dot), ext = name.slice(dot);
-        const script = [
-          `t=${q(tmp)}; trap 'rm -f -- "$t"' EXIT`,
-          `mkdir -p -- ${q(root)} && r=$(realpath -e -- ${q(root)}) || exit 3`,
-          `d="$r/uploads"; [ -e "$d" ] || mkdir -- "$d" 2>/dev/null`,
-          `[ -d "$d" ] && [ ! -L "$d" ] && [ "$(realpath -e -- "$d")" = "$d" ] || { echo NOTPLAIN; exit 4; }`,
-          `set -C; n=1; while [ $n -lt 100 ]; do`,
-          `  if [ $n -eq 1 ]; then f=${q(name)}; else f=${q(stem)}" ($n)"${q(ext)}; fi`,
-          `  if cat -- "$t" 2>/dev/null > "$d/$f"; then chmod 0644 -- "$d/$f"; printf 'SAVED:%s' "$f"; exit 0; fi`,
-          `  n=$((n+1)); done; echo TOOMANY; exit 5`,
-        ].join('\n');
-        const r = await mine.bash(script, 60);
-        if (r.output.includes('NOTPLAIN')) return c.json({ error: 'The Library’s uploads folder is not a plain folder.', saved }, 409);
-        if (r.output.includes('TOOMANY')) return c.json({ error: `Too many files named ${name}.`, saved }, 409);
-        const m = /SAVED:(.*)$/s.exec(r.output);
-        if (r.exit_code !== 0 || !m) throw new Error(`could not save ${name}: ${r.output.slice(0, 200)}`);
-        saved.push(`uploads/${m[1]}`);
-      }
-      return c.json({ saved });
-    }
-    fs.mkdirSync(root, { recursive: true });
-    const dir = `${root}/uploads`;
-    try { fs.mkdirSync(dir); } catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
-    const st = fs.lstatSync(dir);
-    const realRoot = fs.realpathSync(root);
-    const realDir = `${realRoot}/uploads`;
-    if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== realDir) {
-      return c.json({ error: 'The Library’s uploads folder is not a plain folder.' }, 409);
-    }
-    const uid = engineSandboxed(b.id) ? sandboxUid(b.user_id) : null;
-    if (uid !== null) fs.chownSync(dir, uid, uid);
-    for (let i = 0; i < files.length; i++) {
-      const name = names[i]!;
-      const buf = Buffer.from(await files[i]!.arrayBuffer());
-      const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
-      let fd: number | null = null;
-      let chosen = name;
-      for (let n = 1; n < 100 && fd === null; n++) {
-        chosen = n === 1 ? name : `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
-        try { fd = fs.openSync(`${realDir}/${chosen}`, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644); }
-        catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
-      }
-      if (fd === null) return c.json({ error: `Too many files named ${name}.`, saved }, 409);
-      try {
-        // The folder could have been swapped for a link after the check above, and O_NOFOLLOW guards only the last
-        // part of the path. So ask the kernel where the open file really is before writing a byte: if it is not in
-        // the Library's uploads folder, the empty file just made (O_EXCL, so nothing was replaced) is removed.
-        const where = fs.readlinkSync(`/proc/self/fd/${fd}`);
-        if (where !== `${realDir}/${chosen}`) {
-          try { fs.unlinkSync(where); } catch { /* already gone */ }
-          return c.json({ error: 'The Library’s uploads folder is not a plain folder.', saved }, 409);
-        }
-        fs.writeSync(fd, buf);
-        if (uid !== null) fs.fchownSync(fd, uid, uid);
-      } finally { fs.closeSync(fd); }
-      saved.push(`uploads/${chosen}`);
-    }
+    for (let i = 0; i < files.length; i++) saved.push(await saveToLibrary(b, 'uploads', names[i]!, Buffer.from(await files[i]!.arrayBuffer())));
     return c.json({ saved });
   } catch (e: any) {
+    if (e instanceof LibraryWriteError) return c.json({ error: e.message.replace('folder is not', 'uploads folder is not'), saved }, e.status);
     return c.json({ error: clientBoxError(e, 'that upload'), saved }, 502);
   }
 });

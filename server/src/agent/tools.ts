@@ -22,6 +22,8 @@ import { listLibrarySkills, readLibrarySkill, skillFiles, SkillError } from '../
 import { BOT_STAGES, createCard, listCards, updateCard } from '../board.js';
 import { lastSendBacks, listReviews, reviewText } from '../bot-reviews.js';
 import { listProjects, ProjectError } from '../projects.js';
+import { alexandriaFind, alexandriaInspect, alexandriaRun, indexRead, paperLine, papersSearch, researchAllowed, ResearchError } from '../research.js';
+import { listRuns, runDetail, RunError, startRun } from '../research-runs.js';
 
 export interface ToolCtx {
   userId: string;
@@ -481,6 +483,108 @@ const BUILDFLOW_TOOLS: ToolDef[] = [
   },
 ];
 
+// ---------- Research Lab (only accounts allowed to spend this computer's research credits; see research.ts) ----------
+
+const NOT_ALLOWED = 'The research tools are not available on this account.';
+const researchImpl = (f: Impl): Impl => async (a, ctx) => {
+  if (!researchAllowed(ctx.userId)) return { output: NOT_ALLOWED, summary: 'Not available' };
+  try { return await f(a, ctx); }
+  catch (e) {
+    if (e instanceof ResearchError || e instanceof RunError) return { output: `Error: ${e.message}`, summary: 'Failed' };
+    throw e;
+  }
+};
+
+const RESEARCH_TOOLS: ToolDef[] = [
+  {
+    name: 'papers_search',
+    description: 'Search scientific papers for a research question (semantic, ranked). Uses Consensus when it is set up (study type, sample size, takeaway, citations) and the free Firecrawl Research Index (passages; gives a paperId you can open with paper_read). Cite papers by their link.',
+    parameters: obj({
+      query: { type: 'string', description: 'The research question or topic, in plain words.' },
+      source: { type: 'string', enum: ['auto', 'consensus', 'index', 'both'], description: 'auto (default): Consensus if set up, else the Research Index.' },
+      year_min: { type: 'number', description: 'Consensus only: papers from this year on.' },
+      study_types: { type: 'string', description: 'Consensus only: comma list, e.g. "rct,meta-analysis,systematic review".' },
+      limit: { type: 'number', description: '1-20 (default 8).' },
+    }, ['query']),
+    activity: 'searching_web', label: 'Searching papers',
+    impl: researchImpl(async (a, ctx) => {
+      const papers = await papersSearch(ctx, a.query, { source: a.source, year_min: a.year_min, study_types: a.study_types, limit: Math.min(Math.max(Number(a.limit) || 8, 1), 20) });
+      if (!papers.length) return { output: 'No papers found.', summary: 'Searched papers: nothing found' };
+      return { output: papers.map(paperLine).join('\n\n'), summary: `Searched papers: ${papers.length} found` };
+    }),
+  },
+  {
+    name: 'paper_read',
+    description: 'Read the passages of one paper that answer a question. Give a paperId from papers_search (Research Index results).',
+    parameters: obj({ paper_id: { type: 'string' }, question: { type: 'string' }, k: { type: 'number', description: 'Passages, 1-12 (default 4).' } }, ['paper_id', 'question']),
+    activity: 'reading_web', label: 'Reading a paper',
+    impl: researchImpl(async (a, ctx) => {
+      const passages = await indexRead(ctx, a.paper_id, a.question, a.k);
+      return { output: passages.length ? passages.map((p, i) => `(${i + 1}) ${p}`).join('\n\n') : 'No passages matched.', summary: `Read ${passages.length} passages` };
+    }),
+  },
+  {
+    name: 'alexandria_find',
+    description: 'Find data providers in Firecrawl Alexandria for a need (company filings, court records, research papers, government data, sports, podcasts…). Free. Then alexandria_inspect for inputs and price, and alexandria_run to call one.',
+    parameters: obj({ need: { type: 'string', description: 'What data you need, in plain words.' } }, ['need']),
+    activity: 'searching_web', label: 'Finding data providers',
+    impl: researchImpl(async (a, ctx) => {
+      const tools = await alexandriaFind(ctx, a.need);
+      return { output: tools.length ? tools.map((t) => `${t.provider} / ${t.capability}\n${t.description}`).join('\n\n') : 'No providers found.', summary: `${tools.length} providers` };
+    }),
+  },
+  {
+    name: 'alexandria_inspect',
+    description: 'The inputs and listed credit price of one Alexandria tool. Free.',
+    parameters: obj({ provider: { type: 'string' }, capability: { type: 'string' } }, ['provider', 'capability']),
+    activity: 'searching_web', label: 'Checking a data provider',
+    impl: researchImpl(async (a, ctx) => {
+      const t = await alexandriaInspect(ctx, String(a.provider), String(a.capability));
+      return { output: t ? JSON.stringify(t).slice(0, 8000) : 'No such tool.', summary: t ? `${t.credits ?? '?'} credits a call` : 'Not found' };
+    }),
+  },
+  {
+    name: 'alexandria_run',
+    description: 'Call one Alexandria tool with the options its contract lists (see alexandria_inspect). Free tools always run; a paid one runs only within the limit the owner set.',
+    parameters: obj({ provider: { type: 'string' }, capability: { type: 'string' }, options: { type: 'object', description: 'The tool\'s inputs.' } }, ['provider', 'capability', 'options']),
+    activity: 'searching_web', label: 'Getting data',
+    impl: researchImpl(async (a, ctx) => {
+      const r = await alexandriaRun(ctx, String(a.provider), String(a.capability), a.options);
+      const out = JSON.stringify(r.data);
+      return { output: out.length > 20_000 ? `${out.slice(0, 20_000)}… (cut)` : out, summary: `Got data (${r.credits} credits)` };
+    }),
+  },
+  {
+    name: 'research_start',
+    description: 'Start a deep research run on a question. It runs in the background and survives restarts: plans, searches papers and the web, reads the best sources, writes a report where every finding cites its sources, saves it to your Library (research/) and puts a card in Review on the board. Use research_status to follow it.',
+    parameters: obj({ question: { type: 'string' }, budget: { type: 'number', description: 'Most source calls it may make, 5-200 (default 30).' } }, ['question']),
+    activity: 'working', label: 'Starting research',
+    impl: researchImpl(async (a, ctx) => {
+      const r = startRun(ctx.userId, ctx.botId, a.question, a.budget);
+      return { output: `Research run ${r.id} started. Check it with research_status.`, summary: 'Research started' };
+    }),
+  },
+  {
+    name: 'research_status',
+    description: 'Your research runs, or one run (run_id) with its steps, and its report once done.',
+    parameters: obj({ run_id: { type: 'string' } }),
+    activity: 'working', label: 'Checking research',
+    impl: researchImpl(async (a, ctx) => {
+      if (a.run_id) {
+        const d = runDetail(ctx.userId, String(a.run_id));
+        if (!d) return { output: 'No such run.', summary: 'Not found' };
+        const steps = (d.steps as any[]).map((s) => `${s.seq}. ${s.label}: ${s.status}${s.error ? ` (${s.error})` : ''}`).join('\n');
+        return { output: `${d.run.question}\nStatus: ${d.run.status}${d.run.report_path ? `\nReport: ${d.run.report_path}` : ''}\n\n${steps}${d.report ? `\n\n${d.report.slice(0, 12_000)}` : ''}`, summary: d.run.status };
+      }
+      const runs = listRuns(ctx.userId, 10);
+      return { output: runs.length ? runs.map((r) => `${r.id} · ${r.status} · ${r.question}${r.report_path ? ` · ${r.report_path}` : ''}`).join('\n') : 'No research runs yet.', summary: `${runs.length} runs` };
+    }),
+  },
+];
+
+/** Names of the research tools, offered only to accounts allowed to use them. */
+export const RESEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(RESEARCH_TOOLS.map((t) => t.name));
+
 export const TOOLS: ToolDef[] = [
   {
     name: 'leads_upsert',
@@ -780,6 +884,7 @@ export const TOOLS: ToolDef[] = [
   ...MEMORY_TOOLS,
   ...(buildflowEnabled() ? BUILDFLOW_TOOLS : []),
   ...(webSearchEnabled() ? WEB_TOOLS : []),
+  ...RESEARCH_TOOLS,
 ];
 
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));

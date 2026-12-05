@@ -103,6 +103,24 @@ async function complete(body: any, accept: string): Promise<Response | Error> {
   return callModel(fb, body, accept);
 }
 
+/**
+ * One chat completion on the free model, for Bot HQ's own work (the Research Lab). Returns the reply text.
+ * `json` asks for a JSON object back.
+ */
+export async function freeChat(messages: { role: 'system' | 'user' | 'assistant'; content: string }[], opts: { json?: boolean; maxTokens?: number } = {}): Promise<string> {
+  const body: any = { messages, stream: false, max_tokens: opts.maxTokens ?? 8000, temperature: 0.2 };
+  if (opts.json) body.response_format = { type: 'json_object' };
+  const up = await complete(body, 'application/json');
+  if (up instanceof Error) throw up;
+  const data: any = await up.json().catch(() => null);
+  if (!up.ok) throw new Error(`The model failed (${up.status}): ${String(data?.error?.message ?? '').slice(0, 200)}`);
+  const choice = data?.choices?.[0];
+  const text = String(choice?.message?.content ?? '');
+  // Reasoning models can spend the whole token budget thinking and return no answer: say so instead of returning ''.
+  if (!text.trim()) throw new Error(choice?.finish_reason === 'length' ? 'The model ran out of room before answering.' : 'The model returned an empty answer.');
+  return text;
+}
+
 /** The provider entry a bot's config.yaml gets for the free model: Bot HQ's address, and the bot's own token. */
 export function hqFreeEntry(botId: string, token: string, model = env.freeModel) {
   return {

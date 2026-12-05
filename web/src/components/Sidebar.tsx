@@ -1,4 +1,4 @@
-import { Activity, Braces, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { CODE_LINKS, CODE_TABS } from './CodeView';
@@ -14,6 +14,7 @@ import { LiveSignal } from './LiveSignal';
 import { popOut } from '../lib/popout';
 import { PopOutIcon } from './PopOutIcon';
 import { useActiveBotCount } from './HqView';
+import { researchAllowed } from '../lib/researchApi';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -103,6 +104,8 @@ export function Sidebar() {
   const logout = async () => { await api.logout().catch(() => {}); location.reload(); };
 
   const { working, needs } = useActiveBotCount();
+  const [researchOn, setResearchOn] = useState(false);
+  useEffect(() => { void researchAllowed().then(setResearchOn); }, []);
   const primary = bots.find((b) => b.isPrimary);
   const activeSpace = useStore(shownSpace);
   // The collapsed rail has no switcher, so it shows every bot rather than hiding some without saying so.
@@ -157,6 +160,12 @@ export function Sidebar() {
           ))}
         </SidebarGroup>
         <TasksIsland />
+        {researchOn && (
+          <button type="button" className={`sidebar-island${view === 'research' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('research')} title="Research Lab" aria-pressed={view === 'research'}>
+            <span className="sidebar-island__icon"><FlaskConical size={18} aria-hidden /></span>
+            <span className="sidebar-island__label">Research Lab</span>
+          </button>
+        )}
         <button type="button" className={`sidebar-island${view === 'teams' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('teams')} title="Teams" aria-pressed={view === 'teams'}>
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Teams</span>
