@@ -501,6 +501,29 @@ def build_root(spec, net_dir=None):
         os.chmod(copy, 0o444)
         mount(copy, dst, None, MS_BIND)
         mount(None, dst, None, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV)
+    # The sandbox user gets a name (programs such as dbus-daemon refuse a uid without one): /etc/passwd and /etc/group as
+    # the computer has them, plus that one entry, mounted over the originals.
+    if spec.get("user") and os.path.isdir(target("/etc")):
+        uid, gid, name = int(spec["uid"]), int(spec["gid"]), spec["user"]
+        for f, line in (("passwd", f"{name}:x:{uid}:{gid}:bot:/tmp:/bin/bash
+"), ("group", f"{name}:x:{gid}:
+")):
+            src = f"/etc/{f}"
+            if not os.path.isfile(target(src)):
+                continue
+            with open(src) as h:
+                text = h.read()
+            if text and not text.endswith("
+"):
+                text += "
+"
+            copy = target(f"/.jail-copies/{f}")
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            with open(copy, "w") as out:
+                out.write(text + line)
+            os.chmod(copy, 0o444)
+            mount(copy, target(src), None, MS_BIND)
+            mount(None, target(src), None, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV)
     for link, to in spec.get("symlinks", {}).items():
         dst = target(link)
         os.makedirs(os.path.dirname(dst), exist_ok=True)

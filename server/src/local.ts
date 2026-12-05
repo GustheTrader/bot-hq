@@ -105,7 +105,7 @@ if ! up wm; then
   elif command -v openbox >/dev/null; then start wm ${J}openbox --display :${n}
   fi
 fi
-up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet${jail ? ' -noremote' : ''}
+up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet${jail ? ' -noremote -noshm' : ''}
 up ws || start ws websockify 127.0.0.1:${wsPort(n)} 127.0.0.1:${vncPort(n)}
 for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/${wsPort(n)}) 2>/dev/null && { echo ok; exit 0; }; sleep 0.1; done
 echo "the VNC bridge for :${n} did not come up (see ${QDIR === DIR ? DIR : `"${QDIR}"`})"; exit 1

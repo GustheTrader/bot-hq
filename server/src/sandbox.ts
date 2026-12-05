@@ -32,6 +32,8 @@ export function sandboxUid(userId: string): number {
 export interface JailSpec {
   uid: number;
   gid: number;
+  /** The sandbox user's name, added to the jail's /etc/passwd and /etc/group. */
+  user?: string;
   /** An empty folder the sandbox's root is built on, privately (nothing is mounted where the computer can see it). */
   root: string;
   ro: string[];
@@ -124,7 +126,7 @@ export function displayJailSpec(userId: string, display: number, extraRo: string
   const { ro, symlinks } = systemView(fsx);
   for (const p of extraRo) if (path.isAbsolute(p) && fsx.exists(p)) ro.push(p);
   return {
-    uid, gid: uid, root: '/mnt', ro: [...new Set(ro)], rw: [], hide: [...DEFAULT_HIDE], symlinks, tmpShared: [],
+    uid, gid: uid, user: 'bot', root: '/mnt', ro: [...new Set(ro)], rw: [], hide: [...DEFAULT_HIDE], symlinks, tmpShared: [],
     tmpBindsRw: { '/tmp/.X11-unix': xSocketDir(display) }, copies: [], cwd: '/', net: { out: [], in: [] },
   };
 }
@@ -220,6 +222,7 @@ export function engineJailSpec(i: EngineJailInput, fsx: FsLike = realFs): JailSp
   return {
     uid,
     gid: uid,
+    user: 'bot',
     root: '/mnt',
     ro: [...new Set(ro)].filter((p) => !writable.includes(p)),
     rw: [...new Set(writable.filter((p) => fsx.exists(p)))],
