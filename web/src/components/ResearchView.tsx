@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { researchApi, type ResearchRun, type ResearchStatus, type RunDetail } from '../lib/researchApi';
+import { researchApi, type ResearchRun, type ResearchStatus, type RunDetail, type RunStatus } from '../lib/researchApi';
 import { displayName, useStore } from '../store';
 import { Markdown } from './Markdown';
 import { RsiPanel } from './RsiPanel';
 import { relativeShort } from '../lib/time';
 import '../styles/config.css';
 import '../styles/research.css';
+
+/** A finished run has no time left to show; its time limit only matters while it can still work. */
+const FINISHED = new Set<RunStatus>(['done', 'failed', 'cancelled']);
 
 const STATUS_TEXT: Record<ResearchRun['status'], string> = { queued: 'Queued', running: 'Running', waiting: 'Needs you', paused: 'Paused', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 const pillClass = (s: ResearchRun['status']) => (s === 'running' || s === 'queued' ? 'is-working' : s === 'failed' || s === 'waiting' ? 'is-needs' : '');
@@ -186,7 +189,7 @@ export function ResearchView() {
               <p className="research-detail__budget">
                 {run.used_calls}/{run.budget_calls} source calls · {kTokens(run.used_tokens)}/{kTokens(run.max_tokens)} tokens
                 {run.max_rounds > 1 && ` · round ${run.round} of ${run.max_rounds}`}
-                {run.deadline_at && ` · ${run.deadline_at > Date.now() ? `${timeLeft(run.deadline_at)} left` : 'time is up'}`}
+                {run.deadline_at && !FINISHED.has(run.status) && ` · ${run.deadline_at > Date.now() ? `${timeLeft(run.deadline_at)} left` : 'time is up'}`}
               </p>
               <ol className="research-steps">
                 {detail.steps.map((s) => (
