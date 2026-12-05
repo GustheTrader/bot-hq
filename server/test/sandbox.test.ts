@@ -1,0 +1,155 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DEFAULT_HIDE, SANDBOX_UID_BASE, engineJailSpec, hermesInstallCopies, insideReal, jailCommand, removeEscapingLinks, sandboxState, sandboxUid,
+  type FsLike,
+} from '../src/sandbox.js';
+
+// A pretend Zo: merged /usr, Hermes under /root/.hermes, Bot HQ in the workspace.
+const present = new Set([
+  '/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc',
+  '/root/.local/bin/hermes', '/root/.hermes/hermes-agent', '/root/.hermes/tools',
+  '/home/workspace/Projects/bot-hq/data/engines/bot_a', '/root/grokbot/files/bot_a',
+  '/home/workspace/Projects/bot-hq/data/github-backups/usr_x/gh',
+  '/opt/node24/bin', '/root/.local/bin', '/home/workspace/Projects/bot-hq/node_modules/.bin', '/usr/local/bin',
+]);
+const links: Record<string, string> = { '/bin': 'usr/bin', '/sbin': 'usr/sbin', '/lib': 'usr/lib', '/lib64': 'usr/lib64' };
+const zo: FsLike = { exists: (p) => present.has(p), readlink: (p) => links[p] ?? null };
+
+const input = {
+  userId: 'usr_x',
+  home: '/home/workspace/Projects/bot-hq/data/engines/bot_a',
+  cwd: '/root/grokbot/files/bot_a',
+  accountPaths: ['/home/workspace/Projects/bot-hq/data/github-backups/usr_x/gh'],
+  programs: ['/root/.local/bin/hermes', '/root/.hermes/hermes-agent', '/root/.hermes/tools'],
+  pathEnv: '/root/.local/bin:/opt/node24/bin:/usr/local/bin:/usr/bin:/home/workspace/Projects/bot-hq/node_modules/.bin:relative',
+  privateRoots: ['/root', '/home/workspace'],
+  display: true,
+};
+
+test('an account has one unprivileged uid, the same for all its bots', () => {
+  const a = sandboxUid('usr_x');
+  assert.equal(a, sandboxUid('usr_x'));
+  assert.ok(a >= SANDBOX_UID_BASE);
+  assert.notEqual(a, sandboxUid('usr_y'));
+});
+
+test('the jail runs as that uid and never as root', () => {
+  const s = engineJailSpec(input, zo);
+  assert.equal(s.uid, sandboxUid('usr_x'));
+  assert.equal(s.gid, s.uid);
+  assert.ok(s.uid > 0);
+});
+
+test('only its own home, Library and sign-ins are writable', () => {
+  const s = engineJailSpec(input, zo);
+  assert.deepEqual(s.rw.sort(), [input.home, input.cwd, ...input.accountPaths].sort());
+});
+
+test('the system and the Hermes install are read-only; nothing else of /root or the workspace is visible', () => {
+  const s = engineJailSpec(input, zo);
+  assert.ok(s.ro.includes('/usr') && s.ro.includes('/etc'));
+  for (const p of input.programs) assert.ok(s.ro.includes(p), p);
+  assert.ok(s.ro.includes('/opt/node24/bin'));
+  // PATH folders in private places stay out; system ones are already there through /usr.
+  assert.ok(!s.ro.includes('/root/.local/bin'));
+  assert.ok(!s.ro.includes('/home/workspace/Projects/bot-hq/node_modules/.bin'));
+  assert.ok(!s.ro.includes('/usr/local/bin'));
+  assert.ok(!s.ro.includes('relative'));
+  const visible = [...s.ro, ...s.rw];
+  for (const secret of ['/root', '/root/.zo_secrets', '/root/.hermes', '/root/.hermes/.env', '/home/workspace/Projects/bot-hq',
+    '/home/workspace/Projects/bot-hq/.env', '/home/workspace/Projects/bot-hq/data/grokbot.db', '/opt/supabase',
+    '/home/workspace/Projects/bot-hq/data/engines', '/home/workspace/Projects/bot-hq/data/engines/bot_b']) {
+    assert.ok(!visible.includes(secret), secret);
+  }
+});
+
+test('a merged /usr is recreated as links, and service configs in /etc are hidden', () => {
+  const s = engineJailSpec(input, zo);
+  assert.deepEqual(s.symlinks, links);
+  assert.ok(!s.ro.includes('/bin'));
+  for (const h of DEFAULT_HIDE) assert.ok(s.hide.includes(h), h);
+  assert.ok(s.hide.includes('/etc/zo'));
+});
+
+test('its screen is reachable only when it has one', () => {
+  assert.deepEqual(engineJailSpec(input, zo).tmpShared, ['/tmp/.X11-unix']);
+  assert.deepEqual(engineJailSpec({ ...input, display: false }, zo).tmpShared, []);
+});
+
+test('the command runs the program through bot-jail.py, isolated from the bot\'s folder', () => {
+  const s = engineJailSpec(input, zo);
+  const { command, args } = jailCommand(s, ['/root/.local/bin/hermes', 'gateway', 'run'], 'python3', '/srv/bot-jail.py');
+  assert.equal(command, 'python3');
+  // -I: Python ignores the current folder (the bot's home, which it owns) when importing.
+  assert.deepEqual(args.slice(0, 2), ['-I', '/srv/bot-jail.py']);
+  assert.deepEqual(JSON.parse(args[2]), s);
+  assert.deepEqual(args.slice(3), ['--', '/root/.local/bin/hermes', 'gateway', 'run']);
+  assert.throws(() => jailCommand(s, []));
+});
+
+test('on by default where it can be, off only when asked', () => {
+  assert.equal(sandboxState(undefined, 'linux', 0), 'on');
+  assert.equal(sandboxState('1', 'linux', 0), 'on');
+  assert.equal(sandboxState('0', 'linux', 0), 'off');
+  assert.equal(sandboxState(undefined, 'linux', 1000), 'unavailable');
+  assert.equal(sandboxState(undefined, 'win32', -1), 'unavailable');
+});
+
+// Real files from here on. Making symlinks may need rights Windows does not give: those tests are skipped there.
+const canLink = (() => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-link-'));
+  try { fs.symlinkSync(d, path.join(d, 'l')); return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); }
+})();
+
+test('links leading out of its paths are removed; its own stay', { skip: !canLink }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-'));
+  const home = path.join(tmp, 'home');
+  const acct = path.join(tmp, 'acct');
+  const secret = path.join(tmp, 'secret.env');
+  fs.mkdirSync(path.join(home, 'memories'), { recursive: true });
+  fs.mkdirSync(acct);
+  fs.writeFileSync(secret, 'SESSION_SECRET=x\n');
+  fs.writeFileSync(path.join(home, 'SOUL.md'), 'me');
+  fs.symlinkSync(secret, path.join(home, '.env'));
+  fs.symlinkSync(secret, path.join(home, 'memories', 'MEMORY.md'));
+  fs.symlinkSync(tmp, path.join(home, 'up'));
+  fs.symlinkSync(path.join(home, 'SOUL.md'), path.join(home, 'soul-link'));
+  fs.symlinkSync(acct, path.join(home, 'gh'));
+  // A chain: inside at first, outside in the end.
+  fs.symlinkSync(path.join(home, '.env'), path.join(home, 'chain'));
+
+  const gone = removeEscapingLinks(home, [home, acct]).map((p) => path.relative(home, p));
+  for (const p of ['.env', path.join('memories', 'MEMORY.md'), 'up']) assert.ok(gone.includes(p), p);
+  // `chain` goes too, or is left dangling at the (now removed) .env inside the home: either way it leads nowhere outside.
+  const chain = path.join(home, 'chain');
+  if (fs.existsSync(chain)) assert.ok(fs.realpathSync(chain).startsWith(home));
+  assert.ok(fs.lstatSync(path.join(home, 'soul-link')).isSymbolicLink());
+  assert.ok(fs.lstatSync(path.join(home, 'gh')).isSymbolicLink());
+  assert.equal(fs.readFileSync(secret, 'utf8'), 'SESSION_SECRET=x\n');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('a bot\'s file is read back only if it really is inside its home', { skip: !canLink }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-in-'));
+  const home = path.join(tmp, 'home');
+  fs.mkdirSync(path.join(home, 'memories'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'secret'), 'x');
+  fs.writeFileSync(path.join(home, 'memories', 'USER.md'), 'ok');
+  fs.symlinkSync(path.join(tmp, 'secret'), path.join(home, 'memories', 'MEMORY.md'));
+  assert.equal(insideReal(home, path.join(home, 'memories', 'USER.md')), true);
+  assert.equal(insideReal(home, path.join(home, 'memories', 'MEMORY.md')), false);
+  assert.equal(insideReal(home, path.join(home, 'memories', 'none.md')), false);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('root-only install metadata is copied in only from read-only paths that exist', () => {
+  present.add('/root/.hermes/hermes-agent/install-stamp.json');
+  const copies = [...hermesInstallCopies('/root/.hermes'), '/root/.hermes/.env', '/home/workspace/Projects/bot-hq/.env'];
+  const s = engineJailSpec({ ...input, copies }, zo);
+  // .hermes-bootstrap-complete is not in the pretend Zo; the two .env files are outside every read-only path.
+  assert.deepEqual(s.copies, ['/root/.hermes/hermes-agent/install-stamp.json']);
+});

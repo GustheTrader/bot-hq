@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './lib/ids.js';
 import { engineHome } from './engine.js';
+import { insideReal } from './sandbox.js';
 import type { Memory } from './types.js';
 
 /**
@@ -16,8 +17,11 @@ const FILES = [
   { key: 'u', file: 'USER.md', source: 'chat' as const },
 ];
 
-function read(file: string): { entries: string[]; mtime: number } {
+// A bot of another account owns its home (sandbox.ts) and could make a memory file a link to a file of the computer's,
+// which this server (root) would then show to that account. Only a file really inside the home is read or written.
+function read(file: string, home: string): { entries: string[]; mtime: number } {
   try {
+    if (!insideReal(home, file)) return { entries: [], mtime: 0 };
     const raw = fs.readFileSync(file, 'utf8');
     return { entries: raw.split(SEP).map((e) => e.trim()).filter(Boolean), mtime: fs.statSync(file).mtimeMs };
   } catch {
@@ -33,7 +37,7 @@ export function listMemories(botId: string): Memory[] {
   if (!home) return [];
   const out: Memory[] = [];
   for (const f of FILES) {
-    const { entries, mtime } = read(path.join(home, 'memories', f.file));
+    const { entries, mtime } = read(path.join(home, 'memories', f.file), home);
     for (const text of entries) out.push({ id: idFor(botId, f.key, text), botId, text, createdAt: Math.round(mtime), source: f.source });
   }
   return out;
@@ -52,7 +56,8 @@ export function deleteMemory(id: string): boolean {
   const f = FILES.find((x) => x.key === id.split('.')[2]);
   if (!f) return false;
   const file = path.join(home, 'memories', f.file);
-  const { entries } = read(file);
+  const { entries } = read(file, home);
+  if (!insideReal(home, file)) return false;
   const keep = entries.filter((text) => idFor(botId, f.key, text) !== id);
   if (keep.length === entries.length) return false;
   fs.writeFileSync(file, keep.join(SEP) + (keep.length ? '\n' : ''));

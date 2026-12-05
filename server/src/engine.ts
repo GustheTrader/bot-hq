@@ -13,8 +13,9 @@ import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
-import { useAccountGithub } from './account-github.js';
-import { linkEngineSignIns, onSignInChange } from './user-models.js';
+import { accountGhDir, useAccountGithub } from './account-github.js';
+import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
+import { chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, jailCommand, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -34,11 +35,28 @@ const botRow = (botId: string) => db.prepare('SELECT * FROM bots WHERE id=?').ge
 
 // ---------- small file helpers ----------
 
+// A managed home may belong to a sandboxed bot, which can put a link where a file was. Bot HQ runs as root, so its own
+// files there (config.yaml, .env, the keys stamp, SOUL.md) are read and written without following a link: else the bot
+// could have Bot HQ read /root/.hermes/.env back into it, or overwrite Bot HQ's own .env.
+const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+
+/** A file's text, refusing a link. */
+function readOwnFile(file: string): string {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
+  try { return fs.readFileSync(fd, 'utf8'); } finally { fs.closeSync(fd); }
+}
+
+/** Write a file, refusing a link. */
+function writeOwnFile(file: string, content: string, mode = 0o644) {
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, mode);
+  try { fs.writeFileSync(fd, content); } finally { fs.closeSync(fd); }
+}
+
 /** KEY=value lines of a dotenv file (quotes stripped). Missing file = {}. */
 function readDotenv(file: string): Record<string, string> {
   const out: Record<string, string> = {};
   let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return out; }
+  try { text = readOwnFile(file); } catch { return out; }
   for (const line of text.split('\n')) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
     if (!m) continue;
@@ -50,12 +68,12 @@ function readDotenv(file: string): Record<string, string> {
 }
 
 function readYaml(file: string): any {
-  try { return YAML.parse(fs.readFileSync(file, 'utf8')) ?? {}; } catch { return {}; }
+  try { return YAML.parse(readOwnFile(file)) ?? {}; } catch { return {}; }
 }
 
 function writePrivate(file: string, content: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content, { mode: 0o600 });
+  writeOwnFile(file, content, 0o600);
   fs.chmodSync(file, 0o600);
 }
 
@@ -135,7 +153,7 @@ export function syncPersona(botId: string) {
   if (!b || b.engine !== 'managed') return;
   const home = homeFor(botId);
   if (!fs.existsSync(home)) return;
-  fs.writeFileSync(path.join(home, 'SOUL.md'), soul(b));
+  writeOwnFile(path.join(home, 'SOUL.md'), soul(b));
 }
 
 function extraMcpServers(): Record<string, any> {
@@ -208,7 +226,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   // Cheaper Inference, while its key is saved (see provider-keys.ts).
   writePrivate(cfgFile, patchConfig(YAML.stringify(cfg), botId, mcpToken(botId), outside ? false : undefined));
 
-  if (!fs.existsSync(path.join(home, 'SOUL.md'))) fs.writeFileSync(path.join(home, 'SOUL.md'), soul(b));
+  if (!fs.existsSync(path.join(home, 'SOUL.md'))) writeOwnFile(path.join(home, 'SOUL.md'), soul(b));
 
   // Subscription sign-ins live in auth.json. Start from the primary agent's; later sign-ins are this bot's own.
   const auth = path.join(home, 'auth.json');
@@ -269,7 +287,7 @@ const KEYS_STAMP = 'bothq-keys.stamp';
 /** Whether this agent was started with the keys saved now. */
 export function keysCurrent(botId: string, home = homeFor(botId)): boolean {
   let had = '';
-  try { had = fs.readFileSync(path.join(home, KEYS_STAMP), 'utf8').trim(); } catch { /* started before keys were saved here */ }
+  try { had = readOwnFile(path.join(home, KEYS_STAMP)).trim(); } catch { /* started before keys were saved here */ }
   return had === keysStamp();
 }
 
@@ -280,7 +298,7 @@ export function keysCurrent(botId: string, home = homeFor(botId)): boolean {
 export async function restartIfRunning(botId: string, busy: () => boolean): Promise<boolean> {
   await starting.get(botId)?.catch(() => {});
   if (busy()) return false;
-  if (gatewayPid(homeFor(botId))) await restartEngine(botId);
+  if (gatewayPid(botId)) await restartEngine(botId);
   return true;
 }
 
@@ -300,8 +318,81 @@ async function keyAccepted(url: string, key: string): Promise<boolean> {
   } catch { return false; }
 }
 
-/** The gateway's pid, but only if the pid file belongs to this home and the process is alive. */
-function gatewayPid(home: string): number | null {
+// ---------- the sandbox for other accounts' bots (sandbox.ts) ----------
+
+const SANDBOX = sandboxState();
+if (SANDBOX === 'off') console.warn('[engine] SANDBOX_OUTSIDE_BOTS=0: bots of other accounts run with this server\'s own rights');
+const list = (v: string | undefined) => (v ?? '').split(':').map((s) => s.trim()).filter(Boolean);
+
+/** Whether this bot's engine runs in the sandbox: a bot of an account that does not own the computer. */
+export function engineSandboxed(botId: string): boolean {
+  const b = botRow(botId);
+  return !!b && SANDBOX === 'on' && !ownsComputer(b.user_id);
+}
+
+/**
+ * Where Bot HQ notes a sandboxed gateway's pid (the jail's, as this server sees it). Outside the bot's home, which the
+ * bot owns: a pid file it could write would let it have Bot HQ signal any process.
+ */
+const jailPidFile = (botId: string) => path.join(env.enginesDir, '.jails', `${botId}.pid`);
+
+function jailPid(botId: string): number | null {
+  let pid = NaN;
+  try { pid = Number(fs.readFileSync(jailPidFile(botId), 'utf8').trim()); } catch { return null; }
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  try { process.kill(pid, 0); } catch { return null; }
+  try {
+    const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+    if (!cmd.includes('bot-jail') || !cmd.includes(botId)) return null;
+  } catch { return null; }
+  return pid;
+}
+
+function noteJailPid(botId: string, pid: number | undefined) {
+  const dir = path.dirname(jailPidFile(botId));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  if (pid) fs.writeFileSync(jailPidFile(botId), String(pid), { mode: 0o600 });
+  else fs.rmSync(jailPidFile(botId), { force: true });
+}
+
+/** Written once a bot's engine has run in the sandbox: from then on its home holds what the bot wrote there. */
+const jailRanFile = (botId: string) => path.join(env.enginesDir, '.jails', `${botId}.ran`);
+
+/**
+ * Hermes keeps each home's Python environment in <home>/installs, and only builds one when it runs as the owner of its
+ * install (root), so a sandboxed engine cannot build its own. A home that has never run in the sandbox (a new bot, or
+ * one that ran as root until now) gets it built here first, as root: nothing in it is the bot's own work yet. Once
+ * the bot has run there, Bot HQ never runs Hermes as root in its home again. After a Hermes update the environment is
+ * out of date and the sandboxed engine keeps running on the one it has (Hermes says so in its log).
+ */
+async function ensureHermesEnvironment(botId: string, home: string): Promise<void> {
+  if (fs.existsSync(path.join(home, 'installs'))) return;
+  if (fs.existsSync(jailRanFile(botId))) {
+    throw new Error("This agent's Python environment is missing. Remove the bot and add it again.");
+  }
+  await new Promise<void>((resolve, reject) => {
+    execFile(env.hermesBin, ['pm', 'repair'], {
+      cwd: home,
+      timeout: 10 * 60_000,
+      env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: path.join(home, 'home'), LANG: 'C.UTF-8', HERMES_HOME: home },
+    }, (err, _out, stderr) => {
+      if (err) reject(new Error(`could not set up the agent's Python environment: ${String(stderr || err.message).trim().split('\n').pop()}`));
+      else resolve();
+    });
+  });
+}
+
+/** The folders of its account's that a sandboxed bot's home links to (its own sign-ins). */
+function accountPaths(userId: string): string[] {
+  return [accountGhDir(userId), claudeDir(userId), codexDir(userId), path.dirname(signInFile(userId, 'grok'))];
+}
+
+/** The gateway's pid: the sandbox's, or one from the pid file that belongs to this home and is alive. */
+function gatewayPid(botId: string): number | null {
+  const jailed = jailPid(botId);
+  if (jailed) return jailed;
+  const home = homeFor(botId);
   let raw = '';
   try { raw = fs.readFileSync(path.join(home, 'gateway.pid'), 'utf8').trim(); } catch { return null; }
   let pid = NaN;
@@ -318,12 +409,16 @@ function gatewayPid(home: string): number | null {
   try {
     if (!fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('gateway')) return null;
   } catch { /* no /proc: trust the pid file */ }
+  // A sandboxed bot can write its home's pid file, so for its home the process must also work in it: the gateway
+  // that ran here before the sandbox did, and not some other process it names.
+  if (engineSandboxed(botId)) {
+    try { if (fs.readlinkSync(`/proc/${pid}/cwd`) !== path.resolve(home)) return null; } catch { return null; }
+  }
   return pid;
 }
 
 async function stopGateway(botId: string) {
-  const home = homeFor(botId);
-  const pid = gatewayPid(home);
+  const pid = gatewayPid(botId);
   if (!pid) return;
   const signal = (sig: NodeJS.Signals) => {
     try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } }
@@ -360,23 +455,65 @@ async function startGateway(botId: string): Promise<void> {
   if (!b.engine_port) db.prepare('UPDATE bots SET engine_port=? WHERE id=?').run(freePort(), botId);
   const url = managedUrl(botId);
 
-  // A gateway from an earlier run of this server is still good: use it as it is.
-  if (macroRouteCurrent(botId) && keysCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  const sandboxed = engineSandboxed(botId);
+  // A gateway from an earlier run of this server is still good: use it as it is. Not a bot of another account's that
+  // runs outside the sandbox (it started before the sandbox was there): that one is restarted inside it.
+  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
-    if (gatewayPid(homeFor(botId))) await stopGateway(botId);
+    if (gatewayPid(botId)) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);
   }
 
-  const { home, key, display } = await writeHome(botId);
+  const home = homeFor(botId);
+  const ownHome = ownsComputer(b.user_id) ? null : path.join(home, 'home');
+  const libDir = env.localBox ? `${env.onBox.files}/${botId}` : path.join(home, 'workspace');
+  if (sandboxed) {
+    // Stopped before Bot HQ writes into the home it owns, and links leading out of its own paths removed, so nothing
+    // Bot HQ writes or reads there next can be redirected (see removeEscapingLinks).
+    if (gatewayPid(botId)) await stopGateway(botId);
+    const own = [home, libDir, ...accountPaths(b.user_id)];
+    for (const p of own) {
+      const gone = removeEscapingLinks(p, own);
+      if (gone.length) console.warn(`[engine] ${b.name}: removed ${gone.length} link(s) leading out of its sandbox`);
+    }
+  }
+
+  const { key, display } = await writeHome(botId);
   keys.set(botId, key);
-  if (gatewayPid(home)) await stopGateway(botId);
+  if (gatewayPid(botId)) await stopGateway(botId);
 
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
-  const ownHome = ownsComputer(b.user_id) ? null : path.join(home, 'home');
   if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
+
+  // Another account's engine runs as that account's own unprivileged user, seeing only its own paths (sandbox.ts).
+  let command = env.hermesBin;
+  let args = ['gateway', 'run', '--no-supervise'];
+  if (sandboxed) {
+    await ensureHermesEnvironment(botId, home);
+    const uid = sandboxUid(b.user_id);
+    const mine = [home, libDir, ...accountPaths(b.user_id)].filter((p) => fs.existsSync(p));
+    for (const p of mine) chownTree(p, uid, uid);
+    const spec = engineJailSpec({
+      userId: b.user_id,
+      home,
+      cwd: libDir,
+      accountPaths: mine.filter((p) => p !== home && p !== libDir),
+      programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools')],
+      pathEnv: process.env.PATH ?? '',
+      privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
+      display: !!display,
+      copies: hermesInstallCopies(env.hermesHome),
+      extraRo: list(process.env.SANDBOX_RO),
+      extraHide: list(process.env.SANDBOX_HIDE),
+    });
+    // The spec names the bot's home, so the jail's command line names the bot (jailPid checks that).
+    ({ command, args } = jailCommand(spec, [env.hermesBin, ...args], process.env.SANDBOX_PYTHON || 'python3'));
+  } else if (SANDBOX === 'unavailable' && ownHome) {
+    console.warn(`[engine] ${b.name}: no sandbox here (needs Linux and root); it runs as this server's user`);
+  }
   const log = fs.openSync(path.join(home, 'logs', 'gateway.out.log'), 'a');
-  const child = spawn(env.hermesBin, ['gateway', 'run', '--no-supervise'], {
+  const child = spawn(command, args, {
     cwd: home,
     detached: true,
     stdio: ['ignore', log, log],
@@ -384,7 +521,7 @@ async function startGateway(botId: string): Promise<void> {
     env: {
       PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       HOME: ownHome ?? process.env.HOME ?? profile.paths.homeFallback,
-      USER: process.env.USER ?? 'root',
+      USER: sandboxed ? 'bot' : process.env.USER ?? 'root',
       LANG: process.env.LANG ?? 'C.UTF-8',
       HERMES_HOME: home,
       HERMES_GATEWAY_LOCK_DIR: path.join(home, 'locks'),
@@ -395,6 +532,7 @@ async function startGateway(botId: string): Promise<void> {
     },
   });
   fs.closeSync(log);
+  if (sandboxed) { noteJailPid(botId, child.pid); fs.writeFileSync(jailRanFile(botId), new Date().toISOString(), { mode: 0o600 }); }
   let exited: string | null = null;
   child.once('error', (e) => { exited = `could not run ${env.hermesBin}: ${e.message}`; });
   child.once('exit', (code) => { exited = `the agent stopped while starting (exit ${code}). See ${path.join(home, 'logs', 'gateway.out.log')}`; });
@@ -524,6 +662,7 @@ export async function removeEngine(botId: string): Promise<void> {
   failures.delete(botId);
   optionsCache.delete(botId);
   if (path.resolve(home).startsWith(path.resolve(env.enginesDir) + path.sep)) fs.rmSync(home, { recursive: true, force: true });
+  for (const f of [jailPidFile(botId), jailRanFile(botId)]) fs.rmSync(f, { force: true });
 }
 
 /** On server start: give older bots an engine, then bring the managed gateways up. */
