@@ -16,18 +16,21 @@ export function MessageActions({ text, botId, author }: { text: string; botId: s
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const [placement, setPlacement] = useState<'above' | 'below'>('above');
+  const [align, setAlign] = useState<'left' | 'right'>('left');
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const say = (t: string) => {
     if (timer.current) clearTimeout(timer.current);
     setNote(t);
     timer.current = setTimeout(() => setNote(null), 1800);
   };
-  // The transcript scrolls (and clips), so the menu opens below the message when there is no room above it.
+  // The transcript scrolls (and clips), so the menu opens below the message when there is no room above it, and
+  // grows to the left when the buttons sit near the transcript's right edge (bot replies end there).
   const open = () => {
     const el = anchor.current;
     const pane = el?.closest('.transcript')?.getBoundingClientRect();
     const at = el?.getBoundingClientRect();
     setPlacement(pane && at && at.top - pane.top < 220 && pane.bottom - at.bottom > at.top - pane.top ? 'below' : 'above');
+    setAlign(pane && at && at.left + 220 > pane.right ? 'right' : 'left');
     setMenu('share');
   };
   const copy = async () => say((await copyText(text)) ? 'Copied' : 'Couldn’t copy');
@@ -54,11 +57,11 @@ export function MessageActions({ text, botId, author }: { text: string; botId: s
         <button type="button" className="msg-actions__btn" onClick={() => (menu ? setMenu(null) : open())} aria-label="Share message" aria-expanded={!!menu} title="Share">
           <Icon name="share" size={12} opacity={0.6} />
         </button>
-        {menu === 'share' && <Menu items={shareItems} onClose={() => setMenu(null)} align="left" placement={placement} ignoreAnchor />}
+        {menu === 'share' && <Menu items={shareItems} onClose={() => setMenu(null)} align={align} placement={placement} ignoreAnchor />}
         {menu === 'forward' && (
           <Menu
             items={others.map((b) => ({ key: b.id, label: displayName(b), hint: b.kind === 'team' ? 'Team' : undefined, onSelect: () => void forward(b.id, displayName(b)) }))}
-            onClose={() => setMenu(null)} align="left" placement={placement} ignoreAnchor
+            onClose={() => setMenu(null)} align={align} placement={placement} ignoreAnchor
           />
         )}
       </span>
