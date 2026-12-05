@@ -106,7 +106,7 @@ const canLink = (() => {
   try { fs.symlinkSync(d, path.join(d, 'l')); return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); }
 })();
 
-test('links leading out of its paths are removed; its own stay', { skip: !canLink }, () => {
+test('links leading out of its paths are removed; its own stay', { skip: !canLink }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-'));
   const home = path.join(tmp, 'home');
   const acct = path.join(tmp, 'acct');
@@ -123,7 +123,7 @@ test('links leading out of its paths are removed; its own stay', { skip: !canLin
   // A chain: inside at first, outside in the end.
   fs.symlinkSync(path.join(home, '.env'), path.join(home, 'chain'));
 
-  const gone = removeEscapingLinks(home, [home, acct]).map((p) => path.relative(home, p));
+  const gone = (await removeEscapingLinks(home, [home, acct])).map((p) => path.relative(home, p));
   for (const p of ['.env', path.join('memories', 'MEMORY.md'), 'up']) assert.ok(gone.includes(p), p);
   // `chain` goes too, or is left dangling at the (now removed) .env inside the home: either way it leads nowhere outside.
   const chain = path.join(home, 'chain');

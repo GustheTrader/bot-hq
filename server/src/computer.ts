@@ -227,9 +227,9 @@ const jailOf = (userId: string, screenId: string) =>
   (env.computerProvider === 'local' ? displayJail(userId, Number(displayFor(screenId).slice(1))) : null);
 
 /** What runs on the bot's screen runs in its jail: the desk scripts read it from the screen's jail.json. */
-function noteScreenJail(botId: string, screenId: string) {
+async function noteScreenJail(botId: string, screenId: string) {
   if (env.computerProvider !== 'local' || !env.localBox) return;
-  try { writeScreenJail(screenId, screenJail(botId, screenId)); } catch (e: any) {
+  try { writeScreenJail(screenId, await screenJail(botId, screenId)); } catch (e: any) {
     // Without it an outside bot's Chrome would start unsandboxed: fail the lease instead.
     throw new Error(`could not set up the sandbox for ${screenId}: ${e?.message ?? e}`);
   }
@@ -237,7 +237,7 @@ function noteScreenJail(botId: string, screenId: string) {
 
 async function lease(userId: string, botId: string): Promise<BotScreen> {
   const s = await leaseScreen(userId, botId);
-  noteScreenJail(botId, s.screenId);
+  await noteScreenJail(botId, s.screenId);
   return s;
 }
 
