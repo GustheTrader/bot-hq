@@ -24,13 +24,14 @@ export function MessageActions({ text, botId, author }: { text: string; botId: s
     timer.current = setTimeout(() => setNote(null), 1800);
   };
   // The transcript scrolls (and clips), so the menu opens below the message when there is no room above it, and
-  // grows to the left when the buttons sit near the transcript's right edge (bot replies end there).
+  // grows toward the side with more room (bot replies end at the transcript's right edge).
   const open = () => {
     const el = anchor.current;
     const pane = el?.closest('.transcript')?.getBoundingClientRect();
     const at = el?.getBoundingClientRect();
     setPlacement(pane && at && at.top - pane.top < 220 && pane.bottom - at.bottom > at.top - pane.top ? 'below' : 'above');
-    setAlign(pane && at && at.left + 220 > pane.right ? 'right' : 'left');
+    // Toward whichever side has more room, so a wide menu (long bot names) fits too.
+    setAlign(pane && at && pane.right - at.left < at.right - pane.left ? 'right' : 'left');
     setMenu('share');
   };
   const copy = async () => say((await copyText(text)) ? 'Copied' : 'Couldn’t copy');
