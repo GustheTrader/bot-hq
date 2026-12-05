@@ -374,6 +374,8 @@ export interface BotReview {
   feedback: { cardId: string; title: string; reason: string; at: number }[];
   verdict: 'new' | 'strong' | 'steady' | 'coaching';
   summary: string;
+  /** Research Lab runs it made in the period (null when none). */
+  research?: { runs: number; done: number; failed: number; waiting: number; avgCited: number | null; madeUpCitations: number; unsupportedAxioms: number } | null;
 }
 
 /** A skill that belongs to a project (unlike a bot's own skills, any bot working in the project gets it). */

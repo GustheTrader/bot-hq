@@ -91,6 +91,16 @@ export function PerformancePage() {
               <div className="perf-now">
                 Now: {r.open} open · {r.inReview} waiting for you{r.stuck ? <> · <span className="perf-warn">{r.stuck} stuck 3+ days</span></> : null}
               </div>
+              {r.research && (
+                <div className="perf-now">
+                  Research: {r.research.done} of {r.research.runs} run{r.research.runs === 1 ? '' : 's'} done
+                  {r.research.avgCited !== null && ` · ${r.research.avgCited} sources cited per report`}
+                  {r.research.waiting > 0 && <> · <span className="perf-warn">{r.research.waiting} waiting for you</span></>}
+                  {r.research.failed > 0 && <> · <span className="perf-warn">{r.research.failed} failed</span></>}
+                  {r.research.madeUpCitations > 0 && ` · ${r.research.madeUpCitations} made-up citations caught`}
+                  {r.research.unsupportedAxioms > 0 && ` · ${r.research.unsupportedAxioms} unsupported axioms`}
+                </div>
+              )}
               {r.feedback.length > 0 && (
                 <div className="perf-feedback">
                   <div className="perf-feedback__title">Why work came back</div>

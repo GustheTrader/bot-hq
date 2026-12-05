@@ -38,7 +38,7 @@ interface ConfigUI {
   appSettings: AppSection | null;
   /** The agent Settings → Skills opens on, when it was opened from that agent's settings. */
   skillsBotId: string | null;
-  view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq';
+  view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq' | 'research';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
   launchFolder: string | null;
@@ -59,7 +59,7 @@ interface ConfigUI {
   /** Settings → Skills with this agent picked (the agent's own settings close). */
   openSkillsFor(botId: string): void;
   closeAppSettings(): void;
-  setView(v: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq'): void;
+  setView(v: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq' | 'research'): void;
   setWorkTab(t: WorkTab): void;
   /** Shows the selected bot's chat: inside GnoesisWork when it is open, else in Bot HQ. */
   openChat(): void;

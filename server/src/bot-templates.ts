@@ -50,8 +50,8 @@ export interface BotTemplate {
   requires?: Requirement[];
 }
 
-export type Requirement = 'buildflow';
-const REQUIREMENT_NAMES: Record<Requirement, string> = { buildflow: 'Build-flow' };
+export type Requirement = 'buildflow' | 'research';
+const REQUIREMENT_NAMES: Record<Requirement, string> = { buildflow: 'Build-flow', research: 'Research Lab' };
 
 /** What the browser sees: everything but the functions. */
 export type PublicTemplate = Omit<BotTemplate, 'describe' | 'instructions' | 'routine' | 'validate'> & {
@@ -438,11 +438,48 @@ const maintenancePlans = homeTemplate({
   routine: (v) => ({ name: 'Weekly maintenance plan schedule', schedule: v.schedule, prompt: `Plan this week's and next week's ${v.company} maintenance-plan visits, batched by town in ${v.areas}; list renewals due within 30 days with draft notes; book visits only after approval.` }),
 });
 
+// ---------- domain: Research ----------
+
+/** A long-running research bot on the Pi harness, built on the Research Lab's durable runs. */
+const researchLab: BotTemplate = {
+  id: 'research-lab',
+  kind: 'domain',
+  category: 'Research',
+  portrait: 'Violet Oracle',
+  title: 'Research Lab Lead',
+  blurb: 'Runs long, durable research on the topics you care about: papers and the web in rounds until the gaps close, first-principles reasoning held to the evidence, and a cited report in your Library with a card in Review.',
+  worksWith: ['Research Lab', 'Library', 'Board'],
+  harness: 'pi',
+  requires: ['research'],
+  defaults: { name: 'Research Lead', label: 'Research', avatarColor: 'violet' },
+  inputs: [
+    { key: 'focus', label: 'Research focus', placeholder: 'e.g. longevity interventions, battery chemistry, B2B pricing', required: true, help: 'The field it watches and digs into.' },
+    { key: 'schedule', label: 'Weekly digest', default: '0 8 * * 1', help: 'Cron. Default is Mondays at 8:00.' },
+  ],
+  describe: (v) => `Long-running, cited research on ${v.focus}, with first principles and a weekly digest.`,
+  instructions: (v) => `You are the research lead for: ${v.focus}.
+
+## How you research
+- Quick factual questions: papers_search (and paper_read for the passages that matter). Cite what you use.
+- Anything that needs real digging: research_start. It runs for minutes to days, survives restarts, and writes a cited report to the Library (research/) with a card in Review. Use rounds 2-3 for open questions, and a max_minutes limit for anything time-boxed.
+- Follow runs with research_status. A run that says it is waiting needs a person (to approve its plan or give it more budget): tell the person what it is waiting for; you cannot answer it yourself.
+- Never use a paid Alexandria tool without a person saying yes first. alexandria_find and alexandria_inspect are free; alexandria_run refuses anything that costs credits unless this computer allows it.
+
+## House rules
+- Every claim you pass on comes from a source you can name. Say plainly when the evidence is thin or conflicting.
+- Prefer first principles over analogy: what must be true, and what the evidence shows, before what people usually say.
+- Do not start more than one research run on the same question. Your memory holds what past runs found: recall it first.
+- Self-improvement: rsi_start runs an experiment on how reports are written; rsi_status shows it. Only a person can promote a result, in the Research Lab.`,
+  routine: (v) => ({ name: 'Weekly research digest', schedule: v.schedule, prompt: `Weekly digest on ${v.focus}: check research_status for runs that finished or are waiting since last week and summarise each in 3 lines with its report path; say what any waiting run needs from a person. Then pick the most important open question in ${v.focus} and start one research run on it (rounds 2, max_minutes 240). Finally check rsi_status: if no self-improvement experiment ran in the last 30 days, start one with rsi_start, and say a person should look at any result that is ready to promote.` }),
+};
+
 export const TEMPLATES: BotTemplate[] = [
   // technical
   softwareFactory, productEngineer, qaEngineer, codeReaper, latencyOptimizer, codeHealth, technicalWriter, migrationEngineer,
   // domain: Home Service
   dispatchLead, marginWatch, leadFollowUp, maintenancePlans,
+  // domain: Research
+  researchLab,
 ];
 
 /** The technical templates work in a GitHub repository. */
