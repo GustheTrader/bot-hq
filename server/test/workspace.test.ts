@@ -97,6 +97,9 @@ test('resolveShowPath allows files in the workspace or the bot library, nothing 
   assert.equal(W.resolveShowPath(path.join(lib, 'bot_x', 'r.txt'), 'bot_x', lib).real, path.join(lib, 'bot_x', 'r.txt'));
   assert.throws(() => W.resolveShowPath(os.homedir(), 'bot_x', lib), /outside/);
   assert.throws(() => W.resolveShowPath('relative/x.md', 'bot_x'), /not a file/);
+  // A bot of another account: only its own Library, never the owner's workspace.
+  assert.throws(() => W.resolveShowPath(f, 'bot_x', lib, true), /outside/);
+  assert.equal(W.resolveShowPath(path.join(lib, 'bot_x', 'r.txt'), 'bot_x', lib, true).real, path.join(lib, 'bot_x', 'r.txt'));
   assert.throws(() => W.resolveShowPath(path.join(projects, 'nope.md'), 'bot_x'), /not on the computer/);
 });
 

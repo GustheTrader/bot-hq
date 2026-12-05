@@ -306,9 +306,73 @@ def screen_env(n):
     return env
 
 
-def spawn(argv, env, log_name, cwd=None):
-    """Start a long-lived program fully detached from us. Returns its pid."""
+def screen_jail(n):
+    """The jail everything we start on screen n runs in, or None (the owner's screens).
+
+    Bot HQ writes screens/<n>/jail.json for the screen of a bot whose account does not own the computer (see
+    server/src/screen-jail.ts): its programs then run as that account's unprivileged user, seeing only its own paths,
+    on a network of their own.
+    """
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    j = read_json(screen_dir(n) + '/jail.json')
+    return j if isinstance(j, dict) and isinstance(j.get('spec'), dict) else None
+
+
+def jailed_argv(jail, argv, env, cwd=None, publish=()):
+    """argv and env to run `argv` in the screen's jail: a clean environment, its own HOME, no session bus of ours."""
+    spec = dict(jail['spec'])
+    spec['cwd'] = cwd or spec.get('cwd') or '/tmp'
+    if publish:
+        net = dict(spec.get('net') or {})
+        net['in'] = sorted(set(list(net.get('in') or []) + [int(p) for p in publish]))
+        spec['net'] = net
+    keep = ('PATH', 'LANG', 'DISPLAY', 'HQ_SCREEN', 'GTK_THEME', 'XDG_CURRENT_DESKTOP', 'NO_AT_BRIDGE', 'TERM')
+    env = dict((k, v) for k, v in env.items() if k in keep)
+    env.update({'HOME': '/tmp', 'USER': 'bot'})
+    return [jail.get('python') or 'python3', '-I', jail['script'], json.dumps(spec), '--'] + list(argv), env
+
+
+def give_back(paths, jail):
+    """Hand folders Bot HQ wrote as root (a Chrome profile) back to the jail's user. Links are re-owned, never followed."""
+    uid, gid = int(jail['spec']['uid']), int(jail['spec']['gid'])
+    for top in paths:
+        for root, dirs, files in os.walk(top):
+            for name in [root] + [os.path.join(root, x) for x in dirs + files]:
+                try:
+                    os.lchown(name, uid, gid)
+                except OSError:
+                    pass
+
+
+def remove_escaping_links(top, allowed):
+    """Remove links under `top` that lead outside `allowed`, before we write there as root (the jail's user owns it)."""
+    ok = [os.path.realpath(a) for a in allowed]
+    inside = lambda p: any(p == a or p.startswith(a.rstrip('/') + '/') for a in ok)
+    for root, dirs, files in os.walk(top):
+        for name in dirs + files:
+            full = os.path.join(root, name)
+            if os.path.islink(full) and not inside(os.path.realpath(full)):
+                try:
+                    os.unlink(full)
+                except OSError:
+                    pass
+
+
+def spawn(argv, env, log_name, cwd=None, jail=True, publish=()):
+    """Start a long-lived program fully detached from us. Returns its pid.
+
+    On a screen with a jail (screen_jail) the program runs in it, unless `jail` is False: only for our own desk pieces
+    (the dock, the home server), which launch what they start through here again.
+    """
     os.makedirs(LOGS, exist_ok=True)
+    j = screen_jail(env.get('HQ_SCREEN')) if jail else None
+    if j:
+        argv, env = jailed_argv(j, argv, env, cwd, publish)
+        cwd = '/'
+
     for child in list(_children):          # reap what has exited since last time
         if child.poll() is not None:
             _children.remove(child)
@@ -601,7 +665,13 @@ def open_terminal(n, command=None, title=None):
         env['DBUS_SESSION_BUS_ADDRESS'] = bus
     title = (title or 'Terminal').replace('\n', ' ')[:120]
     script = None
-    if command is not None:
+    jail = screen_jail(n)
+    if jail:
+        env.pop('DBUS_SESSION_BUS_ADDRESS', None)
+    if command is not None and jail:
+        # In the jail our folder is not there: the command goes on the command line instead of in a script file.
+        script = None
+    elif command is not None:
         folder = screen_dir(n) + '/term'
         os.makedirs(folder, exist_ok=True)
         for old in os.listdir(folder):
@@ -614,7 +684,11 @@ def open_terminal(n, command=None, title=None):
         script = '%s/run-%d-%d.sh' % (folder, int(time.time()), os.getpid())
         write_atomic(script, '#!/bin/bash\ncd "$HOME" 2>/dev/null\n%s\n' % command, 0o700)
     keep = None
-    if script:
+    if command is not None and jail:
+        keep = ('bash -l -c %s; code=$?; echo; if [ "$code" -eq 0 ]; then msg="Finished. You can close this window."; '
+                'else msg="Stopped with code $code. You can close this window."; fi; '
+                'printf "\\033[2m%%s\\033[0m\\n" "$msg"; exec sleep infinity' % shlex.quote('cd "$HOME" 2>/dev/null; ' + command))
+    elif script:
         # The window stays open after the command ends, with one plain line saying how it went.
         keep = ('bash -l %s; code=$?; echo; if [ "$code" -eq 0 ]; then msg="Finished. You can close this window."; '
                 'else msg="Stopped with code $code. You can close this window."; fi; '
@@ -662,7 +736,8 @@ def settle_window(n, pid, wait=4.0):
 
 def open_files(n):
     env = screen_env(n)
-    start = FILES if os.path.isdir(FILES) else env['HOME']
+    jail = screen_jail(n)
+    start = jail['spec'].get('cwd') if jail else (FILES if os.path.isdir(FILES) else env['HOME'])
     for name in ('thunar', 'nautilus', 'nemo', 'pcmanfm', 'caja'):
         if shutil.which(name):
             return spawn([name, start], env, 'files-%d' % int(n))
@@ -887,8 +962,15 @@ def start_browser(n, bot_id, accent=None, restart=False, log=None):
             say('stopping stale Chrome %d (%s) on screen %d' % (pid, udd, n))
             stop_browser(os.path.basename(udd))
     started = False
+    jail = screen_jail(n)
     if not running:
+        if jail:
+            # The profile belongs to the jail's user: no link in it may lead our root writes elsewhere.
+            os.makedirs(profile_dir(bot_id), exist_ok=True)
+            remove_escaping_links(profile_dir(bot_id), [profile_dir(bot_id)])
         prepare_profile(bot_id, accent)
+        if jail:
+            give_back([profile_dir(bot_id)] + [p for p in jail.get('chown') or [] if p == profile_dir(bot_id)], jail)
         env = screen_env(n)
         argv = [
             binary,
@@ -900,7 +982,10 @@ def start_browser(n, bot_id, accent=None, restart=False, log=None):
             '--start-maximized',
             '%s=%d' % (SCREEN_FLAG, n),     # ours: lets us tell later which screen this Chrome is on
         ]
-        spawn(argv, env, 'chrome-%d' % n)
+        if jail:
+            argv[1:1] = [a for a in jail.get('chromeArgs') or [] if a.startswith('--proxy-server=')]
+        # In a jail, its DevTools port is served from inside the jail to this computer's 127.0.0.1.
+        spawn(argv, env, 'chrome-%d' % n, publish=[cdp_port(n)] if jail else ())
         started = True
     # Wait until DevTools answers; that is when the browser is really up.
     deadline = time.time() + (40 if started else 6)
@@ -983,7 +1068,14 @@ def open_browser(n):
             if wins:
                 activate_window(n, wins[-1]['id'])
                 return mains[0]
-            # Running without a window: ask it for one.
+            # Running without a window: ask it for one. A sandboxed one through DevTools: a second Chrome started in
+            # another jail could not reach the first.
+            if screen_jail(n):
+                try:
+                    cdp(n, '/json/new?chrome://newtab/', method='PUT')
+                except Exception:
+                    pass
+                return mains[0]
             return spawn([chrome_bin(), '--user-data-dir=%s' % profile_dir(bot_id), '--class=%s' % BROWSER_CLASS,
                           '--new-window'], screen_env(n), 'chrome-%d' % int(n))
         return start_browser(n, bot_id, (look.get('colors') or {}).get('accent'))['pid']

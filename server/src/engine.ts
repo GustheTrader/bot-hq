@@ -15,7 +15,7 @@ import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
 import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
-import { chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, jailCommand, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
+import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -168,7 +168,7 @@ function extraMcpServers(): Record<string, any> {
 }
 
 /** Create or refresh the home. config.yaml is created once; after that only the keys we own are patched. */
-async function writeHome(botId: string): Promise<{ home: string; key: string; display: string | null }> {
+async function writeHome(botId: string): Promise<{ home: string; key: string; display: string | null; cdp: string }> {
   const b = botRow(botId);
   const home = homeFor(botId);
   fs.mkdirSync(path.join(home, 'logs'), { recursive: true });
@@ -254,7 +254,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   writePrivate(envFile, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   writePrivate(path.join(home, KEYS_STAMP), keysStamp());
 
-  return { home, key, display };
+  return { home, key, display, cdp };
 }
 
 /**
@@ -388,6 +388,31 @@ function accountPaths(userId: string): string[] {
   return [accountGhDir(userId), claudeDir(userId), codexDir(userId), path.dirname(signInFile(userId, 'grok'))];
 }
 
+/** What a sandboxed bot's jails may write: its engine's home (when it has one), its Library, its account's sign-ins. */
+export function botJailPaths(botId: string): { userId: string; home: string | null; libDir: string; accountPaths: string[] } | null {
+  const b = botRow(botId);
+  if (!b) return null;
+  return {
+    userId: b.user_id,
+    home: b.engine === 'managed' ? homeFor(botId) : null,
+    libDir: env.localBox ? `${env.onBox.files}/${botId}` : path.join(homeFor(botId), 'workspace'),
+    accountPaths: accountPaths(b.user_id),
+  };
+}
+
+/** The read-only part every jail of a bot shares: the Hermes install and the PATH folders outside private places. */
+export function jailCommon() {
+  return {
+    programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools')],
+    pathEnv: process.env.PATH ?? '',
+    privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
+    copies: hermesInstallCopies(env.hermesHome),
+    extraRo: list(process.env.SANDBOX_RO),
+    extraHide: list(process.env.SANDBOX_HIDE),
+    blocked: list(process.env.SANDBOX_BLOCKED),
+  };
+}
+
 /** The gateway's pid: the sandbox's, or one from the pid file that belongs to this home and is alive. */
 function gatewayPid(botId: string): number | null {
   const jailed = jailPid(botId);
@@ -478,7 +503,7 @@ async function startGateway(botId: string): Promise<void> {
     }
   }
 
-  const { key, display } = await writeHome(botId);
+  const { key, display, cdp } = await writeHome(botId);
   keys.set(botId, key);
   if (gatewayPid(botId)) await stopGateway(botId);
 
@@ -494,18 +519,31 @@ async function startGateway(botId: string): Promise<void> {
     const uid = sandboxUid(b.user_id);
     const mine = [home, libDir, ...accountPaths(b.user_id)].filter((p) => fs.existsSync(p));
     for (const p of mine) chownTree(p, uid, uid);
+    const xDir = display ? jailXDir(display) : null;
+    const common = jailCommon();
     const spec = engineJailSpec({
       userId: b.user_id,
       home,
       cwd: libDir,
       accountPaths: mine.filter((p) => p !== home && p !== libDir),
-      programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools')],
-      pathEnv: process.env.PATH ?? '',
-      privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
-      display: !!display,
-      copies: hermesInstallCopies(env.hermesHome),
-      extraRo: list(process.env.SANDBOX_RO),
-      extraHide: list(process.env.SANDBOX_HIDE),
+      programs: common.programs,
+      pathEnv: common.pathEnv,
+      privateRoots: common.privateRoots,
+      // Only its own screen's X socket: a screen not (yet) sandboxed is not shown at all.
+      display: !!xDir,
+      xDir,
+      copies: common.copies,
+      // Its own network: Bot HQ's MCP and free-model relay for this bot only, its own Chrome, the internet through the
+      // jail's proxy. The gateway's port is served back to this computer, where Bot HQ talks to it.
+      net: botNet({
+        hqUrl: env.mcpBaseUrl,
+        hqPaths: botHqPaths(botId),
+        cdpPort: loopbackPort(cdp),
+        publish: [Number(botRow(botId).engine_port)],
+        blocked: common.blocked,
+      }),
+      extraRo: common.extraRo,
+      extraHide: common.extraHide,
     });
     // The spec names the bot's home, so the jail's command line names the bot (jailPid checks that).
     ({ command, args } = jailCommand(spec, [env.hermesBin, ...args], process.env.SANDBOX_PYTHON || 'python3'));

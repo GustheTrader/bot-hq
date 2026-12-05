@@ -162,15 +162,16 @@ export const GITHUB_LOGIN_COMMAND = 'gh auth login --hostname github.com --git-p
 
 /**
  * A file or folder a bot linked to in its reply (an absolute path on the computer), checked before it is shown:
- * it must exist and be inside the workspace roots or that bot's own Library. Returns its real path.
+ * it must exist and be inside the workspace roots or that bot's own Library. Returns its real path. With `ownOnly` (a
+ * bot of an account that does not own the computer) only its own Library: the workspace is the owner's.
  */
-export function resolveShowPath(raw: unknown, botId: string, libRoot = env.onBox.files): { real: string; isDir: boolean } {
+export function resolveShowPath(raw: unknown, botId: string, libRoot = env.onBox.files, ownOnly = false): { real: string; isDir: boolean } {
   let p = typeof raw === 'string' ? raw.trim() : '';
   if (p.startsWith('file://')) { try { p = decodeURIComponent(new URL(p).pathname); } catch { p = ''; } }
   if (!p || !path.isAbsolute(p) || p.includes('\0') || p.includes('\n') || p.includes('\r')) throw new ProjectError('That is not a file on the computer.');
   let real: string;
   try { real = fs.realpathSync(p); } catch { throw new ProjectError('That file is not on the computer (it may have moved).', 404); }
   const lib = (() => { try { return fs.realpathSync(path.join(libRoot, botId)); } catch { return null; } })();
-  if (!insideRoots(real) && !(lib && within(real, lib))) throw new ProjectError('That file is outside the folders Bot HQ may show.', 409);
+  if (!(lib && within(real, lib)) && (ownOnly || !insideRoots(real))) throw new ProjectError('That file is outside the folders Bot HQ may show.', 409);
   return { real, isDir: fs.statSync(real).isDirectory() };
 }

@@ -6,7 +6,8 @@ import { agent37, Agent37Error } from './agent37.js';
 import { orgo, OrgoError, type OrgoScreen } from './orgo.js';
 import { local } from './local.js';
 import { cdpPortFor, dressScreen, resetScreen, undressScreen, type DeskBot } from './desk.js';
-import { boxFor } from './box.js';
+import { boxFor, displayFor } from './box.js';
+import { displayJail, screenJail, writeScreenJail } from './screen-jail.js';
 import { boxIdFor, CLIENT_NO_BOX, CLIENT_NOT_ANSWERING, ClientBoxError, ensureBoxId, isCreating, NoBoxError, perAccountBoxes } from './boxes.js';
 import type { ComputerState } from './types.js';
 
@@ -221,7 +222,26 @@ export function screenFor(userId: string, botId: string): Promise<BotScreen> {
   return p;
 }
 
+/** An outside account's display runs in its jail (screen-jail.ts); null for the owner's, and off this computer. */
+const jailOf = (userId: string, screenId: string) =>
+  (env.computerProvider === 'local' ? displayJail(userId, Number(displayFor(screenId).slice(1))) : null);
+
+/** What runs on the bot's screen runs in its jail: the desk scripts read it from the screen's jail.json. */
+function noteScreenJail(botId: string, screenId: string) {
+  if (env.computerProvider !== 'local' || !env.localBox) return;
+  try { writeScreenJail(screenId, screenJail(botId, screenId)); } catch (e: any) {
+    // Without it an outside bot's Chrome would start unsandboxed: fail the lease instead.
+    throw new Error(`could not set up the sandbox for ${screenId}: ${e?.message ?? e}`);
+  }
+}
+
 async function lease(userId: string, botId: string): Promise<BotScreen> {
+  const s = await leaseScreen(userId, botId);
+  noteScreenJail(botId, s.screenId);
+  return s;
+}
+
+async function leaseScreen(userId: string, botId: string): Promise<BotScreen> {
   const id = await ensureComputer(userId);
   const mine = db.prepare(`
     SELECT screen_id, width, height,
@@ -235,7 +255,10 @@ async function lease(userId: string, botId: string): Promise<BotScreen> {
       return { computerId: id, screenId: mine.screen_id, width: mine.width ?? undefined, height: mine.height ?? undefined };
     }
     try {
-      const s = await orgo.getScreen(id, mine.screen_id); // on a local computer this also starts a sleeping display
+      // On a local computer this also starts a sleeping display (as its account's, in its jail, for an outside account).
+      const s = env.computerProvider === 'local'
+        ? await local.getScreen(id, mine.screen_id, jailOf(userId, mine.screen_id))
+        : await orgo.getScreen(id, mine.screen_id);
       verified.set(botId, Date.now());
       if (asleep.delete(botId)) {
         console.log(`[screen-sleep] woke ${mine.screen_id} for ${botId}`);
@@ -261,9 +284,13 @@ async function lease(userId: string, botId: string): Promise<BotScreen> {
     screen = { ...screen, id: 'default' };
   } else {
     screen = existing.find((s) => s.id !== 'default' && !s.default && !taken.has(s.id));
+    // A free display left running: started again for this account if it ran for someone else (local.ts).
+    if (screen && env.computerProvider === 'local') screen = await local.getScreen(id, screen.id, jailOf(userId, screen.id));
     if (!screen) {
       if (existing.length >= env.maxBots) throw new Error(`Every screen on the computer is in use (${env.maxBots} at most). Remove a bot to free one.`);
-      screen = env.computerProvider === 'local' ? await local.createScreen(id, taken) : await orgo.createScreen(id);
+      screen = env.computerProvider === 'local'
+        ? await local.createScreen(id, taken, (n) => jailOf(userId, n === 99 ? 'default' : `screen-${n}`))
+        : await orgo.createScreen(id);
     }
   }
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at,width,height) VALUES (?,?,?,?,?,?)').run(botId, userId, screen.id, now(), screen.width || null, screen.height || null);
@@ -336,6 +363,7 @@ export function releaseScreen(botId: string): Promise<void> {
     const stillLeased = db.prepare('SELECT 1 FROM screens WHERE screen_id=? LIMIT 1').get(mine.screen_id);
     if (mine.screen_id !== 'default' && !stillLeased) {
       try { await undressScreen(botId, mine.screen_id); } catch (e: any) { console.warn(`[computer] undress failed: ${e?.message ?? e}`); }
+      if (env.computerProvider === 'local' && env.localBox) { try { writeScreenJail(mine.screen_id, null); } catch { /* the next lease writes it anew */ } }
     }
     hub.emit(mine.user_id, { type: 'computer', state: computerState(mine.user_id) });
   });

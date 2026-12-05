@@ -1,8 +1,11 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { env } from './env.js';
 import { shellPath } from './profile.js';
+import { X_SOCKET_BASE } from './sandbox.js';
+import type { DisplayJail } from './screen-jail.js';
 
 /**
  * The "local" computer: this server runs on the bots' machine itself (a Zo server, a VPS, a spare box)
@@ -37,6 +40,9 @@ function sh(command: string, timeoutSec = 30, display?: number): Promise<{ outpu
   });
 }
 
+/** One shell word. */
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
 const notFound = (what: string) => Object.assign(new Error(`${what} not found`), { status: 404 });
 
 /** The VNC password (x11vnc keeps only 8 characters). Made once, kept in DIR, never sent to the browser. */
@@ -57,28 +63,49 @@ const alive = async (n: number) => (await sh(`xdpyinfo -display :${n} >/dev/null
  * The script that brings display :n up. DIR appears only as one shell word (QDIR), also in the failure message: a
  * folder named like $(...) must not run anything. In the default layout QDIR is DIR, so the script is as it was.
  */
-export function startDisplayScript(n: number): string {
+export function startDisplayScript(n: number, jail: DisplayJail | null = null): string {
   // Each piece is started detached and its pid kept in DIR/<piece>-N.pid; a live pid means "running".
   // (Matching command lines with pgrep -f would also match this very script, which names them.)
   // setsid makes each piece its own process group, so stopping one kills the group (xfwm4's D-Bus too).
   // xfwm4 needs a session bus for its settings (Xfconf), hence dbus-run-session.
+  // An outside account's display (screen-jail.ts): the X server and window manager run in its jail, as its uid, with a
+  // clean environment. The X socket is made in the account's own folder; the computer reaches it through a link.
+  const owner = jail ? jail.owner : 'root';
+  const J = jail ? `env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 DISPLAY=:${n} NO_AT_BRIDGE=1 ${jail.argv.map(q).join(' ')} ` : '';
+  const xdir = jail ? q(jail.xDir) : '';
+  const makeXDir = jail
+    ? `  mkdir -p ${q(path.posix.dirname(jail.xDir))} && chmod 711 ${q(path.posix.dirname(jail.xDir))}
+  rm -rf ${xdir} && mkdir -m 700 ${xdir} && chown ${jail.uid}:${jail.uid} ${xdir}
+`
+    : '';
+  const linkX = jail
+    ? `  for i in $(seq 50); do [ -S ${xdir}/X${n} ] && break; sleep 0.1; done
+  ln -sfn ${xdir}/X${n} /tmp/.X11-unix/X${n}
+`
+    : '';
   const script = `
 set -u
 cd ${QDIR}
 up() { [ -f "$1-${n}.pid" ] && kill -0 "$(cat "$1-${n}.pid")" 2>/dev/null; }
 start() { local name=$1; shift; setsid nohup "$@" >"$name-${n}.log" 2>&1 & echo $! >"$name-${n}.pid"; }
+if [ "$(cat owner-${n} 2>/dev/null || echo root)" != "${owner}" ]; then
+  # Started for someone else (or outside the sandbox): stop it all and start it again for this account.
+  for p in ws vnc wm xvfb; do [ -f $p-${n}.pid ] && kill -- -$(cat $p-${n}.pid) 2>/dev/null; rm -f $p-${n}.pid; done
+  for i in $(seq 30); do xdpyinfo -display :${n} >/dev/null 2>&1 || break; sleep 0.1; done
+fi
+echo "${owner}" >owner-${n}
 if ! xdpyinfo -display :${n} >/dev/null 2>&1; then
   rm -f /tmp/.X${n}-lock /tmp/.X11-unix/X${n}
-  start xvfb Xvfb :${n} -screen 0 ${W}x${H}x24 -nolisten tcp
-  for i in $(seq 50); do xdpyinfo -display :${n} >/dev/null 2>&1 && break; sleep 0.1; done
+${makeXDir}  start xvfb ${J}Xvfb :${n} -screen 0 ${W}x${H}x24 -nolisten tcp
+${linkX}  for i in $(seq 50); do xdpyinfo -display :${n} >/dev/null 2>&1 && break; sleep 0.1; done
 fi
 xdpyinfo -display :${n} >/dev/null 2>&1 || { echo "Xvfb :${n} did not start"; exit 1; }
 if ! up wm; then
-  if command -v xfwm4 >/dev/null; then NO_AT_BRIDGE=1 start wm dbus-run-session -- xfwm4 --display=:${n} --compositor=off --sm-client-disable
-  elif command -v openbox >/dev/null; then start wm openbox --display :${n}
+  if command -v xfwm4 >/dev/null; then NO_AT_BRIDGE=1 start wm ${J}dbus-run-session -- xfwm4 --display=:${n} --compositor=off --sm-client-disable
+  elif command -v openbox >/dev/null; then start wm ${J}openbox --display :${n}
   fi
 fi
-up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet
+up vnc || start vnc x11vnc -display :${n} -rfbport ${vncPort(n)} -localhost -rfbauth ${QDIR}/vnc.rfbauth -forever -shared -noxdamage -quiet${jail ? ' -noremote -noshm' : ''}
 up ws || start ws websockify 127.0.0.1:${wsPort(n)} 127.0.0.1:${vncPort(n)}
 for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/${wsPort(n)}) 2>/dev/null && { echo ok; exit 0; }; sleep 0.1; done
 echo "the VNC bridge for :${n} did not come up (see ${QDIR === DIR ? DIR : `"${QDIR}"`})"; exit 1
@@ -87,15 +114,16 @@ echo "the VNC bridge for :${n} did not come up (see ${QDIR === DIR ? DIR : `"${Q
 }
 
 /** Bring display :n up with everything a screen needs. Idempotent: running pieces are left alone. */
-async function startDisplay(n: number): Promise<void> {
+async function startDisplay(n: number, jail: DisplayJail | null = null): Promise<void> {
   await password();
-  const r = await sh(startDisplayScript(n), 40);
+  const r = await sh(startDisplayScript(n, jail), 40);
   if (r.exit_code !== 0) throw new Error(r.output.trim().slice(-300) || `could not start display :${n}`);
 }
 
 async function stopDisplay(n: number): Promise<void> {
   if (n === DEFAULT_DISPLAY) return; // the main screen stays
-  await sh(`cd ${QDIR} && for p in ws vnc wm xvfb; do [ -f $p-${n}.pid ] && kill -- -$(cat $p-${n}.pid) 2>/dev/null; rm -f $p-${n}.pid; done; true`, 15);
+  await sh(`cd ${QDIR} && for p in ws vnc wm xvfb; do [ -f $p-${n}.pid ] && kill -- -$(cat $p-${n}.pid) 2>/dev/null; rm -f $p-${n}.pid; done; `
+    + `if [ -L /tmp/.X11-unix/X${n} ]; then rm -f /tmp/.X11-unix/X${n}; fi; rm -rf ${q(`${X_SOCKET_BASE}/${n}`)}; true`, 15);
 }
 
 const screen = (n: number) => ({ id: idFor(n), display: `:${n}`, width: W, height: H, default: n === DEFAULT_DISPLAY });
@@ -115,7 +143,6 @@ async function listScreens() {
 }
 
 const xdo = (n: number, args: string) => sh(`xdotool ${args}`, 15, n).then(() => ({ ok: true }));
-const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Same shape as the Orgo client in orgo.ts, so either can stand behind `orgo`. */
 export const local = {
@@ -130,20 +157,22 @@ export const local = {
   vncUrl: (_id: string, screenId: string, _password: string) => `ws://127.0.0.1:${wsPort(numFor(screenId))}`,
 
   listScreens: (_id: string) => listScreens(),
-  createScreen: async (_id: string, reserved?: ReadonlySet<string>) => {
+  /** `jail` (screen-jail.ts) for an outside account's display: picked by number, so it is made for the number found. */
+  createScreen: async (_id: string, reserved?: ReadonlySet<string>, jailFor?: (n: number) => DisplayJail | null) => {
     for (let n = DEFAULT_DISPLAY + 1; n <= lastDisplay(); n++) {
       if (reserved?.has(idFor(n)) || await alive(n)) continue;
-      await startDisplay(n);
+      await startDisplay(n, jailFor?.(n) ?? null);
       return screen(n);
     }
     throw new Error(`every display from :${DEFAULT_DISPLAY + 1} to :${lastDisplay()} is in use`);
   },
-  getScreen: async (_id: string, screenId: string) => {
+  getScreen: async (_id: string, screenId: string, jail: DisplayJail | null = null) => {
     const n = numFor(screenId);
     if (!Number.isInteger(n) || n < DEFAULT_DISPLAY || (n > lastDisplay() && !(await alive(n)))) {
       throw notFound(`screen ${screenId}`);
     }
-    await startDisplay(n); // restore a reserved display after a restart if needed
+    if (n === DEFAULT_DISPLAY) jail = null; // the computer's own screen is never anyone else's
+    await startDisplay(n, jail); // restore a reserved display after a restart if needed (and as its account's)
     return screen(n);
   },
   deleteScreen: async (_id: string, screenId: string) => { await stopDisplay(numFor(screenId)); },
