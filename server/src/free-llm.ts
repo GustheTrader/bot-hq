@@ -28,52 +28,79 @@ const ollamaKey = () => savedKeys()['ollama-cloud'] || process.env.OLLAMA_API_KE
  */
 export const FREE_FALLBACK = (process.env.FREE_FALLBACK ?? 'modal-deepseek').trim();
 type Target = { name: string; url: string; key: string; model: string };
-let fallbackCache: { at: number; target: Target | null } | null = null;
+/** Only a backup that was found is kept (10 minutes): one failed lookup is tried again on the next request. */
+let fallbackCache: { at: number; target: Target } | null = null;
+
+/** The key a key_cmd printed: one line, or Hermes' JSON form with access_token. Anything else is no key. */
+export function keyFromOutput(out: string): string {
+  const text = out.trim();
+  if (!text) return '';
+  if (text.startsWith('{')) {
+    try { const j = JSON.parse(text); return typeof j?.access_token === 'string' ? j.access_token.trim() : ''; } catch { return ''; }
+  }
+  return text.includes('\n') ? '' : text;
+}
 
 function runKeyCmd(cmd: string): Promise<string> {
   return new Promise((resolve) => {
-    execFile('sh', ['-c', cmd], { timeout: 10_000, maxBuffer: 64 * 1024 }, (err, out) => resolve(err ? '' : String(out).trim()));
+    execFile('sh', ['-c', cmd], { timeout: 10_000, maxBuffer: 64 * 1024 }, (err, out) => {
+      // Never the command itself in the log: it may hold the key.
+      if (err) { console.warn(`[free-llm] the ${FREE_FALLBACK} key could not be fetched (its key_cmd failed)`); resolve(''); return; }
+      const key = keyFromOutput(String(out));
+      if (!key) console.warn(`[free-llm] the ${FREE_FALLBACK} key_cmd printed no usable key`);
+      resolve(key);
+    });
   });
 }
 
 export async function fallbackTarget(): Promise<Target | null> {
   if (!FREE_FALLBACK || FREE_FALLBACK === 'none') return null;
   if (fallbackCache && Date.now() - fallbackCache.at < 10 * 60_000) return fallbackCache.target;
-  let target: Target | null = null;
   try {
     const cfg: any = YAML.parse(fs.readFileSync(path.join(env.hermesHome, 'config.yaml'), 'utf8'));
     const p = cfg?.providers?.[FREE_FALLBACK];
-    const model = p?.default_model ?? (p?.models && typeof p.models === 'object' ? Object.keys(p.models)[0] : undefined);
-    const key = p?.api_key ? String(p.api_key) : p?.key_cmd ? await runKeyCmd(String(p.key_cmd)) : '';
-    if (p?.api && model && key) target = { name: FREE_FALLBACK, url: String(p.api).replace(/\/+$/, ''), key, model: String(model) };
-  } catch { /* no settings, or not readable: no backup */ }
-  fallbackCache = { at: Date.now(), target };
-  return target;
+    const models = p?.models;
+    const model = p?.default_model ?? (Array.isArray(models) ? models[0] : models && typeof models === 'object' ? Object.keys(models)[0] : undefined);
+    // key_cmd first, as Hermes does, so a key that rotates is the one used.
+    const key = p?.key_cmd ? await runKeyCmd(String(p.key_cmd)) : p?.api_key ? String(p.api_key) : '';
+    if (p?.api && model && key) {
+      fallbackCache = { at: Date.now(), target: { name: FREE_FALLBACK, url: String(p.api).replace(/\/+$/, ''), key, model: String(model) } };
+      return fallbackCache.target;
+    }
+  } catch { /* no settings, or not readable: no backup this time */ }
+  return null;
 }
 
-/** Ollama Cloud first, then the backup; the first answer that is not a failure is the one passed back. */
+/** Set when neither Ollama Cloud nor a backup is set up: a configuration problem (503), not a failed answer (502). */
+export class NotSetUp extends Error {}
+
+const callModel = (t: Target, body: any, accept: string) => fetch(`${t.url}/chat/completions`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', authorization: `Bearer ${t.key}`, accept },
+  body: JSON.stringify({ ...body, model: t.model }), // held to the free model, whatever was asked
+  signal: AbortSignal.timeout(15 * 60_000),
+}).catch((e) => e as Error);
+
+const failed = (up: Response | Error) => up instanceof Error || up.status === 429 || up.status >= 500;
+
+/**
+ * Ollama Cloud first; the backup is looked up only when Ollama fails (no answer, 429, 5xx) or has no key, so a healthy
+ * request never waits on the backup's key_cmd.
+ */
 async function complete(body: any, accept: string): Promise<Response | Error> {
-  const targets: Target[] = [];
   const key = ollamaKey();
-  if (key) targets.push({ name: 'ollama-cloud', url: OLLAMA_CLOUD_URL, key, model: env.freeModel });
-  const fb = await fallbackTarget();
-  if (fb) targets.push(fb);
-  if (!targets.length) return new Error('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set.');
-  let last: Response | Error = new Error('no model answered');
-  for (const [i, t] of targets.entries()) {
-    const up = await fetch(`${t.url}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${t.key}`, accept },
-      body: JSON.stringify({ ...body, model: t.model }), // held to the free model, whatever was asked
-      signal: AbortSignal.timeout(15 * 60_000),
-    }).catch((e) => e as Error);
-    const failed = up instanceof Error || up.status === 429 || up.status >= 500;
-    if (!failed || i === targets.length - 1) return up;
-    console.warn(`[free-llm] ${t.name} failed (${up instanceof Error ? up.message : up.status}); trying ${targets[i + 1].name}`);
-    if (!(up instanceof Error)) await up.body?.cancel().catch(() => {});
-    last = up;
+  let first: Response | Error | null = null;
+  if (key) {
+    first = await callModel({ name: 'ollama-cloud', url: OLLAMA_CLOUD_URL, key, model: env.freeModel }, body, accept);
+    if (!failed(first)) return first;
   }
-  return last;
+  const fb = await fallbackTarget();
+  if (!fb) return first ?? new NotSetUp('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set up.');
+  if (first) {
+    console.warn(`[free-llm] ollama-cloud failed (${first instanceof Error ? first.message : first.status}); trying ${fb.name}`);
+    if (!(first instanceof Error)) await first.body?.cancel().catch(() => {});
+  }
+  return callModel(fb, body, accept);
 }
 
 /** The provider entry a bot's config.yaml gets for the free model: Bot HQ's address, and the bot's own token. */
@@ -111,6 +138,7 @@ export async function freeLlm(c: Context, mcpToken: (botId: string) => string): 
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: { message: 'body must be JSON' } }, 400); }
   const up = await complete(body, c.req.header('accept') ?? 'application/json');
+  if (up instanceof NotSetUp) return c.json({ error: { message: up.message } }, 503);
   if (up instanceof Error) return c.json({ error: { message: `The free model did not answer: ${up.message}` } }, 502);
   return new Response(up.body, { status: up.status, headers: { 'content-type': up.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });
 }

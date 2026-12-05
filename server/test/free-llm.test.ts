@@ -7,12 +7,12 @@ import path from 'node:path';
 
 // A stand-in for Ollama Cloud that remembers what it was sent.
 let seen: { auth?: string; body?: any } = {};
-let ollamaDown = false;
+let ollamaDown = 0; // a status to answer with instead, or 0 for a normal answer
 const fake = http.createServer((req, res) => {
   let data = '';
   req.on('data', (c) => (data += c));
   req.on('end', () => {
-    if (ollamaDown) { res.writeHead(503); res.end('down'); return; }
+    if (ollamaDown) { res.writeHead(ollamaDown); res.end('down'); return; }
     seen = { auth: req.headers.authorization, body: JSON.parse(data || '{}') };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
@@ -52,7 +52,7 @@ const { db, now } = await import('../src/db.js');
 (await import('../src/agent/subagents.js')).initSubagents();
 const { api } = await import('../src/routes.js');
 const { mcpToken } = await import('../src/engine.js');
-const { hqFreeEntry } = await import('../src/free-llm.js');
+const { hqFreeEntry, keyFromOutput } = await import('../src/free-llm.js');
 const { freeModelConfig } = await import('../src/computer-owner.js');
 
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_demo', 'demo@example.com', 'Demo', now());
@@ -87,12 +87,41 @@ test('the bot’s settings name Bot HQ and its own token, never the key', () => 
 });
 
 test('when Ollama Cloud fails, the Modal backup answers, with its own key fetched on the server and its own model', async () => {
-  ollamaDown = true;
+  ollamaDown = 503; modalSeen = {};
   try {
     const r = await call(mcpToken('bot_doug'), { model: 'x', messages: [{ role: 'user', content: 'hi' }] });
     assert.equal(r.status, 200);
     assert.equal(((await r.json()) as any).choices[0].message.content, 'from modal');
     assert.equal(modalSeen.auth, 'Bearer MODALKEY');
     assert.equal(modalSeen.body.model, 'deepseek-v4.1-flash');
-  } finally { ollamaDown = false; }
+  } finally { ollamaDown = 0; }
+});
+
+test('a 429 from Ollama Cloud (busy) also goes to the backup', async () => {
+  ollamaDown = 429; modalSeen = {};
+  try {
+    const r = await call(mcpToken('bot_doug'), { messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as any).choices[0].message.content, 'from modal');
+  } finally { ollamaDown = 0; }
+});
+
+test('with no Ollama key saved, the backup answers without Ollama being tried', async () => {
+  const saved = process.env.OLLAMA_API_KEY;
+  delete process.env.OLLAMA_API_KEY;
+  seen = {}; modalSeen = {};
+  try {
+    const r = await call(mcpToken('bot_doug'), { messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(r.status, 200);
+    assert.equal(seen.auth, undefined, 'Ollama was not called');
+    assert.equal(modalSeen.auth, 'Bearer MODALKEY');
+  } finally { process.env.OLLAMA_API_KEY = saved; }
+});
+
+test('a key_cmd may print the key, or Hermes\u2019 JSON with access_token; anything else is no key', () => {
+  assert.equal(keyFromOutput('abc123\n'), 'abc123');
+  assert.equal(keyFromOutput('{"access_token":"tok","expires_in":60}'), 'tok');
+  assert.equal(keyFromOutput('{"nope":1}'), '');
+  assert.equal(keyFromOutput('line one\nline two'), '');
+  assert.equal(keyFromOutput(''), '');
 });
