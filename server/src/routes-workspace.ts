@@ -87,6 +87,9 @@ workspaceApi.post('/terminal', (c) => guard(c, async () => {
   needLocal();
   const b = await body(c);
   const bot = ownBot(c.get('user').id, b.botId);
+  // Project folders are the owner's workspace; a terminal for another account would open in a folder its sandbox
+  // does not show.
+  if (!ownsComputer(c.get('user').id)) throw new ProjectError('Terminals in project folders are only for the computer’s owner: the projects are theirs.', 409);
   const agent = b.agent === 'shell' ? 'shell' : 'opencode';
   const folder = resolveProjectFolder(typeof b.folder === 'string' ? b.folder : '');
   if (agent === 'opencode' && (await boxFor(c.get('user').id).bash('command -v opencode >/dev/null 2>&1', 10)).exit_code !== 0) {
@@ -105,7 +108,7 @@ workspaceApi.post('/show', (c) => guard(c, async () => {
   needLocal();
   const b = await body(c);
   const bot = ownBot(c.get('user').id, b.botId);
-  const { real, isDir } = resolveShowPath(b.path, bot.id);
+  const { real, isDir } = resolveShowPath(b.path, bot.id, undefined, !ownsComputer(c.get('user').id));
   const s = await readyScreen(c.get('user').id, bot.id);
   const url = 'file://' + real.split('/').map(encodeURIComponent).join('/');
   try {

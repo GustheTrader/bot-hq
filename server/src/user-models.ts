@@ -245,6 +245,14 @@ export function status(userId: string): ModelSignIn[] {
  * Links a harness bot's config folders to this account's Claude and ChatGPT sign-ins (whatever is there now), after
  * harness.ts has dropped every link to the owner's. A sign-out leaves the link dangling, which reads as signed out.
  */
+/** The account's folders its bots' sign-in links lead to (writable in their jails: a sign-in can be refreshed). */
+export function accountSignInDirs(userId: string): string[] {
+  return [...new Set([
+    path.dirname(signInFile(userId, 'claude')), claudeDir(userId), path.dirname(signInFile(userId, 'codex')), codexDir(userId),
+    path.dirname(signInFile(userId, 'gemini')), geminiDir(geminiHome(userId)), path.dirname(signInFile(userId, 'grok')),
+  ])];
+}
+
 export function linkHarnessSignIns(dirs: Record<string, string>, userId: string) {
   const links: [string, string][] = [
     [path.join(dirs.CLAUDE_CONFIG_DIR, '.credentials.json'), signInFile(userId, 'claude')],

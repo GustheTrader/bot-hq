@@ -124,7 +124,7 @@ def start_home(restart=False):
     env = hqlib.base_env(99)
     for key in ('HQ_SCREEN', 'DISPLAY', 'GTK_THEME'):
         env.pop(key, None)
-    hqlib.spawn([sys.executable, ROOT + '/hq-home.py'], env, 'home')
+    hqlib.spawn([sys.executable, ROOT + '/hq-home.py'], env, 'home', jail=False)
     end = time.time() + 8
     while time.time() < end:
         try:
@@ -342,7 +342,7 @@ def do_base(base_hash, warnings):
         args = hqlib.cmdline(pid)
         hqlib.stop_pids([pid], grace=2)
         if shell_ok and args[-1].isdigit() and hqlib.look_for(int(args[-1])):
-            hqlib.spawn([sys.executable, ROOT + '/hq-shell.py', args[-1]], hqlib.screen_env(int(args[-1])), 'shell-' + args[-1])
+            hqlib.spawn([sys.executable, ROOT + '/hq-shell.py', args[-1]], hqlib.screen_env(int(args[-1])), 'shell-' + args[-1], jail=False)
     hqlib.write_json(ROOT + '/base.json', {'hash': base_hash, 'shell': shell_ok, 'extension': state.get('id'),
                                            'policy': policy_files, 'installed': installed, 'at': int(time.time())})
     return {'installed': installed, 'policy': policy_files, 'extension': state.get('id'), 'shell': shell_ok}
@@ -371,7 +371,7 @@ def ensure_shell(n, stamp, warnings):
             os.unlink(state_path)
         except OSError:
             pass
-        hqlib.spawn([sys.executable, ROOT + '/hq-shell.py', str(n)], hqlib.screen_env(n), 'shell-%d' % n)
+        hqlib.spawn([sys.executable, ROOT + '/hq-shell.py', str(n)], hqlib.screen_env(n), 'shell-%d' % n, jail=False)
     end = time.time() + 12
     while time.time() < end:
         state = hqlib.read_json(state_path) or {}

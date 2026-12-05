@@ -9,7 +9,12 @@ import { db } from './db.js';
 import { engineKind, mcpToken } from './engine.js';
 import { ownsComputer } from './computer-owner.js';
 import { useAccountGithub } from './account-github.js';
-import { linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
+import { accountSignInDirs, linkHarnessSignIns, onSignInChange, signedIn } from './user-models.js';
+import { accountGhDir } from './account-github.js';
+import { botHqPaths, botNet, chownTree, engineJailSpec, jailCommand, jailXDir, removeEscapingLinks, sandboxUid, type JailSpec } from './sandbox.js';
+import { accountSandboxed } from './screen-jail.js';
+import { cdpPortFor } from './desk.js';
+import { jailCommon } from './engine.js';
 import { geminiCredsFile, geminiDir, selectGeminiAuth } from './gemini-login.js';
 import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
 import { keysStamp } from './provider-keys.js';
@@ -396,18 +401,67 @@ function piHqConfig(cwd: string, botId: string) {
   } catch { /* Pi runs without the app's tools; the turn still works */ }
 }
 
+/**
+ * Harnesses that cannot run in the sandbox yet. A bot of an account that does not own the computer is refused these
+ * (with JAIL_REFUSED) rather than run them as root. Empty when every harness has been checked to run sandboxed.
+ */
+export const NO_JAIL_HARNESSES = new Set<HarnessId>((process.env.SANDBOX_NO_HARNESS ?? '').split(',').map((s) => s.trim()).filter(Boolean) as HarnessId[]);
+export const JAIL_REFUSED = (name: string) => `${name} cannot run in the sandbox that bots of other accounts run in on this computer yet, so it is not available to this bot. Choose another harness.`;
+
+/**
+ * The sandbox a harness of another account's bot runs in (sandbox.ts): as the account's uid, its folder, its harness
+ * home and its account's sign-ins writable, the system and the shared skills read-only, and the same network as its
+ * engine (its own paths of Bot HQ, its screen's Chrome, the internet through the proxy). Null for the owner's bots.
+ */
+function harnessJail(botId: string, cwd: string, screenId: string | null, who: string | null): JailSpec | null {
+  if (!who || !accountSandboxed(who)) return null;
+  const uid = sandboxUid(who);
+  const root = BOT_HOME_MODE === 'shared' ? null : `${HOME_ROOT}/${botId}`;
+  const account = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
+  const mine = [cwd, ...(root ? [root] : []), ...account];
+  // Bot HQ (root) writes into these next (sign-in links, Pi's settings): no link of the bot's may lead it elsewhere.
+  const shared = [SHARED_CONFIG.codex, SHARED_CONFIG.claude, SHARED_CONFIG.pi].flatMap((d) => [`${d}/skills`, `${d}/plugins`]).filter((d) => fs.existsSync(d));
+  for (const p of [cwd, ...(root ? [root] : [])]) removeEscapingLinks(p, [...mine, ...shared]);
+  const common = jailCommon();
+  const display = screenId ? jailXDir(displayFor(screenId)) : null;
+  return engineJailSpec({
+      userId: who,
+      home: root ?? cwd,
+      cwd,
+      accountPaths: account,
+      programs: [fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url))],
+      pathEnv: common.pathEnv,
+      privateRoots: common.privateRoots,
+      display: !!display,
+      xDir: display,
+      extraRo: [...shared, ...common.extraRo],
+      extraHide: common.extraHide,
+      net: botNet({ hqUrl: env.mcpBaseUrl, hqPaths: botHqPaths(botId), cdpPort: screenId && display ? cdpPortFor(screenId) : null, blocked: common.blocked }),
+  });
+}
+
 /** `key` names the process in `agents`: the bot's id, or a separate one for a settings check. */
 function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null, account?: string | null): Agent {
-  const [cmd, ...args] = harness.command!;
+  let [cmd, ...args] = harness.command!;
   const cwd = `${LIB_ROOT}/${botId}`;
   fs.mkdirSync(cwd, { recursive: true });
+  const who = accountOf(botId, account);
+  const jail = harnessJail(botId, cwd, screenId, who);
+  if (jail && NO_JAIL_HARNESSES.has(harness.id)) throw new Error(JAIL_REFUSED(harness.name));
   if (harness.id === 'pi') { quietPi(cwd); piHqConfig(cwd, botId); }
+  const harnessEnvNow = harnessEnv(screenId, harness.id, botId, account);
+  if (jail) {
+    // Everything it writes is the account's own from here on.
+    for (const p of [...jail.rw]) chownTree(p, jail.uid, jail.gid);
+    ({ command: cmd, args } = jailCommand(jail, [cmd, ...args], process.env.SANDBOX_PYTHON || 'python3'));
+    harnessEnvNow.USER = 'bot';
+  }
   const child = spawn(cmd, args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     // Its own process group, so stopping it also stops what it started (Codex runs a helper process).
     detached: true,
-    env: harnessEnv(screenId, harness.id, botId, account),
+    env: harnessEnvNow,
   });
   const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false, stamp: stampFor(accountOf(botId, account)) };
   let buf = '';
