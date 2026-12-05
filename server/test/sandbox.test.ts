@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DEFAULT_HIDE, SANDBOX_UID_BASE, engineJailSpec, hermesInstallCopies, insideReal, jailCommand, removeEscapingLinks, sandboxState, sandboxUid,
+  DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, insideReal,
+  jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid, xSocketDir,
   type FsLike,
 } from '../src/sandbox.js';
 
@@ -152,4 +153,55 @@ test('root-only install metadata is copied in only from read-only paths that exi
   const s = engineJailSpec({ ...input, copies }, zo);
   // .hermes-bootstrap-complete is not in the pretend Zo; the two .env files are outside every read-only path.
   assert.deepEqual(s.copies, ['/root/.hermes/hermes-agent/install-stamp.json']);
+});
+
+test('its network reaches only its own paths of Bot HQ, its own Chrome and the proxy', () => {
+  const net = botNet({ hqUrl: 'http://127.0.0.1:8797', hqPaths: botHqPaths('bot_a'), cdpPort: 9304, publish: [18001] });
+  assert.deepEqual(net.out, [
+    { port: 8797, to: '127.0.0.1:8797', paths: ['/mcp/bot_a', '/api/free-llm/bot_a/'] },
+    { port: 9304, to: '127.0.0.1:9304' },
+  ]);
+  assert.deepEqual(net.in, [18001]);
+  assert.equal(net.proxy, JAIL_PROXY_PORT);
+  // Nothing else of the computer's: no Postgres, no 9router, no other screen.
+  for (const port of [5432, 8790, 9305, 54321]) assert.ok(!net.out.some((o) => o.port === port), String(port));
+});
+
+test('a Bot HQ under a path keeps its prefix; one elsewhere is reached through the proxy', () => {
+  assert.deepEqual(botNet({ hqUrl: 'http://localhost:8787/hq/', hqPaths: botHqPaths('bot_a') }).out[0].paths, ['/hq/mcp/bot_a', '/hq/api/free-llm/bot_a/']);
+  assert.deepEqual(botNet({ hqUrl: 'https://hq.example.com', hqPaths: botHqPaths('bot_a') }).out, []);
+  assert.deepEqual(botNet({ hqUrl: 'http://10.0.0.5:8797', hqPaths: botHqPaths('bot_a') }).out, []);
+});
+
+test('only Chrome on this computer is forwarded', () => {
+  assert.equal(loopbackPort('http://127.0.0.1:9304'), 9304);
+  assert.equal(loopbackPort('http://localhost:9222/'), 9222);
+  assert.equal(loopbackPort('http://10.1.2.3:9222'), null);
+  assert.equal(loopbackPort('ws://127.0.0.1:9222'), null);
+  assert.equal(loopbackPort(''), null);
+});
+
+test('a sandboxed screen shows only its own X socket folder, read-only', () => {
+  const s = engineJailSpec({ ...input, xDir: '/run/bot-x/104' }, zo);
+  assert.deepEqual(s.tmpShared, []);
+  assert.deepEqual(s.tmpBinds, { '/tmp/.X11-unix': '/run/bot-x/104' });
+  assert.equal(s.tmpBindsRw, undefined);
+  assert.equal(s.user, 'bot');
+});
+
+test("the X server's jail: the account's uid, no files of the computer's, no network, its socket folder writable", () => {
+  const d = displayJailSpec('usr_x', 104, [], zo);
+  assert.equal(d.uid, sandboxUid('usr_x'));
+  assert.deepEqual(d.rw, []);
+  assert.deepEqual(d.tmpBindsRw, { '/tmp/.X11-unix': xSocketDir(104) });
+  assert.deepEqual(d.net, { out: [], in: [] });
+  assert.ok(!d.ro.some((p) => p.startsWith('/root') || p.startsWith('/home')));
+});
+
+test('a display is sandboxed only when its socket folder exists and is no link', () => {
+  const fsx: FsLike = { exists: (p) => p === '/run/bot-x/104' || p === '/run/bot-x/105', readlink: (p) => (p === '/run/bot-x/105' ? '/root' : null) };
+  assert.equal(jailXDir(':104', fsx), '/run/bot-x/104');
+  assert.equal(jailXDir(':105', fsx), null);
+  assert.equal(jailXDir(':106', fsx), null);
+  assert.equal(jailXDir('nonsense', fsx), null);
 });
