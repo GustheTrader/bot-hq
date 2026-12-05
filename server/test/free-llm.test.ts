@@ -7,10 +7,12 @@ import path from 'node:path';
 
 // A stand-in for Ollama Cloud that remembers what it was sent.
 let seen: { auth?: string; body?: any } = {};
+let ollamaDown = false;
 const fake = http.createServer((req, res) => {
   let data = '';
   req.on('data', (c) => (data += c));
   req.on('end', () => {
+    if (ollamaDown) { res.writeHead(503); res.end('down'); return; }
     seen = { auth: req.headers.authorization, body: JSON.parse(data || '{}') };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
@@ -19,6 +21,20 @@ const fake = http.createServer((req, res) => {
 await new Promise<void>((r) => fake.listen(0, '127.0.0.1', () => r()));
 after(() => fake.close());
 
+// A stand-in for the Modal backup.
+let modalSeen: { auth?: string; body?: any } = {};
+const modal = http.createServer((req, res) => {
+  let data = '';
+  req.on('data', (c) => (data += c));
+  req.on('end', () => {
+    modalSeen = { auth: req.headers.authorization, body: JSON.parse(data || '{}') };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'from modal' } }] }));
+  });
+});
+await new Promise<void>((r) => modal.listen(0, '127.0.0.1', () => r()));
+after(() => modal.close());
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'free-llm-test-'));
 process.env.DB_PATH = path.join(tmp, 'test.db');
 process.env.PROVIDER_KEYS_FILE = path.join(tmp, 'provider-keys.json');
@@ -26,6 +42,10 @@ process.env.XAI_API_KEY = 'test'; process.env.COMPOSIO_API_KEY = 'test'; process
 process.env.FREE_PROVIDER = 'hq-free';
 process.env.FREE_MODEL = 'deepseek-v4-pro:0813';
 process.env.OLLAMA_API_KEY = 'OWNEROLLAMAKEY';
+const hermes = path.join(tmp, 'hermes');
+fs.mkdirSync(hermes);
+fs.writeFileSync(path.join(hermes, 'config.yaml'), `providers:\n  modal-deepseek:\n    api: http://127.0.0.1:${(modal.address() as any).port}/v1\n    key_cmd: printf %s MODALKEY\n    default_model: deepseek-v4.1-flash\n`);
+process.env.HERMES_HOME_PRIMARY = hermes;
 process.env.OLLAMA_CLOUD_URL = `http://127.0.0.1:${(fake.address() as any).port}/v1`;
 
 const { db, now } = await import('../src/db.js');
@@ -64,4 +84,15 @@ test('the bot’s settings name Bot HQ and its own token, never the key', () => 
   const cfg: any = freeModelConfig({}, 'hq-free', 'deepseek-v4-pro:0813', e);
   assert.deepEqual(cfg.model, { default: 'deepseek-v4-pro:0813', provider: 'hq-free' });
   assert.equal(cfg.providers['hq-free'].api, e.api);
+});
+
+test('when Ollama Cloud fails, the Modal backup answers, with its own key fetched on the server and its own model', async () => {
+  ollamaDown = true;
+  try {
+    const r = await call(mcpToken('bot_doug'), { model: 'x', messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as any).choices[0].message.content, 'from modal');
+    assert.equal(modalSeen.auth, 'Bearer MODALKEY');
+    assert.equal(modalSeen.body.model, 'deepseek-v4.1-flash');
+  } finally { ollamaDown = false; }
 });
