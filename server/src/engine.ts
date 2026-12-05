@@ -213,6 +213,11 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   }
   cfg.platform_toolsets = { ...(cfg.platform_toolsets ?? {}), api_server: ['hermes-api-server', ...(display ? ['computer_use'] : [])] };
   cfg.terminal = { ...(cfg.terminal ?? {}), cwd };
+  // A sandboxed bot's commands run in its jail, which is what keeps the computer safe, so Hermes does not stop to ask
+  // before a "risky" one: nothing in Bot HQ shows that question, and the turn would wait on it until stopped. An outside
+  // bot that is not sandboxed (SANDBOX_OUTSIDE_BOTS=0) gets Hermes' own approvals back.
+  if (engineSandboxed(botId)) cfg.approvals = { ...(cfg.approvals ?? {}), mode: 'off' };
+  else if (outside && cfg.approvals?.mode === 'off') delete cfg.approvals.mode;
   if (cdp) cfg.browser = { ...(cfg.browser ?? {}), cdp_url: cdp };
   cfg.mcp_servers = {
     ...(cfg.mcp_servers ?? {}),
