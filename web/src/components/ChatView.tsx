@@ -7,6 +7,7 @@ import { useConfigUI } from '../configStore';
 import { Composer } from './Composer';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
+import { canShareNatively, copyText, downloadText, shareNatively } from '../lib/share';
 import { Transcript } from './Transcript';
 import { VoiceCallBar } from './VoiceCallBar';
 import { OpenCodeModal } from './modals/OpenCodeModal';
@@ -19,6 +20,7 @@ export function ChatView() {
   const set = useStore((s) => s.set);
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [shareMenu, setShareMenu] = useState(false);
   const [openCodeBot, setOpenCodeBot] = useState<NonNullable<typeof bot> | null>(null);
   const rows = useMemo(() => sortedRows(transcript), [transcript]);
 
@@ -63,11 +65,60 @@ export function ChatView() {
               <Icon name="sidebar" opacity={0.66} style={{ transform: 'scaleX(-1)' }} />
             </button>
           )}
-          <button type="button" className="share-btn" onClick={() => flash('Sharing isn’t available in GnoesisBots yet')}>Share</button>
+          <span className="share-anchor">
+            <button type="button" className="share-btn" onClick={() => setShareMenu(!shareMenu)} aria-expanded={shareMenu}>Share</button>
+            {shareMenu && (() => {
+              const name = `${bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-chat.md`;
+              // The screen holds only the newest rows, so older pages are fetched first and the whole chat goes out.
+              const withText = (act: (text: string) => void | Promise<void>) => () => {
+                setShareMenu(false);
+                void wholeConversation(bot.id, rows)
+                  .then((all) => { const text = conversationText(all, displayName(bot)); return text ? act(text) : flash('Nothing to share yet'); })
+                  .catch((e) => flash(`Couldn’t load the conversation: ${(e as Error).message}`));
+              };
+              return (
+                <Menu
+                  align="right"
+                  ignoreAnchor
+                  onClose={() => setShareMenu(false)}
+                  items={[
+                    { label: 'Copy conversation', onSelect: withText(async (text) => flash((await copyText(text)) ? 'Conversation copied' : 'Couldn’t copy')) },
+                    { label: 'Download as Markdown', onSelect: withText((text) => downloadText(text, name)) },
+                    ...(canShareNatively() ? [{ label: 'Share…', hint: 'Mail, messages, other apps', onSelect: withText(async (text) => { if ((await shareNatively(`Chat with ${bot.name}`, text)) === 'failed') flash('Couldn’t share'); }) }] : []),
+                  ]}
+                />
+              );
+            })()}
+          </span>
         </div>
       </header>
       {toast && <div className="toast" role="status">{toast}</div>}
       {openCodeBot && <OpenCodeModal key={openCodeBot.id} bot={openCodeBot} onClose={() => setOpenCodeBot(null)} />}
     </main>
   );
+}
+
+/** Every row of the current conversation: the loaded ones plus older pages, oldest first (up to 20,000 rows). */
+async function wholeConversation(botId: string, loaded: import('@shared/types').Row[]): Promise<import('@shared/types').Row[]> {
+  const bySeq = new Map(loaded.map((r) => [r.seq, r]));
+  let before = loaded.length ? loaded[0]!.seq : Number.MAX_SAFE_INTEGER;
+  for (let page = 0; page < 40 && before > 1; page++) {
+    const { rows } = await api.rowsBefore(botId, before);
+    if (!rows.length) break;
+    for (const r of rows) if (!bySeq.has(r.seq)) bySeq.set(r.seq, r);
+    before = Math.min(...rows.map((r) => r.seq));
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/** The conversation as Markdown: who said what, messages only (steps and cards left out). */
+export function conversationText(rows: import('@shared/types').Row[], botName: string): string {
+  const parts: string[] = [];
+  for (const r of rows) {
+    const b = r.body as any;
+    if (b.type !== 'message' || !b.text || b.streaming) continue;
+    const who = b.role === 'user' ? (b.from?.name ?? b.author ?? 'Me') : (b.from?.name ?? botName);
+    parts.push(`**${who}** (${new Date(r.createdAt).toLocaleString()}):\n\n${b.text}`);
+  }
+  return parts.length ? `# Chat with ${botName}\n\n${parts.join('\n\n---\n\n')}\n` : '';
 }

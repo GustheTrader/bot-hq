@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bot } from '@shared/types';
 import { api } from '../lib/api';
+import { configApi } from '../lib/configApi';
 import { displayName, useStore } from '../store';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
@@ -16,7 +17,12 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const setModal = useStore((s) => s.setModal);
+  const botId = useRef(bot.id);
+  botId.current = bot.id;
 
   // Per-bot drafts.
   useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
@@ -74,13 +80,40 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const dictation = useDictation(insertText, setError, bot.voiceLanguage);
   const inCall = useVoice((s) => isCallActive(s) && s.botId === bot.id);
 
+  // Files go into the bot's Library (uploads/), and the message says where, so the bot can open them.
+  const upload = async (list: FileList | File[] | null) => {
+    const files = Array.from(list ?? []);
+    if (!files.length || uploading) return;
+    const target = bot.id;
+    setUploading(true); setError(null);
+    try {
+      const { saved } = await configApi.uploadFiles(target, files);
+      const line = saved.length === 1 ? `I uploaded a file to your Library: ${saved[0]}` : `I uploaded files to your Library:\n${saved.map((p) => `- ${p}`).join('\n')}`;
+      const add = (cur: string) => (cur.trim() ? `${cur.trimEnd()}\n\n${line}` : `${line}\n\n`);
+      // Another bot may be open by now: the note then goes into the draft of the bot that got the files.
+      if (botId.current === target) { setText(add); requestAnimationFrame(() => ref.current?.focus()); }
+      else drafts.set(target, add(drafts.get(target) ?? ''));
+    } catch (e) {
+      if (botId.current === target) setError(`Upload failed: ${(e as Error).message}`);
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
   const hasText = text.trim().length > 0;
   const multiline = text.includes('\n') || (ref.current?.scrollHeight ?? 0) > 30;
 
   return (
     <div className="composer-area">
       {error && <div className="composer__error">{error} <button type="button" className="link-btn" onClick={() => setError(null)}>Dismiss</button></div>}
-      <div className={`composer${multiline ? ' is-multiline' : ''}`}>
+      <input ref={fileRef} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} aria-label="Upload files" />
+      <div
+        className={`composer${multiline ? ' is-multiline' : ''}${dragging ? ' is-dragging' : ''}`}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); } }}
+      >
         <div className="composer__left">
           <span className="composer__plus-anchor">
             <button type="button" className="composer__btn" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
@@ -91,6 +124,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
                 placement="above"
                 onClose={() => setMenu(false)}
                 items={[
+                  { label: uploading ? 'Uploading…' : 'Upload files', hint: uploading ? 'Wait for this upload to finish' : 'Up to 10 files, 25 MB each', onSelect: () => { setMenu(false); if (!uploading) fileRef.current?.click(); } },
                   { label: 'New conversation', onSelect: fresh },
                   { label: 'Connect apps', onSelect: () => setModal('apps') },
                 ]}

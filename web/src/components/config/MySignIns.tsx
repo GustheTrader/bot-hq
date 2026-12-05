@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { configApi, type ModelSignIn } from '../../lib/configApi';
 import { ConfirmButton } from './ui';
+import { copyText } from '../../lib/share';
 
 const SITE: Record<ModelSignIn['provider'], string> = { claude: 'claude.ai', codex: 'auth.openai.com', grok: 'accounts.x.ai', gemini: 'accounts.google.com' };
 const USES: Record<ModelSignIn['provider'], string> = {
@@ -11,14 +12,6 @@ const USES: Record<ModelSignIn['provider'], string> = {
 };
 /** The computer's sign-ins reach everything on it: the Code tools as well as every Bot. */
 /** Copies a one-time code; falls back to a hidden text field where the clipboard API is missing or refused. */
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
-  const field = document.createElement('textarea');
-  field.value = text; field.setAttribute('readonly', ''); field.style.position = 'fixed'; field.style.opacity = '0';
-  document.body.appendChild(field); field.select();
-  try { return document.execCommand('copy'); } catch { return false; } finally { field.remove(); }
-}
-
 const COMPUTER_USES: Record<ModelSignIn['provider'], string> = {
   claude: 'Claude Code in the Code tools (T3 Code, OpenCode, herdr, Cloudroom), your Claude Code Bots, and Claude in Hermes.',
   codex: 'Codex in the Code tools, your Codex Bots, and ChatGPT models in Hermes.',

@@ -53,6 +53,7 @@ export const api = {
   githubAccountCancel: () => req<{ ok: true }>('DELETE', '/github-account/connect'),
   markRead: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/read`),
   rows: (id: string) => req<{ generation: number; rows: Row[] }>('GET', `/bots/${id}/rows`),
+  rowsBefore: (id: string, beforeSeq: number, limit = 500) => req<{ generation: number; rows: Row[] }>('GET', `/bots/${id}/rows?beforeSeq=${beforeSeq}&limit=${limit}`),
   send: (id: string, text: string) => req<{ row: Row }>('POST', `/bots/${id}/messages`, { text }),
   interrupt: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/interrupt`),
   fresh: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/fresh`),
