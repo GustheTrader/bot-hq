@@ -106,7 +106,7 @@ const canLink = (() => {
   try { fs.symlinkSync(d, path.join(d, 'l')); return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); }
 })();
 
-test('links leading out of its paths are removed; its own stay', { skip: !canLink }, () => {
+test('links leading out of its paths are removed; its own stay', { skip: !canLink }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-'));
   const home = path.join(tmp, 'home');
   const acct = path.join(tmp, 'acct');
@@ -123,7 +123,7 @@ test('links leading out of its paths are removed; its own stay', { skip: !canLin
   // A chain: inside at first, outside in the end.
   fs.symlinkSync(path.join(home, '.env'), path.join(home, 'chain'));
 
-  const gone = removeEscapingLinks(home, [home, acct]).map((p) => path.relative(home, p));
+  const gone = (await removeEscapingLinks(home, [home, acct])).map((p) => path.relative(home, p));
   for (const p of ['.env', path.join('memories', 'MEMORY.md'), 'up']) assert.ok(gone.includes(p), p);
   // `chain` goes too, or is left dangling at the (now removed) .env inside the home: either way it leads nowhere outside.
   const chain = path.join(home, 'chain');
@@ -204,4 +204,35 @@ test('a display is sandboxed only when its socket folder exists and is no link',
   assert.equal(jailXDir(':105', fsx), null);
   assert.equal(jailXDir(':106', fsx), null);
   assert.equal(jailXDir('nonsense', fsx), null);
+});
+
+test('Hermes\' Python environment is not walked for links; the rest of the home is', { skip: !canLink }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-skip-'));
+  try {
+    const home = path.join(tmp, 'home');
+    fs.mkdirSync(path.join(home, 'installs', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'outside'), 'x');
+    fs.symlinkSync(path.join(tmp, 'outside'), path.join(home, 'installs', 'x', 'py'));
+    fs.symlinkSync(path.join(tmp, 'outside'), path.join(home, '.env'));
+    const gone = (await removeEscapingLinks(home, [home], [path.join(home, 'installs')])).map((p) => path.relative(home, p));
+    assert.deepEqual(gone, ['.env']);
+    assert.ok(fs.lstatSync(path.join(home, 'installs', 'x', 'py')).isSymbolicLink());
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('many files are walked without stalling the event loop', { skip: !canLink }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-many-'));
+  try {
+    for (let d = 0; d < 40; d++) {
+      fs.mkdirSync(path.join(tmp, `d${d}`));
+      for (let f = 0; f < 50; f++) fs.writeFileSync(path.join(tmp, `d${d}`, `f${f}`), '');
+    }
+    let ticks = 0;
+    const t = setInterval(() => { ticks++; }, 1);
+    const gone = await removeEscapingLinks(tmp, [tmp]);
+    clearInterval(t);
+    assert.deepEqual(gone, []);
+    // Timers ran while the walk was going on: it yielded rather than blocking.
+    assert.ok(ticks > 0);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

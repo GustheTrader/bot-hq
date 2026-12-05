@@ -62,14 +62,14 @@ export interface ScreenJailFile {
 }
 
 /** The bot's screen jail, or null when the bot's account owns the computer (or no sandbox is available). */
-export function screenJail(botId: string, screenId: string): ScreenJailFile | null {
+export async function screenJail(botId: string, screenId: string): Promise<ScreenJailFile | null> {
   const p = botJailPaths(botId);
   if (!p || !accountSandboxed(p.userId)) return null;
   const uid = sandboxUid(p.userId);
   const profileDir = `${env.onBox.profiles}/${botId}`;
   for (const d of [p.libDir, profileDir]) {
     fs.mkdirSync(d, { recursive: true });
-    chownTree(d, uid, uid);
+    await chownTree(d, uid, uid);
   }
   const common = jailCommon();
   const home = p.home && fs.existsSync(p.home) ? p.home : p.libDir;

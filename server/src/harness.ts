@@ -413,21 +413,27 @@ export const JAIL_REFUSED = (name: string) => `${name} cannot run in the sandbox
  * home and its account's sign-ins writable, the system and the shared skills read-only, and the same network as its
  * engine (its own paths of Bot HQ, its screen's Chrome, the internet through the proxy). Null for the owner's bots.
  */
-function harnessJail(botId: string, cwd: string, screenId: string | null, who: string | null): JailSpec | null {
+async function harnessJail(botId: string, cwd: string, screenId: string | null, who: string | null, account?: string | null): Promise<JailSpec | null> {
   if (!who || !accountSandboxed(who)) return null;
   const root = BOT_HOME_MODE === 'shared' ? null : `${HOME_ROOT}/${botId}`;
-  const account = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
-  const mine = [cwd, ...(root ? [root] : []), ...account];
+  fs.mkdirSync(cwd, { recursive: true });
+  if (root) fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const account0 = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
+  const mine = [cwd, ...(root ? [root] : []), ...account0];
   const shared = [SHARED_CONFIG.codex, SHARED_CONFIG.claude, SHARED_CONFIG.pi].flatMap((d) => [`${d}/skills`, `${d}/plugins`]).filter((d) => fs.existsSync(d));
-  // Bot HQ (root) writes into these next (sign-in links, Pi's settings): no link of the bot's may lead it elsewhere.
-  for (const p of [cwd, ...(root ? [root] : [])]) removeEscapingLinks(p, [...mine, ...shared]);
+  // Bot HQ (root) writes into these next (sign-in links, Pi's settings), and the account's sign-in folders are written
+  // by sign-ins: no link of the bot's may lead those writes elsewhere.
+  for (const p of mine) await removeEscapingLinks(p, [...mine, ...shared]);
+  // Its harness home and sign-in links exist before the spec is made (a path not there yet is left out of the jail).
+  botEnvDirs(botId, account);
+  const account1 = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
   const common = jailCommon();
   const display = screenId ? jailXDir(displayFor(screenId)) : null;
-  return engineJailSpec({
+  const spec = engineJailSpec({
     userId: who,
     home: root ?? cwd,
     cwd,
-    accountPaths: account,
+    accountPaths: account1,
     programs: [fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url))],
     pathEnv: common.pathEnv,
     privateRoots: common.privateRoots,
@@ -437,21 +443,20 @@ function harnessJail(botId: string, cwd: string, screenId: string | null, who: s
     extraHide: common.extraHide,
     net: botNet({ hqUrl: env.mcpBaseUrl, hqPaths: botHqPaths(botId), cdpPort: screenId && display ? cdpPortFor(screenId) : null, blocked: common.blocked }),
   });
+  // Everything it writes is the account's own from here on.
+  for (const p of spec.rw) await chownTree(p, spec.uid, spec.gid);
+  return spec;
 }
 
 /** `key` names the process in `agents`: the bot's id, or a separate one for a settings check. */
-function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null, account?: string | null): Agent {
+function startAgent(key: string, botId: string, harness: HarnessDef, screenId: string | null, account: string | null | undefined, jail: JailSpec | null): Agent {
   let [cmd, ...args] = harness.command!;
   const cwd = `${LIB_ROOT}/${botId}`;
   fs.mkdirSync(cwd, { recursive: true });
-  const who = accountOf(botId, account);
-  const jail = harnessJail(botId, cwd, screenId, who);
   if (jail && NO_JAIL_HARNESSES.has(harness.id)) throw new Error(JAIL_REFUSED(harness.name));
   if (harness.id === 'pi') { quietPi(cwd); piHqConfig(cwd, botId); }
   const harnessEnvNow = harnessEnv(screenId, harness.id, botId, account);
   if (jail) {
-    // Everything it writes is the account's own from here on.
-    for (const p of [...jail.rw]) chownTree(p, jail.uid, jail.gid);
     ({ command: cmd, args } = jailCommand(jail, [cmd, ...args], process.env.SANDBOX_PYTHON || 'python3'));
     harnessEnvNow.USER = 'bot';
   }
@@ -490,16 +495,28 @@ function startAgent(key: string, botId: string, harness: HarnessDef, screenId: s
   return a;
 }
 
+/** Starts in progress, by key: preparing a sandbox takes a while, and two turns must not start two processes. */
+const startingAgents = new Map<string, Promise<Agent>>();
+
 async function agentFor(key: string, botId: string, harness: HarnessDef, screenId: string | null, account?: string | null): Promise<Agent> {
   if (retired.has(botId)) throw new Error('this Bot is being removed');
+  const pending = startingAgents.get(key);
+  if (pending) return pending;
   const have = agents.get(key);
   // A process started before a key or sign-in changed still holds the old ones: the next turn starts a fresh one.
   if (have && !have.dead && have.harness === harness.id && have.stamp === stampFor(accountOf(botId, account))) return have;
   if (have) stopHarness(key);
-  const a = startAgent(key, botId, harness, screenId, account);
-  agents.set(key, a);
-  await call(a, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
-  return a;
+  const p = (async () => {
+    // A bot of another account's: its sandbox is prepared first (asynchronously: its folders can be large).
+    const jail = await harnessJail(botId, `${LIB_ROOT}/${botId}`, screenId, accountOf(botId, account), account);
+    if (retired.has(botId)) throw new Error('this Bot is being removed');
+    const a = startAgent(key, botId, harness, screenId, account, jail);
+    agents.set(key, a);
+    await call(a, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+    return a;
+  })().finally(() => startingAgents.delete(key));
+  startingAgents.set(key, p);
+  return p;
 }
 
 /** The bot is being deleted: stop its harness and never start one for it again. */

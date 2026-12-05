@@ -255,40 +255,72 @@ export function sandboxState(flag = process.env.SANDBOX_OUTSIDE_BOTS, platform =
   return platform === 'linux' && uid === 0 ? 'on' : 'unavailable';
 }
 
-/** Give a tree to the sandbox's uid. Links are re-owned, never followed. */
-export function chownTree(root: string, uid: number, gid: number) {
-  let st: fs.Stats;
-  try { st = fs.lstatSync(root); } catch { return; }
-  if (st.uid !== uid || st.gid !== gid) fs.lchownSync(root, uid, gid);
-  if (!st.isDirectory()) return;
-  for (const name of fs.readdirSync(root)) chownTree(path.join(root, name), uid, gid);
+/**
+ * Visit every entry under `root` (links are never followed), several at a time and asynchronously: a bot's home holds
+ * tens of thousands of files, and walking it with synchronous calls stalled the whole server. `visit` says whether to
+ * go into a folder.
+ */
+async function walkTree(root: string, visit: (p: string, st: fs.Stats) => Promise<boolean>, workers = 16): Promise<void> {
+  const queue = [root];
+  let busy = 0;
+  let failure: unknown = null;
+  await new Promise<void>((resolve) => {
+    const next = () => {
+      if (failure !== null || (!queue.length && !busy)) { resolve(); return; }
+      while (busy < workers && queue.length) {
+        const p = queue.pop()!;
+        busy++;
+        (async () => {
+          let st: fs.Stats;
+          try { st = await fs.promises.lstat(p); } catch { return; }
+          if (!(await visit(p, st)) || !st.isDirectory() || st.isSymbolicLink()) return;
+          let names: string[] = [];
+          try { names = await fs.promises.readdir(p); } catch { return; }
+          for (const name of names) queue.push(path.join(p, name));
+        })().catch((e) => { failure = e; }).finally(() => { busy--; next(); });
+      }
+    };
+    next();
+  });
+  if (failure !== null) throw failure;
+}
+
+/**
+ * Give a tree to the sandbox's uid. Links are re-owned, never followed. A folder in `skipOwned` that already belongs to
+ * the uid is not gone into (Hermes' Python environment: what the bot writes there is its own already).
+ */
+export async function chownTree(root: string, uid: number, gid: number, skipOwned: string[] = []): Promise<void> {
+  const skip = new Set(skipOwned.map((p) => path.resolve(p)));
+  await walkTree(root, async (p, st) => {
+    const owned = st.uid === uid && st.gid === gid;
+    if (!owned) await fs.promises.lchown(p, uid, gid);
+    return !(owned && skip.has(path.resolve(p)));
+  });
 }
 
 /**
  * Remove every symlink under `root` that leads outside `allowed`. Run while the bot is stopped, before Bot HQ (as root)
  * writes into a home the bot owns: otherwise the bot could swap a file Bot HQ writes, or reads back to its account,
  * for a link to /root/.zo_secrets or Bot HQ's .env. Links within its own paths (its sign-ins, Hermes' own) stay.
+ * Folders in `skip` are not looked into: only ones Bot HQ never reads or writes in (Hermes' Python environment).
  */
-export function removeEscapingLinks(root: string, allowed: string[]): string[] {
+export async function removeEscapingLinks(root: string, allowed: string[], skip: string[] = []): Promise<string[]> {
   const removed: string[] = [];
-  const ok = allowed.map((a) => { try { return fs.realpathSync(a); } catch { return path.resolve(a); } });
-  const walk = (p: string) => {
-    let st: fs.Stats;
-    try { st = fs.lstatSync(p); } catch { return; }
+  const ok = await Promise.all(allowed.map((a) => fs.promises.realpath(a).catch(() => path.resolve(a))));
+  const skipped = new Set(skip.map((p) => path.resolve(p)));
+  await walkTree(root, async (p, st) => {
     if (st.isSymbolicLink()) {
-      const to = path.resolve(path.dirname(p), fs.readlinkSync(p));
+      const to = path.resolve(path.dirname(p), await fs.promises.readlink(p));
       // Resolve what exists of the target, so a chain of links is judged by where it ends.
-      let real = to;
-      try { real = fs.realpathSync(to); } catch { /* dangling: judged by its text */ }
+      const real = await fs.promises.realpath(to).catch(() => to); // dangling: judged by its text
       if (!ok.some((a) => within(real, a))) {
-        fs.unlinkSync(p);
+        await fs.promises.unlink(p);
         removed.push(p);
       }
-      return;
+      return false;
     }
-    if (st.isDirectory()) for (const name of fs.readdirSync(p)) walk(path.join(p, name));
-  };
-  walk(root);
+    return !skipped.has(path.resolve(p));
+  });
   return removed;
 }
 
