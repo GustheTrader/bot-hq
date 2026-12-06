@@ -6,7 +6,9 @@ export const clock = (ts: number) => new Date(ts).toLocaleTimeString('en-US', { 
 export function dividerLabel(ts: number, now = Date.now()): string {
   const d = new Date(ts);
   const today = new Date(now);
-  const y = new Date(now - 86_400_000);
+  // Yesterday by the calendar, not by "24 hours ago": a DST day is 23 or 25 hours long, so subtracting
+  // a fixed day can land two dates back (or on today) and print a full date where "Yesterday" belongs.
+  const y = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (sameDay(d, today)) return `Today ${clock(ts)}`;
   if (sameDay(d, y)) return `Yesterday ${clock(ts)}`;
   const opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' };
@@ -23,13 +25,20 @@ export function elapsed(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
+/** Calendar days between two instants by local date (DST-safe): 23:59 → 00:01 next day is 1, not 0. */
+const dayDiff = (from: Date, to: Date) =>
+  Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86_400_000);
+
 export function relativeShort(ts: number, now = Date.now()): string {
   const s = (now - ts) / 1000;
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 172800) return 'Yesterday';
-  return `${Math.floor(s / 86400)}d`;
+  // Elapsed hours only make sense within one day. Past that, two midnights back is "2d" and three is
+  // "3d", however many hours the clock happens to show.
+  const days = dayDiff(new Date(ts), new Date(now));
+  if (days <= 0) return `${Math.floor(s / 3600)}h`;
+  if (days === 1) return 'Yesterday';
+  return `${days}d`;
 }
 
 /** Timer-style duration with seconds: "8s", "1m 23s", "1h 4m". */
