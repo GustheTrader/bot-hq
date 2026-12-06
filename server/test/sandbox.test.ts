@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, insideReal,
-  jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid, xSocketDir,
+  chownTree, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid, xSocketDir,
   type FsLike,
 } from '../src/sandbox.js';
 
@@ -235,4 +235,22 @@ test('many files are walked without stalling the event loop', { skip: !canLink }
     // Timers ran while the walk was going on: it yielded rather than blocking.
     assert.ok(ticks > 0);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// Only root can give files away, so this runs on the server (as root), not on a developer's laptop.
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+test('a half-done handover is finished: root files deep in an already-owned Python environment are given over too', { skip: !isRoot }, async () => {
+  const uid = SANDBOX_UID_BASE + 4242;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chown-test-'));
+  const lock = path.join(home, 'installs', 'abc', 'pm-runtime', '.prepare.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, '');
+  fs.symlinkSync('/root/.zo_secrets', path.join(home, 'installs', 'abc', 'link'));
+  // A start cut off partway: the top folders were given over, what is inside them was not.
+  for (const d of [home, path.join(home, 'installs'), path.join(home, 'installs', 'abc')]) fs.chownSync(d, uid, uid);
+  await chownTree(home, uid, uid);
+  for (const p of [path.dirname(lock), lock]) assert.equal(fs.statSync(p).uid, uid, p);
+  assert.equal(fs.lstatSync(path.join(home, 'installs', 'abc', 'link')).uid, uid, 'the link itself is re-owned');
+  assert.equal(fs.statSync('/root').uid, 0, 'never followed out of the tree');
+  fs.rmSync(home, { recursive: true, force: true });
 });

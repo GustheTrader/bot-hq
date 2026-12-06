@@ -285,16 +285,11 @@ async function walkTree(root: string, visit: (p: string, st: fs.Stats) => Promis
   if (failure !== null) throw failure;
 }
 
-/**
- * Give a tree to the sandbox's uid. Links are re-owned, never followed. A folder in `skipOwned` that already belongs to
- * the uid is not gone into (Hermes' Python environment: what the bot writes there is its own already).
- */
-export async function chownTree(root: string, uid: number, gid: number, skipOwned: string[] = []): Promise<void> {
-  const skip = new Set(skipOwned.map((p) => path.resolve(p)));
+/** Give a tree to the sandbox's uid: every entry under it, however deep. Links are re-owned, never followed. */
+export async function chownTree(root: string, uid: number, gid: number): Promise<void> {
   await walkTree(root, async (p, st) => {
-    const owned = st.uid === uid && st.gid === gid;
-    if (!owned) await fs.promises.lchown(p, uid, gid);
-    return !(owned && skip.has(path.resolve(p)));
+    if (st.uid !== uid || st.gid !== gid) await fs.promises.lchown(p, uid, gid);
+    return true;
   });
 }
 
