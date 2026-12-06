@@ -308,6 +308,11 @@ function notifyHuman(teamId: string, human: TeamMember, _text: string) {
   });
 }
 
+type RoomPostListener = (teamId: string, from: { id: string; name: string }, text: string) => void;
+const roomPostListeners: RoomPostListener[] = [];
+/** Told about every Bot post to a team (the Zulip team chat bridge mirrors them). */
+export function onRoomPost(fn: RoomPostListener) { roomPostListeners.push(fn); }
+
 /** Post a message into a team you are a member of. */
 export function postToRoom(fromBotId: string, teamName: string, text: string) {
   const from = db.prepare('SELECT id, user_id, name FROM bots WHERE id=?').get(fromBotId) as any;
@@ -322,5 +327,8 @@ export function postToRoom(fromBotId: string, teamName: string, text: string) {
   if (!member) return `You're not a member of "${team.name}".`;
   appendRow(team.id, 'message', { type: 'message', role: 'assistant', text, from: { kind: 'bot', id: from.id, name: from.name } });
   db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(team.id);
+  for (const fn of roomPostListeners) {
+    try { fn(team.id, { id: from.id, name: from.name }, text); } catch { /* a listener never blocks the post */ }
+  }
   return 'Posted to the team.';
 }

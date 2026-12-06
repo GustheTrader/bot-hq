@@ -45,3 +45,13 @@
 .icon-btn.members__obs { opacity: 0.75; }
 .icon-btn.members__obs:hover { opacity: 1; }
 .icon-btn.members__obs:disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* Team chat (Zulip) on a team's panel. */
+.teamchat-switch { display: flex; align-items: center; gap: 8px; }
+.teamchat-switch__tabs { display: inline-flex; padding: 2px; border-radius: 8px; border: 0.5px solid var(--color-border-secondary); }
+.teamchat-switch__tab { padding: 3px 10px; border-radius: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+.teamchat-switch__tab.is-active { background: var(--color-bg-subtle, rgba(127,127,127,.12)); color: var(--color-ink); font-weight: 600; }
+.teamchat { display: flex; flex-direction: column; gap: 8px; }
+.teamchat__frame { width: 100%; height: min(72vh, 760px); border: 0.5px solid var(--color-border-tertiary); border-radius: 12px; background: #fff; }
+.teamchat__away { padding: 24px; border: 0.5px dashed var(--color-border-secondary); border-radius: 12px; font-size: 13px; line-height: 18px; color: var(--color-text-secondary); text-align: center; }
+.teamchat__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
