@@ -57,7 +57,7 @@ if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
 initRooms();
 // Team chat in Zulip (ZULIP_URL etc.): mirrors Bots' team posts out and people's Zulip messages in. No-op if unset.
-startZulipBridge();
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') startZulipBridge();
 initObsidian();
 // Approvals wait in memory; whatever was still open when the last process stopped can no longer be answered.
 expireStaleApprovals();

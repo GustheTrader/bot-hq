@@ -19,8 +19,10 @@ zulipApi.get('/', (c) => {
 
 zulipApi.get('/open', async (c) => {
   const cfg = zulipConfig();
-  const page = (msg: string, status: 404 | 502) =>
-    c.html(`<!doctype html><meta charset="utf-8"><body style="font:14px system-ui;color:#888;display:grid;place-items:center;height:100vh;margin:0">${msg}</body>`, status);
+  const page = (msg: string, status: 403 | 404 | 502) =>
+    c.html(`<!doctype html><meta charset="utf-8"><body style="font:14px system-ui;color:#888;display:grid;place-items:center;height:100vh;margin:0">${msg.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)}</body>`, status);
+  // This GET makes Zulip accounts and subscriptions, so it only answers Bot HQ's own pages (the tab's frame, its link).
+  if (c.req.header('sec-fetch-site') === 'cross-site') return page('Open team chat from the Teams page in Bot HQ.', 403);
   if (!cfg) return page('Team chat is not set up on this server.', 404);
   const user = c.get('user');
   const teamId = c.req.query('team') ?? '';

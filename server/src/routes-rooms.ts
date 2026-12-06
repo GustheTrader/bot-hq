@@ -131,8 +131,10 @@ roomsApi.delete('/humans/:id', (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
   if (!isHumanMember(user.id, id)) return c.json({ error: 'not found' }, 404);
+  const teams = db.prepare("SELECT DISTINCT team_id FROM team_members WHERE member_kind='human' AND member_id=?").all(id) as { team_id: string }[];
   db.prepare('DELETE FROM team_members WHERE member_kind=? AND member_id=?').run('human', id);
   db.prepare('DELETE FROM humans WHERE id=?').run(id);
+  for (const t of teams) scheduleTeamSync(t.team_id);
   hub.emit(user.id, { type: 'roster' });
   return c.json({ ok: true });
 });

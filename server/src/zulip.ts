@@ -37,7 +37,9 @@ export function zulipConfig(env: NodeJS.ProcessEnv = process.env): ZulipConfig |
   const email = (env.ZULIP_EMAIL ?? '').trim();
   const apiKey = secret(env, 'ZULIP_API_KEY');
   const jwtKey = secret(env, 'ZULIP_JWT_KEY');
-  if (!/^https?:\/\//.test(url) || !email || !apiKey || !jwtKey) return null;
+  // The API key and sign-in tokens travel to this address: https only, plain http just for a local Zulip.
+  const local = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(url);
+  if (!(url.startsWith('https://') || local) || !email || !apiKey || !jwtKey) return null;
   return { url, email, apiKey, jwtKey };
 }
 
@@ -240,10 +242,16 @@ async function syncTeamNow(cfg: ZulipConfig, teamId: string): Promise<TeamChanne
     const s = subs.find((x) => x.name === n);
     return s && !s.is_archived ? (s.stream_id as number) : null;
   };
+  if (!link) {
+    // A new team whose name a channel made in Zulip itself already holds gets a name of its own, so it never joins it.
+    const exists = await call(cfg, 'GET', '/get_stream_id', { stream: name }).then(() => true, () => false);
+    if (exists) name = `${name.slice(0, 50)} (${teamId.slice(-4)})`;
+  }
   await join(name);
-  let channelId = link?.zulipId ?? (await liveId(name));
+  // Looked up live every time: a linked channel archived since counts as missing, and the team moves to a new one.
+  let channelId = await liveId(name);
   if (channelId == null) {
-    // A new team whose name an archived channel still holds: give its channel a name of its own.
+    // An archived channel holds the name: give the team's channel a name of its own.
     name = `${name.slice(0, 50)} (${teamId.slice(-4)})`;
     await join(name);
     channelId = await liveId(name);

@@ -13,7 +13,8 @@ talks. The Teams page shows a team's Zulip channel in a **Team chat** tab; peopl
 | the person signed in to Bot HQ | signed in to Zulip with a 60-second HS256 JWT for their email |
 
 Links live in the `zulip_links` table. Sync runs when a team is created, when its roster changes, and when someone
-opens the Team chat tab. It only takes off a channel accounts Bot HQ made; people added in Zulip itself stay.
+opens the Team chat tab, and for every team a deleted person was on. It takes off a team's channel any account
+Bot HQ made (for any team) that is not on that team's roster; accounts made in Zulip itself are never taken off.
 A person whose Zulip account was deactivated stays deactivated and is left out.
 
 ## Messages

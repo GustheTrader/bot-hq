@@ -28,7 +28,7 @@ const cfg = { url: 'https://chat.example', email: 'bothq@chat.example', apiKey: 
 function fakeZulip() {
   let nextId = 100;
   const users = new Map<number, { email: string; name: string; bot: boolean; key: string }>([[1, { email: cfg.email, name: 'Bot HQ', bot: false, key: 'svc-key' }]]);
-  const channels = new Map<string, { id: number; subs: Set<number> }>();
+  const channels = new Map<string, { id: number; subs: Set<number>; archived?: boolean }>();
   const posts: { as: string; to: number; topic: string; content: string }[] = [];
   const calls: string[] = [];
   const byEmail = (e: string) => [...users.entries()].find(([, u]) => u.email === e)?.[0];
@@ -44,7 +44,11 @@ function fakeZulip() {
     if (init.method === 'GET' && p === '/users/me') return ok({ user_id: byEmail(asEmail) });
     if (init.method === 'GET' && p === '/users/me/subscriptions') {
       const me = byEmail(asEmail)!;
-      return ok({ subscriptions: [...channels.entries()].filter(([, c]) => c.subs.has(me)).map(([name, c]) => ({ name, stream_id: c.id })) });
+      return ok({ subscriptions: [...channels.entries()].filter(([, c]) => c.subs.has(me)).map(([name, c]) => ({ name, stream_id: c.id, is_archived: !!c.archived })) });
+    }
+    if (init.method === 'GET' && p === '/get_stream_id') {
+      const c = channels.get(form.get('stream')!);
+      return c && !c.archived ? ok({ stream_id: c.id }) : err('Invalid channel name');
     }
     if (init.method === 'POST' && p === '/bots') {
       const id = nextId++;
@@ -103,6 +107,8 @@ function mkBot(userId: string, name: string): string {
 test('zulipConfig needs an https URL, the service account and the JWT key (keys from files too)', () => {
   assert.equal(Z.zulipConfig({}), null);
   assert.equal(Z.zulipConfig({ ZULIP_URL: 'chat.example', ZULIP_EMAIL: 'a@b', ZULIP_API_KEY: 'x', ZULIP_JWT_KEY: 'y' }), null);
+  assert.equal(Z.zulipConfig({ ZULIP_URL: 'http://chat.example', ZULIP_EMAIL: 'a@b', ZULIP_API_KEY: 'x', ZULIP_JWT_KEY: 'y' }), null);
+  assert.equal(Z.zulipConfig({ ZULIP_URL: 'http://localhost:9991', ZULIP_EMAIL: 'a@b', ZULIP_API_KEY: 'x', ZULIP_JWT_KEY: 'y' })?.url, 'http://localhost:9991');
   const kf = path.join(dir, 'api.key');
   fs.writeFileSync(kf, 'from-file\n');
   const c = Z.zulipConfig({ ZULIP_URL: 'https://chat.example/', ZULIP_EMAIL: 'a@b', ZULIP_API_KEY_FILE: kf, ZULIP_JWT_KEY: 'y' });
@@ -194,5 +200,24 @@ test('openTeamChat joins the person to the channel and returns a JWT sign-in for
   assert.ok(ch.subs.has(z.byEmail('jo@example.com')!));
   assert.ok(html.includes(`action="https://chat.example/accounts/login/jwt/#narrow/channel/${ch.id}-Design"`));
   const token = /name="token" value="([^"]+)"/.exec(html)![1];
-  assert.equal(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).email, 'jo@example.com');
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+  assert.equal(claims.email, 'jo@example.com');
+  const left = claims.exp - Date.now() / 1000;
+  assert.ok(left > 0 && left <= 60, 'the sign-in token lasts at most a minute');
+});
+
+test('a new team never joins a channel made in Zulip itself, and moves off its channel once that is archived', async () => {
+  const z = fakeZulip();
+  Z.setZulipFetch(z.f);
+  const owner = mkUser();
+  z.channels.set('Sales', { id: 7, subs: new Set([1234]) });
+  const team = createTeam(owner, 'Sales', { botIds: [mkBot(owner, 'Closer')] });
+  const first = await Z.syncTeam(cfg, team);
+  assert.equal(first.channelName, `Sales (${team.slice(-4)})`);
+  assert.ok(!z.channels.get('Sales')!.subs.has(1), 'the existing channel was left alone');
+
+  z.channels.get(first.channelName)!.archived = true;
+  const second = await Z.syncTeam(cfg, team);
+  assert.notEqual(second.channelId, first.channelId);
+  assert.ok(!z.channels.get(second.channelName)!.archived);
 });
