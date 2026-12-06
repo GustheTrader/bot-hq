@@ -252,5 +252,13 @@ test('a half-done handover is finished: root files deep in an already-owned Pyth
   for (const p of [path.dirname(lock), lock]) assert.equal(fs.statSync(p).uid, uid, p);
   assert.equal(fs.lstatSync(path.join(home, 'installs', 'abc', 'link')).uid, uid, 'the link itself is re-owned');
   assert.equal(fs.statSync('/root').uid, 0, 'never followed out of the tree');
+  // A folder swapped for a link to somewhere else: what is behind the link stays root's.
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chown-outside-'));
+  fs.writeFileSync(path.join(outside, 'secret'), '');
+  fs.symlinkSync(outside, path.join(home, 'installs', 'swapped'));
+  await chownTree(home, uid, uid);
+  assert.equal(fs.statSync(path.join(outside, 'secret')).uid, 0, 'not gone into through a link');
+  assert.equal(fs.statSync(outside).uid, 0);
+  fs.rmSync(outside, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
 });

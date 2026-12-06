@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -285,11 +286,22 @@ async function walkTree(root: string, visit: (p: string, st: fs.Stats) => Promis
   if (failure !== null) throw failure;
 }
 
-/** Give a tree to the sandbox's uid: every entry under it, however deep. Links are re-owned, never followed. */
+/**
+ * Give a tree to the sandbox's uid: every entry under it, however deep, links re-owned and never followed.
+ *
+ * Done by GNU `chown -R -P -h`, not a walk of our own: the bot (or another of its account's jails) may be running while
+ * this happens, and a walk by path could have a folder swapped for a link to /root between reading it and changing what
+ * is in it, so that root would hand over a file outside the home. coreutils walks relative to open folder handles and
+ * never follows a link, so that swap leads nowhere. Files that vanish while it runs are not a failure.
+ */
 export async function chownTree(root: string, uid: number, gid: number): Promise<void> {
-  await walkTree(root, async (p, st) => {
-    if (st.uid !== uid || st.gid !== gid) await fs.promises.lchown(p, uid, gid);
-    return true;
+  await new Promise<void>((resolve, reject) => {
+    execFile('chown', ['-R', '-P', '-h', '--', `${uid}:${gid}`, root], { timeout: 10 * 60_000, maxBuffer: 16 << 20 }, (err, _out, stderr) => {
+      if (!err) return resolve();
+      const real = String(stderr).split('\n').filter((l) => l.trim() && !/No such file or directory/.test(l));
+      if (!real.length && typeof err.code === 'number') return resolve();
+      reject(new Error(`could not give ${root} to uid ${uid}: ${(real[0] ?? err.message).trim()}`));
+    });
   });
 }
 

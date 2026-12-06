@@ -528,7 +528,9 @@ async function startGateway(botId: string): Promise<void> {
     // Every file, Hermes' Python environment included: a start that was cut off partway (a deploy mid-walk) must not
     // leave root-owned files behind that the bot can never write (Hermes then fails at "install state is not writable").
     // A full walk of a bot's ~30k files takes about half a second and does not hold up the server.
-    for (const p of mine) await chownTree(p, uid, uid);
+    // Library sits inside the home except on a box of its own: walk each place once.
+    const tops = mine.filter((p) => !mine.some((q) => q !== p && path.resolve(p).startsWith(path.resolve(q) + path.sep)));
+    for (const p of tops) await chownTree(p, uid, uid);
     const xDir = display ? jailXDir(display) : null;
     const common = jailCommon();
     const spec = engineJailSpec({
