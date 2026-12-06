@@ -18,6 +18,7 @@ import {
   type TeamRoleName,
 } from './agent/rooms.js';
 import { SpaceError, spaceIdFrom } from './spaces.js';
+import { scheduleTeamSync } from './zulip.js';
 
 /**
  * /api/teams: a channel that mixes Bots and people. A team is a bot row with kind='team';
@@ -73,6 +74,7 @@ roomsApi.post('/', async (c) => {
     humans: people ?? [],
     includeUser: !!includeUser,
   });
+  scheduleTeamSync(id);
   return c.json({ id });
 });
 
@@ -88,6 +90,7 @@ roomsApi.put('/:id/members', async (c) => {
   const mixed = outsiders(bots, team.space_id ?? null);
   if (mixed.length) return c.json({ error: `A team stays inside one workspace. Not in it: ${mixed.join(', ')}.` }, 409);
   setTeamRoster(team.id, bots, humans);
+  scheduleTeamSync(team.id);
   const after = teamMembers(team.id);
   const name = (m: { id: string; name: string }) => m.name;
   const added = after.filter((m) => !before.has(`${m.kind}:${m.id}`)).map(name);

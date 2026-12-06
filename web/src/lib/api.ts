@@ -86,6 +86,7 @@ export const api = {
   createTeamWithPeople: (name: string, botIds: string[], people: { id?: string; name: string; email?: string }[], spaceId?: string | null) =>
     req<{ id: string }>('POST', '/rooms', { name, botIds, people, spaceId }),
   teams: () => req<TeamsResponse>('GET', '/rooms'),
+  zulipStatus: () => req<{ enabled: boolean; url: string | null }>('GET', '/zulip'),
   teamBrief: (id: string) => req<TeamBrief>('GET', `/rooms/${id}/brief`),
   setTeamBrief: (id: string, text: string) => req<TeamBrief>('PUT', `/rooms/${id}/brief`, { text }),
   setTeamRole: (id: string, kind: 'bot' | 'human' | 'user', memberId: string, role: TeamRole) =>

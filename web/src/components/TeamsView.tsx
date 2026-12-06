@@ -37,6 +37,9 @@ export function TeamsView() {
 
   useEffect(load, [load]);
 
+  const [chat, setChat] = useState<{ url: string } | null>(null);
+  useEffect(() => { api.zulipStatus().then((r) => setChat(r.enabled && r.url ? { url: r.url } : null)).catch(() => setChat(null)); }, []);
+
   const activeSpace = useStore(shownSpace);
   const spaceOf = (id: string) => bots.find((b) => b.id === id)?.spaceId ?? null;
   const eligible = bots.filter((b) => b.kind !== 'team' && !b.isPrimary && inSpace(b, activeSpace));
@@ -137,6 +140,7 @@ export function TeamsView() {
                   bots={bots.filter((b) => b.isPrimary || (b.spaceId ?? null) === spaceOf(team.id))}
                   humans={data.humans}
                   onOpenChat={() => openTeamChat(team.id)}
+                  chat={chat}
                   onChanged={load}
                 />
               )}
@@ -154,13 +158,17 @@ function TeamDetail({
   humans,
   onOpenChat,
   onChanged,
+  chat,
 }: {
   team: TeamsResponse['teams'][number];
   bots: Bot[];
   humans: Human[];
   onOpenChat: () => void;
   onChanged: () => void;
+  /** Zulip team chat, when this server has it set up. */
+  chat: { url: string } | null;
 }) {
+  const [tab, setTab] = useState<'roster' | 'chat'>('roster');
   const [members, setMembers] = useState<TeamMember[]>(team.members);
   const [error, setError] = useState<string | null>(null);
   const [addName, setAddName] = useState('');
@@ -223,8 +231,18 @@ function TeamDetail({
     <section className="teams-panel">
       <div className="teams-panel__head">
         <div className="teams-panel__name">{team.name}</div>
-        <button type="button" className="btn btn--secondary btn--sm" onClick={onOpenChat}>Open team chat</button>
+        <div className="teamchat-switch">
+          {chat && (
+            <div className="teamchat-switch__tabs" role="tablist" aria-label="Team view">
+              <button type="button" role="tab" aria-selected={tab === 'roster'} className={`teamchat-switch__tab${tab === 'roster' ? ' is-active' : ''}`} onClick={() => setTab('roster')}>Roster</button>
+              <button type="button" role="tab" aria-selected={tab === 'chat'} className={`teamchat-switch__tab${tab === 'chat' ? ' is-active' : ''}`} onClick={() => setTab('chat')}>Team chat</button>
+            </div>
+          )}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onOpenChat}>{chat ? 'Bot HQ chat' : 'Open team chat'}</button>
+        </div>
       </div>
+
+      {tab === 'chat' && chat ? <TeamChat teamId={team.id} chatUrl={chat.url} /> : (<>
 
       <div className="section-label">Team brief</div>
       <div className="panel-card team-brief">
@@ -340,7 +358,37 @@ function TeamDetail({
       )}
 
       {error && <div className="card__error">{error}</div>}
+      </>)}
     </section>
+  );
+}
+
+/** Two hosts share a site when their last two labels match (hq.example.dev and chat.example.dev). */
+const sameSite = (a: string, b: string) => a.split('.').slice(-2).join('.') === b.split('.').slice(-2).join('.');
+
+/**
+ * The team's Zulip channel, shown in the page. Bot HQ's /api/zulip/open signs the person in to Zulip and opens the
+ * channel. Inside a frame that only works when Bot HQ and Zulip share a site (Zulip's cookies are SameSite=Lax), so
+ * elsewhere (e.g. the vercel.app address) the chat opens in its own tab instead.
+ */
+function TeamChat({ teamId, chatUrl }: { teamId: string; chatUrl: string }) {
+  const src = `/api/zulip/open?team=${encodeURIComponent(teamId)}`;
+  let embeddable = false;
+  try { embeddable = sameSite(window.location.hostname, new URL(chatUrl).hostname); } catch { /* bad url: link only */ }
+  return (
+    <div className="teamchat">
+      {embeddable ? (
+        <iframe key={teamId} className="teamchat__frame" src={src} title="Team chat" allow="clipboard-write; fullscreen" />
+      ) : (
+        <div className="teamchat__away">
+          Team chat opens in its own tab from this address. Open Bot HQ at its own domain to see it here.
+        </div>
+      )}
+      <div className="teamchat__foot">
+        <span>Bots on this team answer here when you @mention them, and the lead answers the rest.</span>
+        <a className="btn btn--secondary btn--sm" href={src} target="_blank" rel="noopener">Open in new tab</a>
+      </div>
+    </div>
   );
 }
 

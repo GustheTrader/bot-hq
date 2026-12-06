@@ -33,6 +33,7 @@ import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnec
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
+import { mirrorUserPostSoon } from './zulip.js';
 import { voiceApi } from './voice.js';
 import { cancelBridgeJobForQuestion, interruptOpenJobs, resumeBridgeJob } from './grok-jobs.js';
 import { TeamError, addMember, listMembers, removeMember, workspaceOf } from './team-members.js';
@@ -494,7 +495,7 @@ api.post('/bots/:id/messages', async (c) => {
   const row = appendRow(b.id, 'message', { type: 'message', role: 'user', text: text.trim(), ...(author ? { author } : {}) });
   const said = author ? `[From ${author} <${u.email}>, a teammate in ${u.workspaceOwner ?? 'the owner'}'s workspace]\n${text.trim()}` : text.trim();
   // Group chats dispatch to their member Bots instead of running their own loop.
-  if (b.kind === 'team') dispatchRoomMessage(b.id, said, enqueue);
+  if (b.kind === 'team') { dispatchRoomMessage(b.id, said, enqueue); mirrorUserPostSoon(b.id, author ?? u.name, text.trim()); }
   // Any pending question card is answered by a free-text message. A Grok Bot job's question resumes that job.
   else {
     const q = getLive(b.id).question;

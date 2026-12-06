@@ -20,6 +20,8 @@ import { initSubagents } from './agent/subagents.js';
 import { initRooms } from './agent/rooms.js';
 import { checkinsApi } from './routes-proactive.js';
 import { roomsApi } from './routes-rooms.js';
+import { zulipApi } from './routes-zulip.js';
+import { startZulipBridge } from './zulip.js';
 import { revoptApi } from './routes-revopt.js';
 import { projectsApi } from './routes-projects.js';
 import { boardApi } from './routes-board.js';
@@ -54,6 +56,8 @@ import { servicesApi, servicesHealth, startServices } from './routes-services.js
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
 initRooms();
+// Team chat in Zulip (ZULIP_URL etc.): mirrors Bots' team posts out and people's Zulip messages in. No-op if unset.
+startZulipBridge();
 initObsidian();
 // Approvals wait in memory; whatever was still open when the last process stopped can no longer be answered.
 expireStaleApprovals();
@@ -92,6 +96,7 @@ app.all('/homeservice/*', (c) => proxyHomeservice(c));
 app.route('/mcp', mcpApi);
 app.route('/api/checkins', checkinsApi);
 app.route('/api/rooms', roomsApi);
+app.route('/api/zulip', zulipApi);
 app.route('/api/revopt', revoptApi);
 app.route('/api/projects', projectsApi);
 app.route('/api/board', boardApi);
