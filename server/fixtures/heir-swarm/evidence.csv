@@ -1,0 +1,2 @@
+EVIDENCE_ID,SOURCE_TYPE,SOURCE_REFERENCE,RETRIEVED_AT,FACTUAL_EXCERPT,SUPPORTS_CLAIM,RELIABILITY,REVIEW_STATUS
+EV-3001,public_web,fixture:case-1001,2026-01-01T00:00:00Z,Fixture excerpt already on the case.,owner name on file,recorded,recorded

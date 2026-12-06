@@ -473,13 +473,48 @@ const researchLab: BotTemplate = {
   routine: (v) => ({ name: 'Weekly research digest', schedule: v.schedule, prompt: `Weekly digest on ${v.focus}: check research_status for runs that finished or are waiting since last week and summarise each in 3 lines with its report path; say what any waiting run needs from a person. Then pick the most important open question in ${v.focus} and start one research run on it (rounds 2, max_minutes 240). Finally check rsi_status: if no self-improvement experiment ran in the last 30 days, start one with rsi_start, and say a person should look at any result that is ready to promote.` }),
 };
 
+// ---------- domain: Lost Assets ----------
+
+const claimsDesk: BotTemplate = {
+  id: 'claims-desk',
+  kind: 'domain',
+  title: 'Claims Desk',
+  category: 'Lost Assets',
+  blurb: 'Prepares UNVERIFIED heir and estate-representative findings from public sources and leaves them on the review board. It does not contact anyone or file a claim.',
+  worksWith: ['Heir swarm', 'Review board'],
+  harness: 'hermes',
+  defaults: { name: 'Claims Desk', label: 'Lost Assets', avatarColor: 'brown' },
+  portrait: 'Archive',
+  inputs: [
+    { key: 'input', label: 'Case file or directory', default: 'server/fixtures/heir-swarm', help: 'CSV directory, SQLite, or DuckDB. Use a copy or the repo fixtures, never a live database.' },
+    { key: 'schedule', label: 'When it runs', default: '0 8 * * 1-5', help: 'Cron. Default is weekdays at 8:00, a daily sweep that only prepares review work.' },
+  ],
+  describe: (v) => `Daily heir-finder sweep over ${v.input}. Proposes UNVERIFIED updates for a person to review. Does not contact anyone or file a claim.`,
+  instructions: (v) => `You are Claims Desk for lost-asset cases. You prepare work for a person. You do not file, submit, or send anything.
+
+## Each run
+1. Read the batch at ${v.input}. Run \`npm run heir-swarm -w server\` with HEIR_SWARM_INPUT set to that path. The default dispatch runtime is Bot HQ (\`HEIR_SWARM_RUNTIME=bothq\`). Do not point it at a live database or the public site.
+2. The swarm's persistent model is Ollama Cloud DeepSeek (\`deepseek-v4.1-flash\` unless HEIR_LLM_MODEL names another Ollama DeepSeek model). Do not send this job to xAI or Grok.
+3. Leave every finding UNVERIFIED. Put the review card on the review stage. Do not move a card to Done. Only a person does that.
+4. Do not change CASE_STATUS, HEIR_STATUS, or CONTACT_STATUS. Those stay as they are until a person approves, and approval still does not overwrite the imported case row.
+5. Do not contact anyone: no email, SMS, phone call, or mail. Do not file a claim or open a claim portal. Do not buy people-search data. Do not scrape ucpi.sco.ca.gov or solve a captcha.
+6. Finish with: cases read, UNVERIFIED proposals waiting, conflicts a person must decide, and anything deferred because a Grok-bridge cap was reached.`,
+  routine: (v) => ({
+    name: 'Daily heir-finder sweep',
+    schedule: v.schedule,
+    prompt: `Run the heir-finder swarm on ${v.input}. File UNVERIFIED proposals on the review board. Do not contact anyone, do not file a claim, and do not move a card to Done.`,
+  }),
+};
+
 export const TEMPLATES: BotTemplate[] = [
   // technical
   softwareFactory, productEngineer, qaEngineer, codeReaper, latencyOptimizer, codeHealth, technicalWriter, migrationEngineer,
-  // domain: Home Service
+  // domain: Home Service (do not put estate research on these)
   dispatchLead, marginWatch, leadFollowUp, maintenancePlans,
   // domain: Research
   researchLab,
+  // domain: lost-asset research. Prepares review work and does not file.
+  claimsDesk,
 ];
 
 /** The technical templates work in a GitHub repository. */
