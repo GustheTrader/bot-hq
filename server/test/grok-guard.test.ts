@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -44,14 +45,23 @@ test('testFlag only honours switches in test mode', () => {
 });
 
 function boot(extra: Record<string, string>) {
-  // Only PATH/HOME/TMPDIR plus the switch under test: the guard must stop the process before anything else loads.
-  return spawnSync(tsx, ['src/index.ts'], {
+  // Boot the same module the server's first import pulls in, not the whole entry: Node links every static
+  // import of src/index.ts before evaluating any of it, so spawning the app costs 7-17s here even when the
+  // guard refuses immediately — and under the full suite's parallel load that pushed these three tests past
+  // a 30s timeout. The guard module itself starts in about 0.4s. The entry's wiring is pinned by the test below.
+  return spawnSync(tsx, ['src/grok-guard.ts'], {
     cwd: serverDir,
     env: { PATH: process.env.PATH!, HOME: os.tmpdir(), TMPDIR: os.tmpdir(), ...extra },
     encoding: 'utf8',
     timeout: 30_000,
   });
 }
+
+test('the server entry imports the guard first, so it runs before the app', () => {
+  const entry = fs.readFileSync(path.join(serverDir, 'src/index.ts'), 'utf8');
+  const firstImport = entry.split('\n').find((line) => line.startsWith('import '));
+  assert.match(firstImport ?? '', /^import '\.\/grok-guard\.js';/, 'src/index.ts must load the guard before anything else');
+});
 
 test('server refuses to boot in production with a test switch set', () => {
   const r = boot({ NODE_ENV: 'production', GROK_TEST_NO_SCREEN: '1' });
