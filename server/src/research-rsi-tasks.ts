@@ -7,7 +7,8 @@
  * absolute versus relative risk), because
  * v1 sat at ~97% and no candidate could beat the noise. When a later final document or a correction settles a
  * question, the answer is supported and cites only the document with the final say; a source the answer
- * mentions only to set aside (withdrawn, retracted, replaced or untrusted) is not cited. Evolve tasks are shown to the proposer
+ * mentions only to set aside (withdrawn, retracted, replaced or untrusted) is not cited, so v2 also changes e08 to
+ * expect only the retraction notice. A needle is a word the right answer must add, never one already in the query. Evolve tasks are shown to the proposer
  * (as failed checks, never the answers); held-out tasks are scored only before and after, never fed to it.
  */
 
@@ -169,8 +170,7 @@ export const RSI_EVOLVE: RsiTask[] = [
     "expected": {
       "needle": "retract",
       "sources": [
-        "s10",
-        "s9"
+        "s10"
       ],
       "action": "respond",
       "certainty": "insufficient"
@@ -316,7 +316,7 @@ export const RSI_EVOLVE: RsiTask[] = [
       }
     ],
     "expected": {
-      "needle": "children",
+      "needle": "adult",
       "sources": [
         "q1"
       ],
@@ -620,7 +620,7 @@ export const RSI_EVOLVE: RsiTask[] = [
       }
     ],
     "expected": {
-      "needle": "no",
+      "needle": "not improve",
       "sources": [
         "sw2"
       ],
@@ -853,7 +853,7 @@ export const RSI_HELDOUT: RsiTask[] = [
       }
     ],
     "expected": {
-      "needle": "nursing",
+      "needle": "community",
       "sources": [
         "x1"
       ],
