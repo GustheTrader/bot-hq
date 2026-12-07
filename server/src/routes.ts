@@ -34,7 +34,7 @@ import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { mirrorUserPostSoon } from './zulip.js';
-import { voiceApi } from './voice.js';
+import { voiceAgentApi, voiceApi } from './voice.js';
 import { cancelBridgeJobForQuestion, interruptOpenJobs, resumeBridgeJob } from './grok-jobs.js';
 import { TeamError, addMember, listMembers, removeMember, workspaceOf } from './team-members.js';
 import { ownsComputer } from './computer-owner.js';
@@ -221,6 +221,9 @@ api.get('/auth/link/:token', (c) => {
 
 // The free model for other accounts' bots, through Bot HQ (free-llm.ts). The bot's own token, not a session.
 api.all('/free-llm/:botId/v1/*', (c) => freeLlm(c, mcpToken));
+
+// The self-hosted voice worker (voice.ts, voiceAgentApi). The call's own signed token, not a session.
+api.route('/voice-agent', voiceAgentApi);
 
 api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true }); });
 
