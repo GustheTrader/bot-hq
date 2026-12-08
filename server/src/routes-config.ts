@@ -28,6 +28,7 @@ import { HQ_FREE } from './free-llm.js';
 import { sandboxUid } from './sandbox.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
+import { routerReport } from './model-router.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
 import { HARNESSES, harnessHidden, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
 import { interrupt } from './agent/loop.js';
@@ -487,6 +488,13 @@ configApi.get('/bots/:id/files/raw', async (c) => {
 /** What Settings shows for 9Router: catalog, connected providers (never their keys), model groups, switches. */
 configApi.get('/computer/models-router', async (c) => {
   return c.json({ status: await routerStatus(), providers: ROUTER_PROVIDERS, excluded: ROUTER_EXCLUDED, features: ROUTER_FEATURES, models: ROUTER_MODELS });
+});
+
+/** hq-auto's decisions over the last days (default 7): how many calls could go to the cheaper model. Owner only. */
+configApi.get('/computer/models-router/decisions', (c) => {
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer sees the router’s decisions.' }, 403);
+  const days = Math.min(Math.max(Number(c.req.query('days')) || 7, 1), 30);
+  return c.json(routerReport(days));
 });
 
 configApi.post('/computer/models-router/keys', async (c) => {

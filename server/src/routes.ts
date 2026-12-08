@@ -9,6 +9,7 @@ import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
 import { freeLlm } from './free-llm.js';
+import { hqRouter } from './model-router.js';
 import { mcpToken } from './engine.js';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { createSession, destroySession, isOwnerKey, requireUser, screenTicket, userFromCookieHeader, type AuthVars } from './lib/auth.js';
@@ -221,6 +222,9 @@ api.get('/auth/link/:token', (c) => {
 
 // The free model for other accounts' bots, through Bot HQ (free-llm.ts). The bot's own token, not a session.
 api.all('/free-llm/:botId/v1/*', (c) => freeLlm(c, mcpToken));
+
+// hq-auto: Bot HQ picks the model for each call, then passes it on to 9Router (model-router.ts). The bot's own token.
+api.all('/hq-router/:botId/v1/*', (c) => hqRouter(c, mcpToken));
 
 api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true }); });
 
