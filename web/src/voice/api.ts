@@ -2,8 +2,10 @@ import type { VoiceOption } from '@shared/types';
 
 export interface VoiceSession {
   callId: string;
-  /** Which backend minted this call: xAI Grok voice, or the OpenAI realtime fallback. */
-  provider?: 'xai' | 'openai';
+  /** Which backend minted this call: xAI Grok voice, the OpenAI realtime fallback, or self-hosted (LiveKit). */
+  provider?: 'xai' | 'openai' | 'local';
+  /** The LiveKit room of a self-hosted call; websocketUrl is the LiveKit server and clientSecret the room token. */
+  room?: string;
   clientSecret: string;
   expiresAt: number;
   model: string;

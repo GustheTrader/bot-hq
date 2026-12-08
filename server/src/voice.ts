@@ -13,6 +13,8 @@ import { enqueue } from './agent/loop.js';
 import { computerState } from './computer.js';
 import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
 import { listMemories } from './engine-memory.js';
+import { freeChat } from './free-llm.js';
+import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
 
 export const voiceApi = new Hono<AuthVars>();
 
@@ -30,7 +32,8 @@ const openAiHeaders = () => ({ Authorization: `Bearer ${env.openaiKey}` });
 // ---------- providers ----------
 // xAI Grok is the house voice. If that key runs dry (credits, spending cap, revoked) voice would go
 // dark entirely, so every voice surface falls through to OpenAI when OPENAI_API_KEY is set.
-type VoiceProvider = 'xai' | 'openai';
+// Self-hosted voice (voice-local.ts) comes first when it is set up: no paid voice API at all.
+type VoiceProvider = 'xai' | 'openai' | 'local';
 
 /** OpenAI's voice set is fixed; xAI's catalog uses celestial names. Map across so a saved bot voice still speaks. */
 const OPENAI_VOICES: VoiceOption[] = [
@@ -63,20 +66,23 @@ export const LANGUAGES: { code: string; name: string }[] = [
 export const SPEEDS = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 
 /** Providers to try, in order. A pinned VOICE_PROVIDER wins; otherwise xAI first, OpenAI as the net. */
-function voiceProviders(): VoiceProvider[] {
+function voiceProviders(part?: LocalPart): VoiceProvider[] {
   const pinned = env.voiceProvider;
+  const local = part ? localReady(part) : anyLocal();
+  if (pinned === 'local') return local ? ['local'] : [];
   if (pinned === 'openai') return env.openaiKey ? ['openai'] : [];
   if (pinned === 'xai') return env.xaiKey ? ['xai'] : [];
   // XAI_API_KEY may be missing only with DATA_DIR set; then OpenAI is the only voice.
   const xai: VoiceProvider[] = env.xaiKey ? ['xai'] : [];
-  return env.openaiKey ? [...xai, 'openai'] : xai;
+  return [...(local ? ['local' as const] : []), ...xai, ...(env.openaiKey ? ['openai' as const] : [])];
 }
 
 /** Only credential/quota/rate-limit errors are worth retrying elsewhere; a 400 means our request is wrong. */
 const isProviderDown = (status: number) => status === 0 || status === 401 || status === 402 || status === 403 || status === 404 || status === 429 || status >= 500;
 /** A saved xAI voice id becomes the closest OpenAI voice; OpenAI ids pass through unchanged. */
-function providerVoice(provider: VoiceProvider, voice: string): string {
+function providerVoice(provider: VoiceProvider, voice: string, language = 'auto'): string {
   if (provider === 'xai') return voice;
+  if (provider === 'local') return kokoroVoice(voice, language);
   const wanted = String(voice ?? '').toLowerCase();
   if (OPENAI_VOICES.some((v) => v.id === wanted)) return wanted;
   return OPENAI_VOICE_BY_XAI[wanted] ?? 'marin';
@@ -97,7 +103,8 @@ const noteProviderError = (provider: VoiceProvider, status: number, detail: stri
 export function voiceUnavailableMessage(): string {
   // XAI_API_KEY may be missing only with DATA_DIR set: name the pinned provider's missing key, not both.
   if (env.voiceProvider === 'xai' && !env.xaiKey) return 'Voice is unavailable: VOICE_PROVIDER=xai is set but XAI_API_KEY is not configured on this server.';
-  if (!voiceProviders().length) return 'Voice is unavailable: no XAI_API_KEY or OPENAI_API_KEY is configured on this server.';
+  if (env.voiceProvider === 'local' && !localReady('call')) return 'Voice is unavailable: VOICE_PROVIDER=local is set but LiveKit (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET) is not configured on this server.';
+  if (!voiceProviders('call').length) return 'Voice is unavailable: no self-hosted voice (LiveKit), XAI_API_KEY or OPENAI_API_KEY is configured on this server.';
   const detail = lastProviderError ? ` (${lastProviderError.slice(0, 200)})` : '';
   const hint = /credit|quota|billing|spend/i.test(lastProviderError) ? ' Add credits or set OPENAI_API_KEY to use the OpenAI fallback.' : ' Check the provider credits and keys.';
   return `Voice is unavailable right now${detail}.${hint}`;
@@ -110,6 +117,11 @@ async function listVoices(): Promise<VoiceOption[]> {
   if (voiceCache && Date.now() - voiceCache.at < 3600_000) return voiceCache.voices;
   for (const provider of voiceProviders()) {
     try {
+      if (provider === 'local') {
+        // The saved names stay; each one is spoken by a Kokoro voice of the same gender (voice-local.ts).
+        voiceCache = { at: Date.now(), provider, voices: FALLBACK_VOICES };
+        return voiceCache.voices;
+      }
       if (provider === 'openai') {
         voiceCache = { at: Date.now(), provider, voices: OPENAI_VOICES };
         return voiceCache.voices;
@@ -324,7 +336,11 @@ ${hasSubject ? SUBJECT_SECTION : ''}`;
 
 // ---------- calls ----------
 
-interface ActiveCall { id: string; botId: string; userId: string; startedAt: number; startSeq: number; tasks: string[] }
+interface ActiveCall {
+  id: string; botId: string; userId: string; startedAt: number; startSeq: number; tasks: string[];
+  /** For a self-hosted call: what the voice worker asks for (GET /api/voice-agent/:callId/config). */
+  agent?: { instructions: string; subject?: string; voice: string; speed: number; language: string; userName: string };
+}
 const calls = new Map<string, ActiveCall>();
 
 function callEvent(text: string, call: VoiceCallRecord): EventBody {
@@ -340,6 +356,8 @@ const fmtDuration = (ms: number) => {
 
 interface MintedSession {
   provider: VoiceProvider;
+  /** The LiveKit room, for a self-hosted call. */
+  room?: string;
   secret: { value: string; expires_at: number };
   model: string;
   websocketUrl: string;
@@ -390,9 +408,21 @@ function openAiSession(voice: string, instructions: string, language: string, sp
   };
 }
 
-async function mintSession(bot: any, s: { voice: string; speed: number; language: string }, userId: string, hasSubject = false): Promise<MintedSession | null> {
+async function mintSession(bot: any, s: { voice: string; speed: number; language: string }, userId: string, hasSubject = false, callId = newId('call')): Promise<MintedSession | null> {
   const instructions = voiceInstructions(userId, bot, s.language, hasSubject);
-  for (const provider of voiceProviders()) {
+  for (const provider of voiceProviders('call')) {
+    if (provider === 'local') {
+      // No vendor to ask: the room token is signed here. The worker joins when the browser does.
+      const room = `voice-${callId}`;
+      const { token, expiresAt } = livekitToken({
+        room, identity: `user-${userId}`, name: 'Caller', ttlSeconds: 2 * 3600,
+        agentMetadata: { callId, botId: bot.id, token: voiceAgentToken(callId) },
+      });
+      return {
+        provider, room, secret: { value: token, expires_at: expiresAt }, model: 'local', websocketUrl: livekit().url, authSubprotocols: [],
+        session: { room, voice: kokoroVoice(s.voice, s.language), speed: s.speed, language: s.language }, instructions, voice: kokoroVoice(s.voice, s.language),
+      };
+    }
     if (provider === 'xai') {
       const built = xaiSession(s.voice, instructions, s.language, s.speed);
       const r = await fetch(`${XAI}/realtime/client_secrets`, {
@@ -464,12 +494,13 @@ voiceApi.post('/session', async (c) => {
 
   // A page loaded before the record became a message of its own can't send it, so it gets an ordinary call.
   const subject = aboutAsMessage === true ? callSubject(about) : '';
-  const minted = await mintSession(bot, s, user.actorId ?? user.id, !!subject);
+  const callId = newId('call');
+  const minted = await mintSession(bot, s, user.actorId ?? user.id, !!subject, callId);
   if (!minted) {
     return c.json(
       {
         error: voiceUnavailableMessage(),
-        providersTried: voiceProviders(),
+        providersTried: voiceProviders('call'),
       },
       502,
     );
@@ -477,9 +508,11 @@ voiceApi.post('/session', async (c) => {
   const { provider, secret, voice } = minted;
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
-  const callId = newId('call');
   const startRow = appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' }));
-  calls.set(callId, { id: callId, botId: bot.id, userId: user.id, startedAt: now(), startSeq: startRow.seq, tasks: [] });
+  calls.set(callId, {
+    id: callId, botId: bot.id, userId: user.id, startedAt: now(), startSeq: startRow.seq, tasks: [],
+    ...(provider === 'local' ? { agent: { instructions, subject: subject || undefined, voice, speed: s.speed, language: s.language, userName: String(user.name || 'the user') } } : {}),
+  });
   emitBot(bot.id);
 
   return c.json({
@@ -498,6 +531,7 @@ voiceApi.post('/session', async (c) => {
     language: s.language,
     tools: VOICE_TOOLS,
     session: minted.session,
+    room: minted.room,
   });
 });
 
@@ -506,8 +540,16 @@ voiceApi.post('/tool', async (c) => {
   const { botId, callId, name, args } = await c.req.json<{ botId: string; callId?: string; name: string; args?: any }>();
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
+  return c.json(runTool(bot, { id: user.id, name: String(user.name ?? '') }, callId, name, args));
+});
+
+type ToolResult = { output: string; taskSeq?: number };
+
+/** One relay tool of the voice agent, for the browser (/voice/tool) or the self-hosted worker (/voice-agent/:callId/tool). */
+function runTool(bot: any, user: { id: string; name: string }, callId: string | undefined, name: string, args: any): ToolResult {
   const a = args && typeof args === 'object' ? args : {};
   const call = callId ? calls.get(callId) : undefined;
+  const c = { json: (r: ToolResult) => r }; // the cases below return plain results
 
   switch (name) {
     case 'send_task': {
@@ -563,7 +605,7 @@ voiceApi.post('/tool', async (c) => {
     default:
       return c.json({ output: `Unknown tool ${name}.` });
   }
-});
+}
 
 /** null without XAI_API_KEY (DATA_DIR only): the OpenAI client refuses an empty key. */
 const xai = env.xaiKey ? new OpenAI({ apiKey: env.xaiKey, baseURL: XAI, timeout: 45_000 }) : null;
@@ -584,13 +626,17 @@ async function summarizeCall(botName: string, transcript: { role: string; text: 
     } as any);
     raw = String(res.output_text ?? '');
   } catch (e: any) {
-    if (!env.openaiKey) throw e;
-    const alt = new OpenAI({ apiKey: env.openaiKey, baseURL: OPENAI, timeout: 45_000 });
-    const res: any = await alt.chat.completions.create({
-      model: process.env.OPENAI_SUMMARY_MODEL ?? 'gpt-4o-mini',
-      messages: [{ role: 'system', content: system }, { role: 'user', content: userMsg }],
-    });
-    raw = String(res.choices?.[0]?.message?.content ?? '');
+    if (env.openaiKey) {
+      const alt = new OpenAI({ apiKey: env.openaiKey, baseURL: OPENAI, timeout: 45_000 });
+      const res: any = await alt.chat.completions.create({
+        model: process.env.OPENAI_SUMMARY_MODEL ?? 'gpt-4o-mini',
+        messages: [{ role: 'system', content: system }, { role: 'user', content: userMsg }],
+      });
+      raw = String(res.choices?.[0]?.message?.content ?? '');
+    } else {
+      // No paid key: the open free model (free-llm.ts) writes the summary.
+      raw = await freeChat([{ role: 'system', content: system }, { role: 'user', content: userMsg }], { maxTokens: 400 }).catch(() => { throw e; });
+    }
   }
   const text = raw.trim();
   return text ? clip(text.replace(/\s+/g, ' '), 240) : null;
@@ -643,8 +689,16 @@ voiceApi.post('/preview', async (c) => {
   const text = String(p.text || `Hi, I'm ${bot?.name ?? 'your Bot'}. This is how I'll sound when we talk.`).slice(0, 400);
   const codec = p.codec === 'pcm' ? 'pcm' : 'mp3';
   const speed = clampSpeed(p.speed ?? s.speed);
-  for (const provider of voiceProviders()) {
-    const r = provider === 'xai'
+  for (const provider of voiceProviders('tts')) {
+    const r = provider === 'local'
+      ? await fetch(`${localTts().url}/audio/speech`, {
+          method: 'POST',
+          headers: { ...localHeaders(localTts().key), 'Content-Type': 'application/json' },
+          // Kokoro's pcm is 24 kHz, 16-bit, mono: the same as SAMPLE_RATE.
+          body: JSON.stringify({ model: localTts().model, input: text, voice: providerVoice('local', voice, language), speed, response_format: codec === 'pcm' ? 'pcm' : 'mp3' }),
+          signal: AbortSignal.timeout(30_000),
+        }).catch(() => null)
+      : provider === 'xai'
       ? await fetch(`${XAI}/tts`, {
           method: 'POST',
           headers: { ...xaiHeaders(), 'Content-Type': 'application/json' },
@@ -678,15 +732,15 @@ voiceApi.post('/stt', async (c) => {
   if (file.size > 25 * 1024 * 1024) return c.json({ error: 'recording too long' }, 413);
   if (file.size < 200) return c.json({ text: '' });
   const lang = String(form?.get('language') ?? '');
-  for (const provider of voiceProviders()) {
+  for (const provider of voiceProviders('stt')) {
     const out = new FormData();
-    out.append('model', provider === 'xai' ? STT_MODEL : OPENAI_STT_MODEL);
+    out.append('model', provider === 'local' ? localStt().model : provider === 'xai' ? STT_MODEL : OPENAI_STT_MODEL);
     if (lang && lang !== 'auto' && /^[a-z]{2}$/.test(lang)) out.append('language', lang);
     out.append('file', file, file.name || 'dictation.webm'); // must be last
-    const url = provider === 'xai' ? `${XAI}/stt` : `${OPENAI}/audio/transcriptions`;
+    const url = provider === 'local' ? `${localStt().url}/audio/transcriptions` : provider === 'xai' ? `${XAI}/stt` : `${OPENAI}/audio/transcriptions`;
     const r = await fetch(url, {
       method: 'POST',
-      headers: provider === 'xai' ? xaiHeaders() : openAiHeaders(),
+      headers: provider === 'local' ? localHeaders(localStt().key) : provider === 'xai' ? xaiHeaders() : openAiHeaders(),
       body: out,
       signal: AbortSignal.timeout(60_000),
     }).catch(() => null);
@@ -700,4 +754,41 @@ voiceApi.post('/stt', async (c) => {
     if (r && !isProviderDown(r.status)) break;
   }
   return c.json({ error: 'Transcription failed' }, 502);
+});
+
+
+// ---------- the self-hosted voice worker (VC-03) ----------
+
+/**
+ * For the LiveKit voice worker, not a browser: no session, only the call's own signed token (voiceAgentToken), which
+ * LiveKit hands the worker in its dispatch metadata. Valid only while that call is open.
+ */
+export const voiceAgentApi = new Hono();
+
+function agentCall(c: any): ActiveCall | null {
+  const callId = String(c.req.param('callId') ?? '');
+  const given = String(c.req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
+  if (!callId || !given || !voiceAgentTokenOk(callId, given)) return null;
+  const call = calls.get(callId);
+  return call?.agent ? call : null;
+}
+
+/** What the worker needs to speak as the bot: its prompt, tools, Kokoro voice, speed and language. */
+voiceAgentApi.get('/:callId/config', (c) => {
+  const call = agentCall(c);
+  if (!call) return c.json({ error: 'unknown or ended call' }, 404);
+  const bot = getBotRow(call.botId);
+  if (!bot) return c.json({ error: 'unknown or ended call' }, 404);
+  return c.json({ callId: call.id, botId: bot.id, botName: bot.name, sampleRate: SAMPLE_RATE, tools: VOICE_TOOLS, ...call.agent });
+});
+
+/** One relay tool, run for the call's bot and caller, exactly as the browser's /voice/tool runs it. */
+voiceAgentApi.post('/:callId/tool', async (c) => {
+  const call = agentCall(c);
+  if (!call) return c.json({ error: 'unknown or ended call' }, 404);
+  const bot = getBotRow(call.botId);
+  if (!bot) return c.json({ error: 'unknown or ended call' }, 404);
+  const { name, args } = await c.req.json<{ name: string; args?: any }>().catch(() => ({ name: '', args: undefined }));
+  if (!name) return c.json({ error: 'name required' }, 400);
+  return c.json(runTool(bot, { id: call.userId, name: call.agent!.userName }, call.id, name, args));
 });
