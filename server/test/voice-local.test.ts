@@ -14,6 +14,7 @@ const speech = http.createServer((req, res) => {
   req.on('end', () => {
     seen = { path: req.url, auth: req.headers.authorization, body: Buffer.concat(chunks).toString('latin1'), type: req.headers['content-type'] };
     if (req.url === '/v1/audio/speech') { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.end(Buffer.alloc(4800)); return; }
+    if (req.url === '/v1/chat/completions') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'hi' } }] })); return; }
     if (req.url === '/v1/audio/transcriptions') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ text: ' hello from whisper ' })); return; }
     res.writeHead(404); res.end();
   });
@@ -30,6 +31,9 @@ process.env.LIVEKIT_API_KEY = 'APIkey';
 process.env.LIVEKIT_API_SECRET = 'lk-secret-that-is-long-enough-0123456789';
 process.env.LOCAL_TTS_URL = speechUrl;
 process.env.LOCAL_STT_URL = speechUrl;
+process.env.OLLAMA_CLOUD_URL = speechUrl; // the stand-in answers chat completions too
+process.env.OLLAMA_API_KEY = 'ollama-test-key';
+process.env.FREE_MODEL = 'free-test-model';
 
 const { db, now } = await import('../src/db.js');
 const { voiceApi, voiceAgentApi } = await import('../src/voice.js');
@@ -117,9 +121,19 @@ test('a call is self-hosted when LiveKit is set up (VC-04), and the worker can r
   assert.equal((await app.request(`/voice-agent/${s.callId}/config`, { headers: { authorization: `Bearer ${voiceAgentToken('call_other')}` } })).status, 404);
   assert.equal((await json(`/voice-agent/${s.callId}/tool`, {}, auth)).status, 400);
 
+  // The worker's turns go to the free model through Bot HQ, held to FREE_MODEL whatever it asks for.
+  const llm = await json(`/voice-agent/${s.callId}/llm/chat/completions`, { model: 'gpt-anything', messages: [{ role: 'user', content: 'hello' }] }, auth);
+  assert.equal(llm.status, 200);
+  assert.equal((await llm.json() as any).choices[0].message.content, 'hi');
+  assert.equal(seen.path, '/v1/chat/completions');
+  assert.equal(seen.auth, 'Bearer ollama-test-key');
+  assert.equal(JSON.parse(seen.body!).model, 'free-test-model');
+  assert.equal((await json(`/voice-agent/${s.callId}/llm/chat/completions`, { messages: [] }, { authorization: 'Bearer nope' })).status, 404);
+
   // Once the call ends, its token stops working.
   assert.equal((await json('/voice/end', { botId: 'bot-local', callId: s.callId, transcript: [] })).status, 200);
   assert.equal((await app.request(`/voice-agent/${s.callId}/config`, { headers: auth })).status, 404);
+  assert.equal((await json(`/voice-agent/${s.callId}/llm/chat/completions`, { messages: [] }, auth)).status, 404);
 });
 
 test('the voice preview is spoken by Kokoro (VC-05)', async () => {
@@ -153,4 +167,28 @@ test('the worker reaches its routes without a browser session (they sit before t
   const r = await api.request('/voice-agent/call_none/config', { headers: { authorization: 'Bearer nope' } });
   assert.equal(r.status, 404); // the call check answered, not the sign-in check (401)
   assert.equal((await api.request('/voice/options')).status, 401); // the browser's voice routes still need a session
+});
+
+test('LiveKit signaling is proxied at /livekit, to a loopback address only', async () => {
+  const { livekitTarget, stripPrefix } = await import('../src/livekit-proxy.js');
+  assert.equal(stripPrefix('/livekit/rtc/v1?access_token=x'), '/rtc/v1?access_token=x');
+  assert.equal(stripPrefix('/livekit/rtc/validate'), '/rtc/validate');
+  assert.equal(stripPrefix('/livekit'), '/');
+  assert.equal(stripPrefix('/livekitx/rtc'), null);
+  assert.equal(stripPrefix('/api/voice/session'), null);
+  for (const [raw, ok] of [['http://127.0.0.1:7880', true], ['http://localhost:7880/', true], ['http://10.0.0.5:7880', false], ['https://127.0.0.1:7880', false], ['http://127.0.0.1:7880/x', false], ['', false]] as const) {
+    process.env.LIVEKIT_PROXY_TARGET = raw;
+    assert.equal(!!livekitTarget(), ok, raw);
+  }
+
+  // Plain HTTP (the client's /rtc/validate) reaches the target with the prefix taken off.
+  process.env.LIVEKIT_PROXY_TARGET = speechUrl.replace(/\/v1$/, '');
+  const { proxyLivekit } = await import('../src/livekit-proxy.js');
+  const app2 = new Hono();
+  app2.all('/livekit/*', (c) => proxyLivekit(c));
+  const r = await app2.request('/livekit/v1/audio/transcriptions', { method: 'POST', body: new FormData() });
+  assert.equal(r.status, 200);
+  assert.equal(seen.path, '/v1/audio/transcriptions');
+  delete process.env.LIVEKIT_PROXY_TARGET;
+  assert.equal((await app2.request('/livekit/rtc/validate')).status, 404);
 });

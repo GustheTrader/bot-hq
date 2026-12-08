@@ -2,7 +2,7 @@
 
 Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no xAI or OpenAI key.
 
-**Status:** the Bot HQ side is built (VC-03 server side, VC-04, VC-05, VC-06, VC-08). Still to do: run LiveKit and the speech servers (VC-01), write the voice worker (VC-02), and benchmark CPU against GPU (VC-07).
+**Status:** everything is built. LiveKit, the speech server and the voice worker (`agents/voice-worker`) run on herb as services. A test call on herb got through dispatch, the worker, VAD and Whisper; the bot's reply needs a working text model (see "Text model" below). A call from a browser outside herb needs `LIVEKIT_PROXY_TARGET` on production (this PR) to be tested.
 
 ```
  Browser ──WebRTC──► LiveKit server ◄──── voice worker (LiveKit Agents: Silero VAD, faster-whisper, Kokoro)
@@ -17,7 +17,8 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 
 | Variable | Needed for | Example |
 | --- | --- | --- |
-| `LIVEKIT_URL` | calls | `wss://voice.example.com` (what the browser connects to) |
+| `LIVEKIT_URL` | calls | `wss://hq.example.com/livekit` (what the browser connects to) |
+| `LIVEKIT_PROXY_TARGET` | calls | `http://127.0.0.1:7880`: Bot HQ passes `/livekit` (signaling only) to a LiveKit on loopback |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | calls | the key pair from the LiveKit server's config |
 | `LIVEKIT_AGENT_NAME` | calls | `bothq-voice` (default); the worker registers under this name |
 | `LOCAL_TTS_URL` | voice preview | `http://127.0.0.1:8880/v1` (Kokoro-FastAPI) |
@@ -28,6 +29,40 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 | `VOICE_PROVIDER` | | `local` to use only the self-hosted stack; `auto` (default) tries it first when set up, then xAI, then OpenAI |
 
 Each part works on its own. With only `LOCAL_STT_URL` set, dictation is local and calls use whatever else is set up.
+
+## Running it on a Zo (herb)
+
+A Zo has no spare public port, so LiveKit listens on loopback and Bot HQ carries its signaling at `/livekit`. Audio goes straight to LiveKit's UDP port 7882. herb's NAT keeps the same public port for every peer and lets replies in from any address it has sent to (tested), and LiveKit finds the public address by STUN (`use_external_ip`). A caller behind a strict NAT would need a TURN server; none is set up yet.
+
+| Part | Where | Service |
+| --- | --- | --- |
+| LiveKit 1.13 | `/opt/livekit` (`livekit.yaml`; keys in `/etc/livekit/keys.yaml`) | `livekit` |
+| Speech server (Whisper + Kokoro) | `/opt/bothq-voice/src/agents/voice-worker`, `127.0.0.1:8890` | `bothq-speech` |
+| Voice worker | same folder | `bothq-voice-worker` |
+
+Their settings are in `/etc/bothq-voice/env` (root only). To turn it on for production, add to Bot HQ's `.env`: `LIVEKIT_URL=wss://hq.5thdimentionagents.dev/livekit`, `LIVEKIT_PROXY_TARGET=http://127.0.0.1:7880`, the key pair, `LOCAL_TTS_URL` and `LOCAL_STT_URL` (`http://127.0.0.1:8890/v1`), and point the worker's `BOTHQ_URL` at `http://127.0.0.1:8797`. With LiveKit set, calls go self-hosted first (`VOICE_PROVIDER=xai` keeps xAI meanwhile).
+
+Chromium on a Zo can't make WebRTC calls (the sandbox has no netlink, so it finds no network interface), so `tests/voice-call.mjs` must run from outside the Zo.
+
+## CPU numbers (VC-07)
+
+herb: 4 shared cores, about half busy with other services. `agents/voice-worker/bench.py`, median of 3 runs.
+
+| | Model | Time | |
+| --- | --- | --- | --- |
+| Hear a 5 s question | Whisper tiny.en | 1.0 s | |
+| | Whisper base.en | 1.1 s | used for calls (`base`, multilingual) |
+| | Whisper small.en | 2.7 s | used for dictation (`small`) |
+| | Whisper distil-small.en | 2.0 s | |
+| | Whisper large-v3-turbo | 14.6 s | too slow without a GPU |
+| Speak 3 s of reply | Kokoro fp32 | 2.5 s | the default |
+| | Kokoro int8 | 2.9 s | slower on x86, despite the name |
+
+A turn takes roughly: end of speech 0.5 s, Whisper 1 s, the text model's first sentence, then Kokoro about 1.5 s for it. Kokoro runs at about real time here, so a long answer can catch up with itself; replies are spoken a sentence at a time. In the test call the caption of the caller's question arrived about 3 s after they stopped talking. Faster options when needed: a dedicated CPU box, Piper (much faster, plainer voice), or a GPU.
+
+## Text model
+
+The worker thinks with Bot HQ's free model (FREE_MODEL on Ollama Cloud), through `/api/voice-agent/<call>/llm` with the call's token, so no key reaches the worker. `LLM_URL`/`LLM_MODEL`/`LLM_KEY_FILE` point it elsewhere (9Router's `hq-smart`, for one). On 2026-12-07 all three 9Router combos on herb answered "No active credentials for provider" (cloudflare-ai, vertex).
 
 ## Voices
 
