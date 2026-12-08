@@ -80,7 +80,22 @@ def setup(proc: JobProcess) -> None:
     proc.userdata["vad"] = silero.VAD.load()
 
 
-server = AgentServer(setup_fnc=setup)
+MAX_CALLS = int(os.environ.get("VOICE_MAX_CALLS", "2"))
+
+
+def load(srv: AgentServer) -> float:
+    """Busy by our own calls, not by the machine's CPU: the box is shared, and the default (whole-machine CPU above
+    70%) would turn every call away whenever something else is running."""
+    return len(srv.active_jobs) / max(MAX_CALLS, 1)
+
+
+server = AgentServer(
+    setup_fnc=setup,
+    load_fnc=load,
+    load_threshold=0.99,
+    num_idle_processes=1,  # one warm process (Silero loaded) waiting for the next call
+    port=int(os.environ.get("VOICE_WORKER_PORT", "8899")),  # its health page; 8081 is often taken
+)
 
 
 @server.rtc_session(agent_name=AGENT_NAME)
