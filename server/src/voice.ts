@@ -13,7 +13,7 @@ import { enqueue } from './agent/loop.js';
 import { computerState } from './computer.js';
 import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
 import { listMemories } from './engine-memory.js';
-import { freeChat } from './free-llm.js';
+import { complete as completeFree, freeChat, NotSetUp } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
 
 export const voiceApi = new Hono<AuthVars>();
@@ -780,6 +780,21 @@ voiceAgentApi.get('/:callId/config', (c) => {
   const bot = getBotRow(call.botId);
   if (!bot) return c.json({ error: 'unknown or ended call' }, 404);
   return c.json({ callId: call.id, botId: bot.id, botName: bot.name, sampleRate: SAMPLE_RATE, tools: VOICE_TOOLS, ...call.agent });
+});
+
+/**
+ * The text model for the worker's turns: the free model (FREE_MODEL on Ollama Cloud, with its backup), the same one
+ * the call summary uses. The keys stay here; the worker reaches it only with the call's token, and only while the
+ * call is open. Every request is held to the free model, whatever it names.
+ */
+voiceAgentApi.post('/:callId/llm/chat/completions', async (c) => {
+  if (!agentCall(c)) return c.json({ error: { message: 'unknown or ended call' } }, 404);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: { message: 'body must be JSON' } }, 400); }
+  const up = await completeFree(body, c.req.header('accept') ?? 'application/json');
+  if (up instanceof NotSetUp) return c.json({ error: { message: up.message } }, 503);
+  if (up instanceof Error) return c.json({ error: { message: `The free model did not answer: ${up.message}` } }, 502);
+  return new Response(up.body, { status: up.status, headers: { 'content-type': up.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });
 });
 
 /** One relay tool, run for the call's bot and caller, exactly as the browser's /voice/tool runs it. */
