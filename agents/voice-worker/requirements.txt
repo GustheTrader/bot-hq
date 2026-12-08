@@ -1,0 +1,8 @@
+livekit-agents[openai,silero]==1.9.1
+faster-whisper==1.2.1
+kokoro-onnx>=0.4.9,<0.5
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.10
+soundfile>=0.13
+aiohttp>=3.9

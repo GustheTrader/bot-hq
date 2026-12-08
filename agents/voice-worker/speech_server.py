@@ -1,0 +1,195 @@
+"""Bot HQ speech server (VC-01): faster-whisper and Kokoro on the CPU, behind OpenAI's audio routes.
+
+    POST /v1/audio/transcriptions   multipart: file, model?, language?, prompt?    -> {"text": "..."}
+    POST /v1/audio/speech           json: input, voice, speed?, response_format?   -> audio (pcm streams as it is made)
+    GET  /health
+
+Bot HQ's voice preview and dictation (LOCAL_TTS_URL / LOCAL_STT_URL) and the voice worker all use it.
+Settings (environment):
+    SPEECH_HOST / SPEECH_PORT       127.0.0.1 / 8890
+    STT_MODEL                       the default Whisper model (a faster-whisper size or a CTranslate2 repo): small
+    STT_THREADS                     CPU threads for Whisper: 4
+    KOKORO_DIR                      where kokoro-v1.0.int8.onnx and voices-v1.0.bin are (fetch-models.sh): ./models
+    SPEECH_KEY                      if set, every request needs "Authorization: Bearer <key>"
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import os
+import threading
+import time
+
+import numpy as np
+import soundfile as sf
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
+
+log = logging.getLogger("bothq-speech")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STT_DEFAULT = os.environ.get("STT_MODEL", "small")
+STT_THREADS = int(os.environ.get("STT_THREADS", "4"))
+KOKORO_DIR = os.environ.get("KOKORO_DIR", os.path.join(HERE, "models"))
+KEY = os.environ.get("SPEECH_KEY", "")
+RATE = 24000  # Kokoro's sample rate
+
+# Bot HQ sends the model it was set up with (LOCAL_STT_MODEL). These names mean "the server's default".
+DEFAULT_NAMES = {"", "whisper-1", "default", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"}
+
+# Kokoro voice id prefix -> espeak language for its phonemes.
+LANG_BY_PREFIX = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja", "p": "pt-br", "z": "cmn"}
+
+
+def check_key(request: Request) -> None:
+    if KEY and request.headers.get("authorization", "") != f"Bearer {KEY}":
+        raise HTTPException(401, "bad key")
+
+
+app = FastAPI(title="Bot HQ speech", dependencies=[Depends(check_key)])
+
+# ---- Whisper -------------------------------------------------------------------------------------------------
+
+_whisper: dict[str, object] = {}
+_whisper_lock = threading.Lock()  # one transcription at a time: the CPU is shared, and queueing beats thrashing
+
+
+def whisper(name: str):
+    from faster_whisper import WhisperModel
+
+    name = STT_DEFAULT if name in DEFAULT_NAMES else name
+    if name not in _whisper:
+        if len(_whisper) >= 2:  # keep at most two models in memory
+            _whisper.pop(next(iter(_whisper)))
+        t = time.time()
+        _whisper[name] = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=STT_THREADS)
+        log.info("loaded whisper %s in %.1fs", name, time.time() - t)
+    return _whisper[name]
+
+
+def transcribe(data: bytes, model: str, language: str | None, prompt: str | None) -> dict:
+    with _whisper_lock:
+        m = whisper(model)
+        t = time.time()
+        segments, info = m.transcribe(
+            io.BytesIO(data),
+            language=language or None,
+            initial_prompt=prompt or None,
+            beam_size=1,  # greedy: much faster on a CPU, and close enough for speech
+            vad_filter=True,
+            condition_on_previous_text=False,
+        )
+        text = "".join(s.text for s in segments).strip()
+        took = time.time() - t
+    log.info("stt %s: %.2fs audio in %.2fs (%s)", model or STT_DEFAULT, info.duration, took, info.language)
+    return {"text": text, "language": info.language, "duration": info.duration}
+
+
+@app.post("/v1/audio/transcriptions")
+async def transcriptions(
+    file: UploadFile = File(...),
+    model: str = Form(""),
+    language: str = Form(""),
+    prompt: str = Form(""),
+    response_format: str = Form("json"),
+):
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "empty file")
+    lang = language.split("-")[0].lower() if language and language != "auto" else None
+    out = await asyncio.to_thread(transcribe, data, model, lang, prompt)
+    if response_format == "text":
+        return Response(out["text"], media_type="text/plain")
+    if response_format == "verbose_json":
+        return out
+    return {"text": out["text"]}
+
+
+# ---- Kokoro --------------------------------------------------------------------------------------------------
+
+_kokoro = None
+_kokoro_lock = threading.Lock()
+
+
+def kokoro():
+    global _kokoro
+    if _kokoro is None:
+        from kokoro_onnx import Kokoro
+
+        t = time.time()
+        _kokoro = Kokoro(os.path.join(KOKORO_DIR, "kokoro-v1.0.int8.onnx"), os.path.join(KOKORO_DIR, "voices-v1.0.bin"))
+        log.info("loaded kokoro in %.1fs", time.time() - t)
+    return _kokoro
+
+
+class SpeechIn(BaseModel):
+    input: str
+    voice: str = "af_heart"
+    speed: float = 1.0
+    response_format: str = "mp3"
+    model: str = "kokoro"
+
+
+def pcm16(samples: np.ndarray) -> bytes:
+    return (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
+def voice_of(k, voice: str) -> str:
+    return voice if voice in k.get_voices() else "af_heart"
+
+
+@app.post("/v1/audio/speech")
+async def speech(body: SpeechIn):
+    text = body.input.strip()
+    if not text:
+        raise HTTPException(400, "empty input")
+    k = await asyncio.to_thread(kokoro)
+    voice = voice_of(k, body.voice)
+    lang = LANG_BY_PREFIX.get(voice[0], "en-us")
+    speed = min(max(body.speed, 0.5), 2.0)
+
+    if body.response_format == "pcm":
+        # Stream each sentence as soon as it is spoken, so the caller hears the start while the rest is made.
+        async def gen():
+            t, first = time.time(), None
+            async for samples, _rate in k.create_stream(text, voice=voice, speed=speed, lang=lang):
+                if first is None:
+                    first = time.time() - t
+                yield pcm16(samples)
+            log.info("tts %s %d chars: first audio %.2fs, all %.2fs", voice, len(text), first or 0, time.time() - t)
+
+        return StreamingResponse(gen(), media_type="audio/pcm", headers={"X-Sample-Rate": str(RATE)})
+
+    def whole():
+        with _kokoro_lock:
+            samples, rate = k.create(text, voice=voice, speed=speed, lang=lang)
+        buf = io.BytesIO()
+        fmt = {"wav": "WAV", "flac": "FLAC", "mp3": "MP3", "opus": "OGG"}.get(body.response_format, "MP3")
+        sf.write(buf, samples, rate, format=fmt, **({"subtype": "OPUS"} if fmt == "OGG" else {}))
+        return buf.getvalue(), fmt
+
+    data, fmt = await asyncio.to_thread(whole)
+    media = {"WAV": "audio/wav", "FLAC": "audio/flac", "MP3": "audio/mpeg", "OGG": "audio/ogg"}[fmt]
+    return Response(data, media_type=media)
+
+
+@app.get("/v1/models")
+async def models():
+    return {"data": [{"id": "kokoro", "object": "model"}, {"id": STT_DEFAULT, "object": "model"}]}
+
+
+@app.get("/health")
+async def health():
+    return JSONResponse({"ok": True, "whisper": list(_whisper), "kokoro": _kokoro is not None})
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    if os.environ.get("SPEECH_WARM", "1") == "1":
+        whisper(STT_DEFAULT)
+        kokoro()
+    uvicorn.run(app, host=os.environ.get("SPEECH_HOST", "127.0.0.1"), port=int(os.environ.get("SPEECH_PORT", "8890")), log_level="warning")
