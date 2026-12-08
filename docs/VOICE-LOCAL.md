@@ -23,7 +23,7 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 | `LOCAL_TTS_URL` | voice preview | `http://127.0.0.1:8880/v1` (Kokoro-FastAPI) |
 | `LOCAL_TTS_MODEL` | | `kokoro` (default) |
 | `LOCAL_STT_URL` | dictation | `http://127.0.0.1:8000/v1` (Speaches or another faster-whisper server) |
-| `LOCAL_STT_MODEL` | | `deepdml/faster-whisper-large-v3-turbo-ct2` (default) |
+| `LOCAL_STT_MODEL` | | `small` (default; see the CPU numbers below) |
 | `LOCAL_TTS_KEY`, `LOCAL_STT_KEY` | | only if a speech server sits behind a key |
 | `VOICE_PROVIDER` | | `local` to use only the self-hosted stack; `auto` (default) tries it first when set up, then xAI, then OpenAI |
 

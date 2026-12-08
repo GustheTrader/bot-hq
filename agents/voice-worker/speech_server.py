@@ -9,7 +9,8 @@ Settings (environment):
     SPEECH_HOST / SPEECH_PORT       127.0.0.1 / 8890
     STT_MODEL                       the default Whisper model (a faster-whisper size or a CTranslate2 repo): small
     STT_THREADS                     CPU threads for Whisper: 4
-    KOKORO_DIR                      where kokoro-v1.0.int8.onnx and voices-v1.0.bin are (fetch-models.sh): ./models
+    KOKORO_DIR / KOKORO_MODEL       where Kokoro is (fetch-models.sh): ./models, kokoro-v1.0.onnx (fp32: faster than the
+                                    int8 file on an x86 CPU, 2.5 s against 2.9 s for 3 s of speech in VC-07)
     SPEECH_KEY                      if set, every request needs "Authorization: Bearer <key>"
 """
 from __future__ import annotations
@@ -35,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STT_DEFAULT = os.environ.get("STT_MODEL", "small")
 STT_THREADS = int(os.environ.get("STT_THREADS", "4"))
 KOKORO_DIR = os.environ.get("KOKORO_DIR", os.path.join(HERE, "models"))
+KOKORO_MODEL = os.environ.get("KOKORO_MODEL", "kokoro-v1.0.onnx")
 KEY = os.environ.get("SPEECH_KEY", "")
 RATE = 24000  # Kokoro's sample rate
 
@@ -138,7 +140,7 @@ def kokoro():
         from kokoro_onnx import Kokoro
 
         t = time.time()
-        _kokoro = Kokoro(os.path.join(KOKORO_DIR, "kokoro-v1.0.int8.onnx"), os.path.join(KOKORO_DIR, "voices-v1.0.bin"))
+        _kokoro = Kokoro(os.path.join(KOKORO_DIR, KOKORO_MODEL), os.path.join(KOKORO_DIR, "voices-v1.0.bin"))
         log.info("loaded kokoro in %.1fs", time.time() - t)
     return _kokoro
 

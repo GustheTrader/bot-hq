@@ -143,7 +143,7 @@ test('dictation is transcribed by faster-whisper (VC-05)', async () => {
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { text: 'hello from whisper' });
   assert.equal(seen.path, '/v1/audio/transcriptions');
-  assert.match(seen.body!, /deepdml\/faster-whisper-large-v3-turbo-ct2/);
+  assert.match(seen.body!, /name="model"\r\n\r\nsmall\r\n/);
   assert.match(seen.body!, /name="language"\r\n\r\nen/);
 });
 
