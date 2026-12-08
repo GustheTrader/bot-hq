@@ -71,12 +71,29 @@ def whisper(name: str):
     return _whisper[name]
 
 
+def decode(data: bytes) -> np.ndarray:
+    """Any audio file (wav, webm/opus from the browser, mp3...) to 16 kHz mono float32, as Whisper wants it.
+    Done here rather than by faster-whisper, whose decoder passes an argument recent PyAV versions dropped."""
+    import av
+
+    out = []
+    with av.open(io.BytesIO(data), mode="r") as c:
+        rs = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=16000)
+        for frame in c.decode(audio=0):
+            out.extend(f.to_ndarray() for f in rs.resample(frame))
+        out.extend(f.to_ndarray() for f in rs.resample(None))
+    if not out:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(out, axis=1).reshape(-1).astype(np.float32) / 32768.0
+
+
 def transcribe(data: bytes, model: str, language: str | None, prompt: str | None) -> dict:
+    audio = decode(data)
     with _whisper_lock:
         m = whisper(model)
         t = time.time()
         segments, info = m.transcribe(
-            io.BytesIO(data),
+            audio,
             language=language or None,
             initial_prompt=prompt or None,
             beam_size=1,  # greedy: much faster on a CPU, and close enough for speech

@@ -1,6 +1,6 @@
 livekit-agents[openai,silero]==1.9.1
 faster-whisper==1.2.1
-av>=14,<16              # faster-whisper 1.2 passes an argument PyAV 16+ dropped
+av>=14                  # decoded in speech_server.py, not by faster-whisper (its decoder breaks on new PyAV)
 kokoro-onnx==0.6.1
 fastapi>=0.115
 uvicorn[standard]>=0.30
