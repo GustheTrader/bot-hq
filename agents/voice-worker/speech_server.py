@@ -18,6 +18,7 @@ import asyncio
 import io
 import logging
 import os
+import re
 import threading
 import time
 
@@ -141,6 +142,27 @@ def voice_of(k, voice: str) -> str:
     return voice if voice in k.get_voices() else "af_heart"
 
 
+_SENTENCE = re.compile(r"(?<=[.!?;:])\s+|\n+")
+
+
+def sentences(text: str, min_len: int = 40) -> list[str]:
+    """Split at sentence ends, joining short pieces so each one is worth a model call."""
+    out: list[str] = []
+    for piece in (p.strip() for p in _SENTENCE.split(text)):
+        if not piece:
+            continue
+        if out and len(out[-1]) < min_len:
+            out[-1] = f"{out[-1]} {piece}"
+        else:
+            out.append(piece)
+    return out or [text]
+
+
+def say(k, text: str, voice: str, speed: float, lang: str):
+    with _kokoro_lock:  # one at a time: the CPU is shared
+        return k.create(text, voice=voice, speed=speed, lang=lang)
+
+
 @app.post("/v1/audio/speech")
 async def speech(body: SpeechIn):
     text = body.input.strip()
@@ -152,10 +174,12 @@ async def speech(body: SpeechIn):
     speed = min(max(body.speed, 0.5), 2.0)
 
     if body.response_format == "pcm":
-        # Stream each sentence as soon as it is spoken, so the caller hears the start while the rest is made.
+        # Speak it a sentence at a time and send each one as soon as it is ready, so the caller hears the start while
+        # the rest is made (Kokoro's own stream only yields once the whole text is phonemized).
         async def gen():
             t, first = time.time(), None
-            async for samples, _rate in k.create_stream(text, voice=voice, speed=speed, lang=lang):
+            for part in sentences(text):
+                samples, _rate = await asyncio.to_thread(say, k, part, voice, speed, lang)
                 if first is None:
                     first = time.time() - t
                 yield pcm16(samples)
@@ -164,8 +188,7 @@ async def speech(body: SpeechIn):
         return StreamingResponse(gen(), media_type="audio/pcm", headers={"X-Sample-Rate": str(RATE)})
 
     def whole():
-        with _kokoro_lock:
-            samples, rate = k.create(text, voice=voice, speed=speed, lang=lang)
+        samples, rate = say(k, text, voice, speed, lang)
         buf = io.BytesIO()
         fmt = {"wav": "WAV", "flac": "FLAC", "mp3": "MP3", "opus": "OGG"}.get(body.response_format, "MP3")
         sf.write(buf, samples, rate, format=fmt, **({"subtype": "OPUS"} if fmt == "OGG" else {}))

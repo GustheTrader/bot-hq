@@ -12,6 +12,7 @@ import { startActivityFile } from './activity.js';
 import { api } from './routes.js';
 import { attachVncRelay } from './vnc.js';
 import { appForHost, attachCodeSockets, codeApi, handleCodeApp } from './code-apps.js';
+import { attachLivekitRelay, proxyLivekit } from './livekit-proxy.js';
 import { a2uiApi, attachA2uiRelay } from './a2ui-relay.js';
 import { initRoutines } from './routines.js';
 import { initTriggers } from './triggers.js';
@@ -94,6 +95,9 @@ app.all('/field/*', (c) => proxyField(c));
 // Home Service Team (Sierra Home Pros operations), a Build-flow sub page behind Bot HQ's sign-in (see homeservice.ts).
 app.all('/homeservice', (c) => c.redirect(`/homeservice/${new URL(c.req.url).search}`));
 app.all('/homeservice/*', (c) => proxyHomeservice(c));
+// Self-hosted voice: the LiveKit server's signaling, when it listens on loopback only (see livekit-proxy.ts).
+app.all('/livekit', (c) => proxyLivekit(c));
+app.all('/livekit/*', (c) => proxyLivekit(c));
 app.route('/mcp', mcpApi);
 app.route('/api/checkins', checkinsApi);
 app.route('/api/rooms', roomsApi);
@@ -130,6 +134,7 @@ const server = serve({ fetch: app.fetch, port: env.port, hostname: process.env.H
 attachCodeSockets(server as unknown as Server);
 attachVncRelay(server as unknown as Server);
 attachA2uiRelay(server as unknown as Server);
+attachLivekitRelay(server as unknown as Server);
 // GROKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initRoutines(enqueue);

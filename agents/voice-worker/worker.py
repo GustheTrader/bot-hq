@@ -13,7 +13,8 @@ See docs/VOICE-LOCAL.md. Settings (environment):
   BOTHQ_URL                                            Bot HQ, for the config and tools: http://127.0.0.1:8797
   SPEECH_URL / SPEECH_KEY                              the speech server (speech_server.py): http://127.0.0.1:8890/v1
   STT_MODEL                                            the Whisper model to ask for (empty = the server's default)
-  LLM_URL / LLM_MODEL / LLM_KEY_FILE                   the text model: 9Router (NINEROUTER_URL/v1), hq-smart
+  LLM_URL / LLM_MODEL / LLM_KEY_FILE                   another text model (e.g. 9Router at NINEROUTER_URL/v1, hq-smart).
+                                                       Unset: Bot HQ's free model, through the call's own route.
 """
 from __future__ import annotations
 
@@ -34,15 +35,17 @@ BOTHQ_URL = os.environ.get("BOTHQ_URL", "http://127.0.0.1:8797").rstrip("/")
 SPEECH_URL = os.environ.get("SPEECH_URL", "http://127.0.0.1:8890/v1").rstrip("/")
 SPEECH_KEY = os.environ.get("SPEECH_KEY", "") or "local"
 STT_MODEL = os.environ.get("STT_MODEL", "")
-LLM_URL = os.environ.get("LLM_URL", os.environ.get("NINEROUTER_URL", "http://127.0.0.1:20128").rstrip("/") + "/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "hq-smart")
+LLM_URL = os.environ.get("LLM_URL", "").rstrip("/")
+LLM_MODEL = os.environ.get("LLM_MODEL", "")
 
 
-def llm_key() -> str:
-    path = os.environ.get("LLM_KEY_FILE", os.environ.get("NINEROUTER_KEY_FILE", ""))
-    if path and os.path.exists(path):
-        return open(path, encoding="utf-8").read().strip()
-    return os.environ.get("LLM_KEY", "none")
+def llm_for(call_id: str, token: str) -> openai.LLM:
+    """The text model: LLM_URL if set, else Bot HQ's free model through /api/voice-agent/<call>/llm (keys stay there)."""
+    if not LLM_URL:
+        return openai.LLM(base_url=f"{BOTHQ_URL}/api/voice-agent/{call_id}/llm", api_key=token, model=LLM_MODEL or "free")
+    path = os.environ.get("LLM_KEY_FILE", "")
+    key = open(path, encoding="utf-8").read().strip() if path and os.path.exists(path) else os.environ.get("LLM_KEY", "none")
+    return openai.LLM(base_url=LLM_URL, api_key=key, model=LLM_MODEL or "hq-smart")
 
 
 # The same note the browser adds in a realtime call (web/src/voice/call.ts, sendSubject).
@@ -123,7 +126,7 @@ async def call(ctx: JobContext) -> None:
             language=language if language != "auto" else "en",
             detect_language=language == "auto",
         ),
-        llm=openai.LLM(base_url=LLM_URL, api_key=llm_key(), model=LLM_MODEL),
+        llm=llm_for(call_id, token),
         tts=openai.TTS(
             base_url=SPEECH_URL,
             api_key=SPEECH_KEY,
