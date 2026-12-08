@@ -35,6 +35,7 @@ import { launchApi } from './routes-launch.js';
 import { enqueue, expireStaleApprovals } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
+import { handleApiError } from './lib/http-errors.js';
 import { configApi } from './routes-config.js';
 import { grokPanelApi } from './routes-grok-panel.js';
 import { startIdleWatcher } from './idle.js';
@@ -66,6 +67,8 @@ expireStaleApprovals();
 restorePendingQuestions();
 
 const app = new Hono();
+// A body that is not JSON is the client's mistake: 400, the way POST /bots already answers it, not Hono's 500.
+app.onError(handleApiError);
 // The Code tab's tools (T3, OpenCode, herdr) on their own subdomains: those hosts never reach Bot HQ's routes (see code-apps.ts).
 app.use('*', async (c, next) => {
   const tool = appForHost(c.req.header('x-forwarded-host'), c.req.header('host'));
