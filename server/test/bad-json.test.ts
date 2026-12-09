@@ -1,8 +1,10 @@
 /**
- * A request body that is not JSON must be answered 400 by every route, not only by POST /bots, which does it by
- * hand. Before this, a handler's `c.req.json()` threw and Hono answered 500 — so a client sending `{` was told the
- * server had broken. Also checks the guard is narrow: a real handler fault is still a 500, and a GET never turns
- * into a 400.
+ * A request body that is not JSON is a client mistake, and every route must say so: 400, never Hono's 500 and
+ * never a 200 with the body silently dropped.
+ *
+ * The verdict comes from the body itself (`observeJsonBody` reads it first), not from the error's message, so a
+ * handler that raises SyntaxError for its own reasons still answers 500. Routes that used to swallow the parse
+ * failure — `PUT /api/backups`, `POST /api/board` — now answer 400 too.
  *
  * Run: npm test -w server   (tsx --test test/*.test.ts)
  */
@@ -23,8 +25,11 @@ const { db, now } = await import('../src/db.js');
 (await import('../src/agent/subagents.js')).initSubagents();
 await import('../src/agent/rooms.js');
 const { api } = await import('../src/routes.js');
+const { boardApi } = await import('../src/routes-board.js');
+const { backupsApi } = await import('../src/routes-backups.js');
 const { createSession } = await import('../src/lib/auth.js');
-const { handleApiError, isBadJsonBody } = await import('../src/lib/http-errors.js');
+const { handleApiError } = await import('../src/lib/http-errors.js');
+const { observeJsonBody } = await import('../src/lib/json-body.js');
 const { Hono } = await import('hono');
 
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('usr_json', 'j@e.test', 'Json', now());
@@ -34,10 +39,18 @@ const signIn = new Hono();
 signIn.get('/', (c) => { createSession(c, 'usr_json'); return c.text('ok'); });
 const cookie = ((await signIn.request('/')).headers.get('set-cookie') ?? '').split(';')[0];
 
-// The real router, wired the way index.ts wires it.
+// The real routers, wired the way index.ts wires them.
 const app = new Hono();
+app.use('*', observeJsonBody);
 app.onError(handleApiError);
 app.route('/api', api);
+app.route('/api/board', boardApi);
+app.route('/api/backups', backupsApi);
+
+// Two routes of its own, for the cases no real route can be made to produce.
+app.post('/probe/echo', async (c) => c.json({ seen: await c.req.json() }));
+app.post('/probe/fault', () => { throw new SyntaxError('Unexpected end of JSON input'); });
+app.get('/probe/fault', () => { throw new SyntaxError('Unexpected end of JSON input'); });
 
 const call = (method: string, p: string, body?: string) =>
   app.request(p, {
@@ -62,22 +75,41 @@ test('an approval answer that is not JSON is a 400, not a 500', async () => {
   assert.equal(ok.status, 404);
 });
 
-test('a real fault inside a handler is still a 500, not a 400', async () => {
-  const broken = new Hono();
-  broken.onError(handleApiError);
-  broken.post('/boom', () => { throw new TypeError('database is on fire'); });
-  broken.get('/boom', () => { throw new SyntaxError('Unexpected end of JSON input'); });
-  const post = await broken.request('/boom', { method: 'POST', body: '{"a":1}' });
-  assert.equal(post.status, 500);
-  // A GET has no body to be wrong about, so its SyntaxError is not a client mistake either.
-  const get = await broken.request('/boom');
+test('routes that used to swallow the parse failure answer 400, not 200', async () => {
+  // PUT /api/backups read the body with .catch(() => null) and saved "no changes" with a 200.
+  const backups = await call('PUT', '/api/backups', '{"repo": ');
+  assert.equal(backups.status, 400);
+  assert.match(((await backups.json()) as any).error, /JSON/i);
+  // POST /api/board went through a helper that did the same.
+  const board = await call('POST', '/api/board', 'not json');
+  assert.equal(board.status, 400);
+  assert.match(((await board.json()) as any).error, /JSON/i);
+});
+
+test('a SyntaxError from a handler is still a 500, even when it looks like a JSON error', async () => {
+  // What the handler raises is not evidence about the body: this one sends a perfectly good body and then fails.
+  const r = await call('POST', '/probe/fault', '{"a":1}');
+  assert.equal(r.status, 500);
+  // Same error on a GET, where no body could have been wrong.
+  const get = await app.request('/probe/fault');
   assert.equal(get.status, 500);
 });
 
-test('the guard only claims JSON parse errors on a request that could carry a body', () => {
-  assert.equal(isBadJsonBody(new SyntaxError('Unexpected end of JSON input'), 'POST'), true);
-  assert.equal(isBadJsonBody(new SyntaxError('Unexpected token < in JSON at position 0'), 'PATCH'), true);
-  assert.equal(isBadJsonBody(new SyntaxError('Unexpected end of JSON input'), 'GET'), false);
-  assert.equal(isBadJsonBody(new SyntaxError('something else'), 'POST'), false);
-  assert.equal(isBadJsonBody(new TypeError('not json here'), 'POST'), false);
+test('the body a handler reads is the one the client sent', async () => {
+  // Reading a clone to make the verdict must not consume what the handler parses.
+  const r = await call('POST', '/probe/echo', JSON.stringify({ hello: 'there', n: 3 }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { seen: { hello: 'there', n: 3 } });
+});
+
+test('methods and content types that carry no JSON body are left alone', async () => {
+  const get = await app.request('/api/board', { headers: { cookie } });
+  assert.equal(get.status, 200);
+  // A form post is not JSON and is not this guard's business.
+  const form = await app.request('/probe/fault', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'a=1',
+  });
+  assert.equal(form.status, 500);
 });
