@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
 import { env } from './env.js';
 import { newId } from './lib/ids.js';
+import { appLimit } from './lib/paging.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
 import { freeLlm } from './free-llm.js';
@@ -917,7 +918,7 @@ api.get('/apps', async (c) => {
   if (category) items = items.filter((t) => t.categories.some((x) => x.toLowerCase() === category.toLowerCase()));
   const categories = [...new Set(all.flatMap((t) => t.categories))].sort();
   const connectedApps = all.filter((t) => connected.has(t.slug)).map((t) => ({ ...t, connected: true }));
-  return c.json({ apps: items.slice(0, Number(c.req.query('limit') ?? 120)), connected: [...connected], connectedApps, categories, total: items.length });
+  return c.json({ apps: items.slice(0, appLimit(c.req.query('limit'))), connected: [...connected], connectedApps, categories, total: items.length });
 });
 
 api.post('/apps/:slug/connect', async (c) => {
