@@ -18,7 +18,8 @@ const val = (name: string) => (process.env[name] ?? '').trim();
 const base = (name: string) => val(name).replace(/\/+$/, '');
 
 export const localTts = () => ({ url: base('LOCAL_TTS_URL'), model: val('LOCAL_TTS_MODEL') || 'kokoro', key: val('LOCAL_TTS_KEY') });
-export const localStt = () => ({ url: base('LOCAL_STT_URL'), model: val('LOCAL_STT_MODEL') || 'deepdml/faster-whisper-large-v3-turbo-ct2', key: val('LOCAL_STT_KEY') });
+// small: 2.7 s for a 5 s clip on a 4-core CPU; large-v3-turbo took 15 s there (VC-07, agents/voice-worker/bench.py).
+export const localStt = () => ({ url: base('LOCAL_STT_URL'), model: val('LOCAL_STT_MODEL') || 'small', key: val('LOCAL_STT_KEY') });
 export const livekit = () => ({ url: base('LIVEKIT_URL'), apiKey: val('LIVEKIT_API_KEY'), apiSecret: val('LIVEKIT_API_SECRET'), agentName: val('LIVEKIT_AGENT_NAME') || 'bothq-voice' });
 
 export type LocalPart = 'call' | 'tts' | 'stt';

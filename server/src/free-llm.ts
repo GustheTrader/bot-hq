@@ -87,7 +87,7 @@ const failed = (up: Response | Error) => up instanceof Error || up.status === 42
  * Ollama Cloud first; the backup is looked up only when Ollama fails (no answer, 429, 5xx) or has no key, so a healthy
  * request never waits on the backup's key_cmd.
  */
-async function complete(body: any, accept: string): Promise<Response | Error> {
+export async function complete(body: any, accept: string): Promise<Response | Error> {
   const key = ollamaKey();
   let first: Response | Error | null = null;
   if (key) {
