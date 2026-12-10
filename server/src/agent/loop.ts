@@ -12,6 +12,8 @@ import { harnessTurn, isHarnessId } from '../harness.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
 import { transitionJob } from '../grok-db.js';
 import { testFlag } from '../grok-guard.js';
+import type { Span } from '@opentelemetry/api';
+import { audit, content, contextFrom, ctxOf, endSpan, setAttrs, startSpan, traceparentOf } from '../lib/telemetry.js';
 
 /**
  * A turn: one message handed to the bot's Hermes engine and streamed back into the conversation.
@@ -24,12 +26,16 @@ import { testFlag } from '../grok-guard.js';
  *    row a call belongs to, and approvals the user has to answer before a call goes ahead.
  */
 
-export type Trigger =
+export type Trigger = (
   | { type: 'user'; text: string }
   | { type: 'grok'; text: string; jobId: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
   | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number }
-  | { type: 'system'; text: string };
+  | { type: 'system'; text: string }
+) & {
+  /** W3C traceparent of the turn that caused this one (bot → bot, subagents), so the whole chain is one trace. */
+  traceparent?: string;
+};
 
 // ---------- per-bot serial queue ----------
 
@@ -159,7 +165,9 @@ export const busyBotCount = () => new Set([...queues.keys(), ...turns.keys()]).s
 export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number) {
   const from = getBotRow(fromBotId);
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: from.name } });
-  enqueue(toBotId, { type: 'bot', fromBotId, fromName: from.name, text, depth });
+  const span = turns.get(fromBotId)?.span;
+  audit({ userId: from.user_id, botId: fromBotId, actor: `bot:${fromBotId}`, action: 'bot.message', target: toBotId, detail: { depth, text: content(text) }, span });
+  enqueue(toBotId, { type: 'bot', fromBotId, fromName: from.name, text, depth, traceparent: traceparentOf(span) });
 }
 
 function triggerText(t: Trigger): string {
@@ -191,6 +199,17 @@ interface Turn {
   tools: ToolRef[];
   /** What an app tool said about its own call; beats what we would guess from the raw output. */
   outcomes: Map<number, Outcome>;
+  /** The turn's trace span, and one child span per tool call (by call id). */
+  span: Span;
+  toolSpans: Map<string, Span>;
+}
+
+/** The span of a tool call in this bot's running turn, by its row; else the turn's own span. */
+export function spanForTool(botId: string, rowSeq: number | null): Span | undefined {
+  const t = turns.get(botId);
+  if (!t) return undefined;
+  const ref = rowSeq === null ? undefined : t.tools.find((r) => r.seq === rowSeq);
+  return (ref && t.toolSpans.get(ref.callId)) || t.span;
 }
 
 const turns = new Map<string, Turn>();
@@ -269,6 +288,9 @@ export async function requestApproval(
     detail: describeArgs(args), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending',
   });
   db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, '', pol.key, 'pending', now());
+  const span = spanForTool(botId, rowSeq);
+  span?.addEvent('approval.requested', { 'bothq.approval.id': approvalId, 'bothq.approval.tool': pol.key });
+  audit({ userId, botId, actor: `bot:${botId}`, action: 'approval.request', target: pol.key, outcome: 'pending', detail: { approvalId, toolkit: pol.toolkit, args }, span });
   db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(botId);
   if (rowSeq !== null) patchToolRow(botId, rowSeq, { status: 'awaiting-approval' });
   setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key), since: now() } });
@@ -282,6 +304,7 @@ export async function requestApproval(
   });
   clearTimeout(timer);
   waiters.delete(approvalId);
+  span?.addEvent('approval.decision', { 'bothq.approval.id': approvalId, 'bothq.approval.decision': decision });
 
   if (rowSeq !== null) {
     if (decision === 'allow') patchToolRow(botId, rowSeq, { status: 'running' });
@@ -299,6 +322,7 @@ function expireApproval(approvalId: string) {
   const ap = db.prepare('SELECT * FROM approvals WHERE id=?').get(approvalId) as any;
   if (ap?.status === 'pending') {
     db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(now(), approvalId);
+    audit({ userId: getBotRow(ap.bot_id)?.user_id, botId: ap.bot_id, actor: 'system', action: 'approval.decision', target: ap.tool, outcome: 'expired', detail: { approvalId } });
     setApprovalCard(ap.bot_id, ap.row_seq, approvalId, 'expired');
   }
   waiters.get(approvalId)?.resolve('expired');
@@ -323,6 +347,7 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   const status = decision === 'deny' ? 'denied' : decision === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (decision === 'always') db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')").run(userId, ap.tool);
+  audit({ userId, botId: ap.bot_id, actor: 'user', action: 'approval.decision', target: ap.tool, outcome: status, detail: { approvalId }, span: turns.get(ap.bot_id)?.span });
   setApprovalCard(ap.bot_id, ap.row_seq, approvalId, status);
   waiter.resolve(decision === 'deny' ? 'deny' : 'allow');
 }
@@ -431,8 +456,48 @@ async function runTurn(botId: string, trigger: Trigger) {
   const userId: string = bot.user_id;
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
-  const turn: Turn = { botId, userId, depth: trigger.type === 'bot' ? trigger.depth : 0, silent: false, tools: [], outcomes: new Map() };
+  const harnessId = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+  const conversation = `hq-${botId}-g${bot.generation}`;
+  const startedMs = Date.now();
+  const turnSpan = startSpan(`invoke_agent ${bot.name}`, {
+    'gen_ai.operation.name': 'invoke_agent',
+    'gen_ai.agent.id': botId,
+    'gen_ai.agent.name': bot.name,
+    'gen_ai.provider.name': harnessId === 'hermes' ? bot.provider || 'hermes' : harnessId,
+    'gen_ai.request.model': harnessId === 'hermes' ? bot.model || 'hermes-agent' : bot.harness_model,
+    'gen_ai.conversation.id': conversation,
+    'langfuse.trace.name': `${bot.name}: ${trigger.type}`,
+    'langfuse.session.id': conversation,
+    'langfuse.user.id': userId,
+    'langfuse.observation.type': 'agent',
+    // OpenInference names (Arize Phoenix) for the same facts, so either backend groups sessions and shows I/O.
+    'openinference.span.kind': 'AGENT',
+    'session.id': conversation,
+    'user.id': userId,
+    'langfuse.trace.tags': JSON.stringify(['bot-hq', harnessId, trigger.type]),
+    'bothq.bot.id': botId,
+    'bothq.harness': harnessId,
+    'bothq.trigger': trigger.type,
+    'bothq.depth': trigger.type === 'bot' ? trigger.depth : 0,
+    'bothq.from_bot.id': trigger.type === 'bot' ? trigger.fromBotId : undefined,
+    'bothq.parent_bot.id': bot.parent_bot_id,
+    'bothq.routine.id': trigger.type === 'routine' ? trigger.routineId : undefined,
+    'bothq.grok.job_id': trigger.type === 'grok' ? trigger.jobId : undefined,
+  }, contextFrom(trigger.traceparent));
+  const turn: Turn = { botId, userId, depth: trigger.type === 'bot' ? trigger.depth : 0, silent: false, tools: [], outcomes: new Map(), span: turnSpan, toolSpans: new Map() };
   turns.set(botId, turn);
+  audit({ userId, botId, actor: trigger.type === 'user' ? 'user' : trigger.type === 'bot' ? `bot:${trigger.fromBotId}` : trigger.type, action: 'turn.start', target: harnessId, detail: { trigger: trigger.type, jobId: trigger.type === 'grok' ? trigger.jobId : undefined, routineId: trigger.type === 'routine' ? trigger.routineId : undefined }, span: turnSpan });
+  const replies: string[] = [];
+  let turnError: unknown;
+  /** Closes a tool call's span and writes its audit row. */
+  const finishTool = (callId: string, name: string, status: string | undefined, summary: string | undefined, output?: unknown) => {
+    const sp = turn.toolSpans.get(callId);
+    turn.toolSpans.delete(callId);
+    const bad = status === 'error' || status === 'denied';
+    const out = content(output ?? summary);
+    endSpan(sp, status === 'error' ? new Error(summary || 'tool failed') : undefined, { 'bothq.tool.status': status, 'bothq.tool.summary': summary, 'langfuse.observation.output': out, 'output.value': out });
+    audit({ userId, botId, actor: harnessId === 'hermes' ? `bot:${botId}` : `harness:${harnessId}`, action: 'tool.call', target: name, outcome: status ?? 'done', detail: { callId, summary, failed: bad || undefined }, span: sp ?? turnSpan });
+  };
   // A new turn means the person answered (clicked an option or typed a reply), so any open question is resolved.
   const grokId = trigger.type === 'grok' ? trigger.jobId : null;
   const startingSeq = ((db.prepare('SELECT next_seq FROM bots WHERE id=?').get(botId) as any).next_seq as number);
@@ -453,6 +518,7 @@ async function runTurn(botId: string, trigger: Trigger) {
   const closeMessage = () => {
     if (msgSeq === null) return;
     if (text.trim()) {
+      replies.push(text.trim());
       flush(false);
       db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(botId);
     } else updateRow(botId, msgSeq, { type: 'message', role: 'assistant', text: '', streaming: false });
@@ -464,6 +530,7 @@ async function runTurn(botId: string, trigger: Trigger) {
     closeMessage();
     appendRow(botId, 'message', { type: 'message', role: 'assistant', text: t.trim(), streaming: false });
     db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(botId);
+    replies.push(t.trim());
     wroteText = true;
   };
 
@@ -482,7 +549,7 @@ async function runTurn(botId: string, trigger: Trigger) {
   try {
     // The screen first: the engine's browser and computer tools point at it.
     if (!testFlag('GROK_TEST_NO_SCREEN')) await screenForWork(userId, botId).catch((e) => console.warn(`[computer] screen not ready for ${botId}: ${e?.message ?? e}`));
-    const harness = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+    const harness = harnessId;
     if (ctrl.signal.aborted) throw new Error('interrupted');
 
     let input = triggerText(trigger);
@@ -491,8 +558,8 @@ async function runTurn(botId: string, trigger: Trigger) {
       db.prepare('UPDATE bots SET handback_at=NULL WHERE id=?').run(botId);
     }
 
-    // One engine-side thread per conversation; "New chat" bumps the generation and starts another.
-    const conversation = `hq-${botId}-g${bot.generation}`;
+    // One engine-side thread per conversation ("New chat" bumps the generation and starts another): `conversation` above.
+    setAttrs(turnSpan, { 'langfuse.observation.input': content(input), 'input.value': content(input) });
     let events: AsyncIterable<StreamEvent>;
     if (harness === 'hermes') {
       const engine = await engineFor(botId);
@@ -566,8 +633,21 @@ async function runTurn(botId: string, trigger: Trigger) {
             const act = activityFor(String(item.name ?? ''));
             let args: any;
             try { args = typeof item.arguments === 'string' ? JSON.parse(item.arguments) : item.arguments; } catch { args = undefined; }
-            const row = appendRow(botId, 'tool-call', { type: 'tool-call', callId: String(item.call_id ?? item.id ?? ''), name, label: act.label, status: 'running', args } satisfies ToolCallBody);
-            turn.tools.push({ seq: row.seq, callId: String(item.call_id ?? item.id ?? ''), name, claimed: false, done: false });
+            const callId = String(item.call_id ?? item.id ?? '');
+            const row = appendRow(botId, 'tool-call', { type: 'tool-call', callId, name, label: act.label, status: 'running', args } satisfies ToolCallBody);
+            turn.tools.push({ seq: row.seq, callId, name, claimed: false, done: false });
+            turn.toolSpans.set(callId, startSpan(`execute_tool ${name}`, {
+              'gen_ai.operation.name': 'execute_tool',
+              'gen_ai.tool.name': name,
+              'gen_ai.tool.call.id': callId,
+              'gen_ai.tool.type': ours ? 'extension' : 'function',
+              'langfuse.observation.type': 'tool',
+              'langfuse.observation.input': content(args),
+              'openinference.span.kind': 'TOOL',
+              'tool.name': name,
+              'input.value': content(args),
+              'bothq.tool.app': ours,
+            }, ctxOf(turnSpan)));
             steps++;
             if (grokId) db.prepare('UPDATE grok_jobs SET steps=?, last_step=? WHERE id=?').run(steps, act.label, grokId);
             const kind: ActivityKind = name === 'send_to_bot' ? 'messaging_named' : act.kind;
@@ -600,6 +680,18 @@ async function runTurn(botId: string, trigger: Trigger) {
           break;
         }
 
+        case 'response.completed': {
+          const r = d?.response;
+          const u = r?.usage;
+          setAttrs(turnSpan, {
+            'gen_ai.response.model': typeof r?.model === 'string' ? r.model : undefined,
+            'gen_ai.response.id': typeof r?.id === 'string' ? r.id : undefined,
+            'gen_ai.usage.input_tokens': Number.isFinite(u?.input_tokens) ? u.input_tokens : undefined,
+            'gen_ai.usage.output_tokens': Number.isFinite(u?.output_tokens) ? u.output_tokens : undefined,
+          });
+          break;
+        }
+
         case 'response.failed':
         case 'error':
           throw new Error(d?.response?.error?.message ?? d?.error?.message ?? d?.message ?? 'the agent run failed');
@@ -614,7 +706,9 @@ async function runTurn(botId: string, trigger: Trigger) {
           ref.done = true;
           const told = turn.outcomes.get(ref.seq);
           const guess = readOutcome(item);
-          patchToolRow(botId, ref.seq, told?.status && told.status !== 'running' ? told : { status: guess.status, summary: told?.summary ?? guess.summary });
+          const settled = told?.status && told.status !== 'running' ? told : { status: guess.status, summary: told?.summary ?? guess.summary };
+          patchToolRow(botId, ref.seq, settled);
+          finishTool(ref.callId, ref.name, settled.status, settled.summary, item.output);
           if (!getLive(botId).awaiting) setLive(botId, { activity: { kind: 'thinking', since: now() } });
         }
       }
@@ -622,6 +716,7 @@ async function runTurn(botId: string, trigger: Trigger) {
   } catch (e: any) {
     failed = true;
     const stopped = ctrl.signal.aborted;
+    if (!stopped) turnError = e;
     closeMessage();
     appendRow(botId, 'notice', { type: 'notice', text: stopped ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`, tone: stopped ? 'info' : 'error' });
     if (!stopped) console.error('[agent]', botId, e);
@@ -630,9 +725,17 @@ async function runTurn(botId: string, trigger: Trigger) {
     for (const ref of turn.tools) {
       if (ref.done) continue;
       const row = getRow(botId, ref.seq);
-      if (row?.body.type !== 'tool-call' || (row.body.status !== 'running' && row.body.status !== 'awaiting-approval')) continue;
-      patchToolRow(botId, ref.seq, failed ? { status: 'error', summary: ctrl.signal.aborted ? 'Stopped' : 'Did not finish' } : { status: 'done' });
+      if (row?.body.type !== 'tool-call') { finishTool(ref.callId, ref.name, 'unknown', undefined); continue; }
+      // A row an app tool already settled keeps its status; one still open is closed here.
+      if (row.body.status !== 'running' && row.body.status !== 'awaiting-approval') { finishTool(ref.callId, ref.name, row.body.status, row.body.summary); continue; }
+      const end: Outcome = failed ? { status: 'error', summary: ctrl.signal.aborted ? 'Stopped' : 'Did not finish' } : { status: 'done' };
+      patchToolRow(botId, ref.seq, end);
+      finishTool(ref.callId, ref.name, end.status, end.summary);
     }
+    const outcome = ctrl.signal.aborted ? 'stopped' : failed ? 'failed' : getLive(botId).question ? 'needs_input' : 'completed';
+    const reply = content(replies.join('\n\n'));
+    endSpan(turnSpan, turnError, { 'bothq.turn.outcome': outcome, 'bothq.turn.steps': steps, 'langfuse.observation.output': reply, 'output.value': reply });
+    audit({ userId, botId, actor: 'system', action: 'turn.end', target: harnessId, outcome, detail: { steps, ms: Date.now() - startedMs, error: turnError ? String((turnError as any)?.message ?? turnError).slice(0, 500) : undefined }, span: turnSpan });
     if (aborts.get(botId) === ctrl) aborts.delete(botId);
     if (turns.get(botId) === turn) turns.delete(botId);
     touchScreen(botId); // the screen was just used: give it the full idle time before it may sleep

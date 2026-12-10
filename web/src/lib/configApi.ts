@@ -114,6 +114,9 @@ export type BackupStatus = {
   last: { at: number; status: 'ok' | 'unchanged' | 'error'; error: string | null; commit: string | null; files: number; note: string | null } | null;
 };
 
+export interface AuditRow { id: number; at: number; botId: string | null; actor: string; action: string; target: string | null; outcome: string | null; detail: unknown; traceId: string | null }
+export interface AuditPage { rows: AuditRow[]; tracing: boolean; traceUrl: string | null }
+
 export const configApi = {
   backups: () => req<BackupStatus>('GET', '/backups'),
   saveBackups: (c: Partial<Omit<BackupConfig, 'include'>> & { include?: Partial<BackupConfig['include']> }) => req<BackupStatus>('PUT', '/backups', c),
@@ -276,5 +279,10 @@ export const configApi = {
   connectedApps: () => req<{ connectedApps?: Toolkit[]; connected: string[] }>('GET', '/apps?limit=1'),
   /** Read-only Grok Bot bridge transcript. The server answers 403 unless you own the bridge. */
   grokPanel: () => req<GrokPanel>('GET', '/grok-panel/transcript'),
+  audit: (q: { botId?: string; action?: string; before?: number; limit?: number }) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));
+    return req<AuditPage>('GET', `/audit?${p}`);
+  },
   logout: () => req<{ ok: true }>('POST', '/auth/logout'),
 };

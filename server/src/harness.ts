@@ -196,14 +196,18 @@ async function permission(a: Agent, m: any) {
   const key = `harness:${kind}`;
   const title = String(call.title ?? kind);
 
-  if (mode === 'allow') return reply(allowPick);
-  if (mode === 'deny') return reply(denyPick);
+  const { audit } = await import('./lib/telemetry.js');
+  const owner = () => (db.prepare('SELECT user_id FROM bots WHERE id=?').get(a.botId) as any)?.user_id ?? null;
+  const record = (outcome: string, why: string) =>
+    audit({ userId: owner(), botId: a.botId, actor: `harness:${a.harness}`, action: 'harness.permission', target: key, outcome, detail: { why, title, locations: call.locations } });
+  if (mode === 'allow') { record('allow', 'mode=allow'); return reply(allowPick); }
+  if (mode === 'deny') { record('deny', 'mode=deny'); return reply(denyPick); }
 
   try {
     const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(a.botId) as any)?.user_id;
-    if (!userId) return reply(denyPick);
+    if (!userId) { record('deny', 'no owner'); return reply(denyPick); }
     const standing = db.prepare("SELECT 1 FROM policies WHERE user_id=? AND tool=? AND mode='always_allow'").get(userId, key);
-    if (standing) return reply(allowPick);
+    if (standing) { record('allow', 'always allow'); return reply(allowPick); }
     const { requestApproval } = await import('./agent/loop.js');
     const decision = await requestApproval(
       { userId, botId: a.botId },
@@ -211,8 +215,10 @@ async function permission(a: Agent, m: any) {
       call.rawInput ?? { title, kind, locations: call.locations },
       null,
     );
+    record(decision, 'asked');
     reply(decision === 'allow' ? allowPick : denyPick);
   } catch {
+    record('deny', 'error');
     reply(denyPick);
   }
 }
