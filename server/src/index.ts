@@ -37,6 +37,8 @@ import { launchApi } from './routes-launch.js';
 import { enqueue, expireStaleApprovals } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
+import { handleApiError } from './lib/http-errors.js';
+import { observeJsonBody } from './lib/json-body.js';
 import { configApi } from './routes-config.js';
 import { grokPanelApi } from './routes-grok-panel.js';
 import { startIdleWatcher } from './idle.js';
@@ -69,6 +71,10 @@ expireStaleApprovals();
 restorePendingQuestions();
 
 const app = new Hono();
+// Read every JSON body once, before a handler can throw over it or swallow the failure: that verdict is what
+// tells a client mistake (400) from a real fault (500). See lib/json-body.ts.
+app.use('*', observeJsonBody);
+app.onError(handleApiError);
 // The Code tab's tools (T3, OpenCode, herdr) on their own subdomains: those hosts never reach Bot HQ's routes (see code-apps.ts).
 app.use('*', async (c, next) => {
   const tool = appForHost(c.req.header('x-forwarded-host'), c.req.header('host'));
