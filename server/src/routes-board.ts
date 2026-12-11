@@ -1,7 +1,5 @@
 import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { badJson } from './lib/http-errors.js';
-import { bodyWasMalformed } from './lib/json-body.js';
 import { cardBrief, cardShown, createCard, deleteCard, getCard, listCards, updateCard } from './board.js';
 import { ProjectError } from './projects.js';
 import { listReviews } from './bot-reviews.js';
@@ -25,9 +23,9 @@ boardApi.get('/', (c) => {
 /** Performance reviews for every bot, from the board's history. ?days= (1–365, default 30). Registered before /:id. */
 boardApi.get('/reviews', (c) => c.json(listReviews(c.get('user').id, Number(c.req.query('days') ?? 30))));
 
-boardApi.post('/', (c) => bodyWasMalformed(c) ? badJson(c) : guard(c, async () => c.json({ card: createCard(c.get('user').id, await body(c)) }, 201)));
+boardApi.post('/', (c) => guard(c, async () => c.json({ card: createCard(c.get('user').id, await body(c)) }, 201)));
 
-boardApi.patch('/:id', (c) => bodyWasMalformed(c) ? badJson(c) : guard(c, async () => c.json({ card: updateCard(c.get('user').id, c.req.param('id'), await body(c)) })));
+boardApi.patch('/:id', (c) => guard(c, async () => c.json({ card: updateCard(c.get('user').id, c.req.param('id'), await body(c)) })));
 
 boardApi.delete('/:id', (c) => (deleteCard(c.get('user').id, c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: 'Card not found.' }, 404)));
 

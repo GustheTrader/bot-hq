@@ -1,22 +1,23 @@
 import type { Context } from 'hono';
-import { bodyWasMalformed } from './json-body.js';
+import { bodyProblem } from './json-body.js';
 
 /**
- * The catch-all for a request the router could not finish, and the one place a malformed JSON body becomes a 400.
+ * The answer to a client that sent a body the route cannot use.
  *
- * A handler that reads its body with `c.req.json()` throws a SyntaxError when the client sent something that is
- * not JSON, and that used to leave the client with a 500 "Internal Server Error" — the app's fault, by the look
- * of it, for a request that was simply wrong. POST/PATCH /bots answer this by hand (see routes.ts); every other
- * route that parses a body now gets the same 400 from here instead of a 500.
- *
- * The question is not what the error says but what the request carried: `observeJsonBody` reads the body first
- * (see lib/json-body.ts), so a SyntaxError raised for any other reason inside a handler stays a 500.
+ * A body that did not parse is refused in `observeJsonBody` before any handler sees it, so what reaches here is
+ * the empty body: routes that accept no body must keep working, so an empty one cannot be refused up front, yet
+ * a route that does parse it raises SyntaxError and the client should hear "empty" rather than a 500. The two
+ * route that answered a bad body by hand is gone: the edge refuses it first.
  */
 
-export const badJson = (c: Context) => c.json({ error: 'The request body is not valid JSON.' }, 400);
+const badJson = (c: Context, error = 'The request body is not valid JSON.') => c.json({ error }, 400);
 
 export function handleApiError(err: Error, c: Context) {
-  if (err instanceof SyntaxError && bodyWasMalformed(c)) return badJson(c);
+  if (err instanceof SyntaxError) {
+    const problem = bodyProblem(c);
+    if (problem === 'bad') return badJson(c);
+    if (problem === 'empty') return badJson(c, 'The request body is empty.');
+  }
   const where = `${c.req.method.toUpperCase()} ${new URL(c.req.url).pathname}`;
   console.error(`[http] ${where} failed:`, err);
   return c.text('Internal Server Error', 500);
