@@ -15,7 +15,7 @@ import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
 import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
-import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
+import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -408,11 +408,13 @@ export function botJailPaths(botId: string): { userId: string; home: string | nu
 
 /** The read-only part every jail of a bot shares: the Hermes install and the PATH folders outside private places. */
 export function jailCommon() {
+  // Where HERMES_BIN really leads (its install and Python), when that is outside the Hermes home.
+  const install = hermesInstallDirs(env.hermesBin);
   return {
-    programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools')],
+    programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools'), ...install],
     pathEnv: process.env.PATH ?? '',
     privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
-    copies: hermesInstallCopies(env.hermesHome),
+    copies: hermesInstallCopies(env.hermesHome, install),
     extraRo: list(process.env.SANDBOX_RO),
     extraHide: list(process.env.SANDBOX_HIDE),
     blocked: list(process.env.SANDBOX_BLOCKED),

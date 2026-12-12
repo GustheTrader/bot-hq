@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, insideReal,
+  DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, hermesInstallDirs, insideReal,
   chownTree, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid, xSocketDir,
-  type FsLike,
+  type FsLike, type InstallFs,
 } from '../src/sandbox.js';
 
 // A pretend Zo: merged /usr, Hermes under /root/.hermes, Bot HQ in the workspace.
@@ -153,6 +153,60 @@ test('root-only install metadata is copied in only from read-only paths that exi
   const s = engineJailSpec({ ...input, copies }, zo);
   // .hermes-bootstrap-complete is not in the pretend Zo; the two .env files are outside every read-only path.
   assert.deepEqual(s.copies, ['/root/.hermes/hermes-agent/install-stamp.json']);
+});
+
+// A pretend disk for hermesInstallDirs: links, file text and which paths exist.
+function installFs(links: Record<string, string>, files: Record<string, string>, dirs: string[] = []): InstallFs {
+  const real = (p: string): string | null => {
+    for (const [from, to] of Object.entries(links)) if (p === from || p.startsWith(`${from}/`)) return real(to + p.slice(from.length));
+    return p in files || dirs.includes(p) ? p : null;
+  };
+  return { realpath: real, head: (p) => files[real(p) ?? p] ?? null, exists: (p) => real(p) !== null };
+}
+
+test('the installer\'s layout: a launcher into a checkout\'s virtualenv on a uv Python, all shown read-only', () => {
+  const uv = '/root/.local/share/uv/python';
+  const fsx = installFs(
+    { [`${uv}/cpython-3.14-linux-x86_64-gnu`]: `${uv}/cpython-3.14.10-linux-x86_64-gnu` },
+    {
+      '/root/.local/bin/hermes': '#!/bin/sh\nexec /root/.hermes/hermes-agent/.hermes/bin/hermes "$@"\n',
+      '/root/.hermes/hermes-agent/.hermes/bin/hermes': '#!/root/.hermes/hermes-agent/.hermes/bin/python\nimport sys\n',
+      '/root/.hermes/hermes-agent/.hermes/pyvenv.cfg': `home = ${uv}/cpython-3.14-linux-x86_64-gnu/bin\nversion_info = 3.14\n`,
+      '/root/.hermes/hermes-agent/pyproject.toml': '[project]\n',
+    },
+    [`${uv}/cpython-3.14.10-linux-x86_64-gnu`],
+  );
+  // uv's folder for the Python is a link to its sibling; the sandbox would bind it as that sibling, so both are shown
+  // through the folder holding them.
+  assert.deepEqual(hermesInstallDirs('/root/.local/bin/hermes', fsx), ['/root/.hermes/hermes-agent', uv]);
+});
+
+test('a Python folder that is no link is shown itself', () => {
+  const fsx = installFs({}, {
+    '/root/.hermes/hermes-agent/venv/bin/hermes': '#!/root/.hermes/hermes-agent/venv/bin/python\n',
+    '/root/.hermes/hermes-agent/venv/pyvenv.cfg': 'home = /opt/py312/bin\n',
+    '/root/.hermes/hermes-agent/setup.py': '',
+  }, ['/opt/py312']);
+  assert.deepEqual(hermesInstallDirs('/root/.hermes/hermes-agent/venv/bin/hermes', fsx), ['/root/.hermes/hermes-agent', '/opt/py312']);
+});
+
+test('a virtualenv on the system Python adds only the virtualenv; nothing for a bare name or a missing program', () => {
+  const fsx = installFs({}, {
+    '/opt/hermes/venv/bin/hermes': '#!/opt/hermes/venv/bin/python\n',
+    '/opt/hermes/venv/pyvenv.cfg': 'home = /usr/bin\n',
+    '/usr/local/bin/hermes': '\x7fELF',
+  });
+  assert.deepEqual(hermesInstallDirs('/opt/hermes/venv/bin/hermes', fsx), ['/opt/hermes/venv'], '/usr is shown already');
+  assert.deepEqual(hermesInstallDirs('/usr/local/bin/hermes', fsx), [], 'a program in a system folder needs nothing more');
+  assert.deepEqual(hermesInstallDirs('hermes', fsx), []);
+  assert.deepEqual(hermesInstallDirs('/nowhere/hermes', fsx), []);
+});
+
+test('install metadata is copied from the real install too', () => {
+  assert.deepEqual(hermesInstallCopies('/srv/bothq/hermes', ['/root/.hermes/hermes-agent']), [
+    '/srv/bothq/hermes/hermes-agent/install-stamp.json', '/srv/bothq/hermes/hermes-agent/.hermes-bootstrap-complete',
+    '/root/.hermes/hermes-agent/install-stamp.json', '/root/.hermes/hermes-agent/.hermes-bootstrap-complete',
+  ]);
 });
 
 test('its network reaches only its own paths of Bot HQ, its own Chrome and the proxy', () => {
