@@ -9,7 +9,7 @@ import { planFromTemplate, publicTemplates } from '../src/bot-templates.js';
 import { cloudroomStartupLimit, grokCaps, loadLlmConfig, runtimeName } from '../src/heir-swarm/config.js';
 import { createHttpCloudroomClient, cloudroomHarness, createCloudroomRuntime, type CloudroomClient } from '../src/heir-swarm/cloudroom.js';
 import { runHeirSwarm } from '../src/heir-swarm/coordinator.js';
-import { loadDuckDb, loadInput, parseCsv } from '../src/heir-swarm/input.js';
+import { assertInputPathAllowed, loadDuckDb, loadInput, parseCsv } from '../src/heir-swarm/input.js';
 import { createLlmClient, type LlmClient } from '../src/heir-swarm/llm.js';
 import { queriesFor } from '../src/heir-swarm/research.js';
 import { createBothqRuntime, MAX_SUBAGENTS_PER_PARENT } from '../src/heir-swarm/runtime.js';
@@ -156,6 +156,11 @@ test('safety limits refuse outreach, claim filing, public publish, and live path
   assert.throws(() => assertOutputPathAllowed('/home/workspace/Archive/LostAssets/out.sqlite'), /Archive/);
   assert.throws(() => assertOutputPathAllowed('/home/cloudroom-agent/heir.sqlite'), /cloudroom/);
   assert.throws(() => assertOutputPathAllowed('/tmp/abandonfunds.org/cases.sqlite'), /public landing site/);
+  // Reading: the live paths are refused, the repo's own sample cases are not (also when the repo is at a live path).
+  assert.throws(() => assertInputPathAllowed('/home/workspace/Projects/bot-hq/data/cases.sqlite'), /Refusing to read/);
+  assert.throws(() => assertInputPathAllowed('/var/lib/lostassets/cases.sqlite'), /Refusing to read/);
+  assert.doesNotThrow(() => assertInputPathAllowed(FIXTURES));
+  assert.doesNotThrow(() => assertInputPathAllowed(path.join(FIXTURES, 'cases.csv')));
   const row = { OWNER_NAME: 'MARTHA QUILL', OWNER_NAME_RAW: '', OWNER_CITY: 'SACRAMENTO', OWNER_STATE: 'CA', HOLDER_NAME: 'NORTHWIND BANK' } as CaseRow;
   assert.equal(queriesFor(row).some((query) => /ucpi\.sco\.ca\.gov/i.test(query)), false);
 });
