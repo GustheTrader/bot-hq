@@ -184,8 +184,12 @@ export const env = {
   primaryCdpUrl: process.env.PRIMARY_CDP_URL ?? '',
   /** Bot and screen capacity. Orgo limits a Linux computer to four screens. */
   maxBots: computerProvider === 'local' ? configuredMaxBots : computerProvider === 'agent37' ? 1 : Math.min(configuredMaxBots, 4),
-  /** The free open-weight model a bot of an account that does not own the computer starts on (see computer-owner.ts). */
-  freeProvider: (process.env.FREE_PROVIDER ?? 'modal-deepseek').trim(),
+  /**
+   * The free open-weight model a bot of an account that does not own the computer starts on (see computer-owner.ts).
+   * hq-free: Bot HQ serves it (free-llm.ts), so its key never reaches the bot's sandbox. Another value names a provider
+   * in the computer's own Hermes settings, copied to the bot (it must exist there, or the bot has no model at all).
+   */
+  freeProvider: (process.env.FREE_PROVIDER ?? 'hq-free').trim(),
   freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash').trim(),
   /** Comma-separated emails allowed to sign in; empty = anyone who can reach the app. */  /** RevOpt Admin: the Macro desktop frontend to embed beside the task catalog, if it is reachable. */
   macroTeamUrl: process.env.MACRO_TEAM_URL ?? process.env.VITE_MACRO_TEAM_URL ?? '',

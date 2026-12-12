@@ -347,9 +347,69 @@ export function insideReal(dir: string, file: string): boolean {
  * Hermes' install keeps two root-only files of version metadata (which commit, how it updates). Without them a fresh
  * home cannot set up its own Python environment ("No module named ruamel"), so the sandbox shows readable copies.
  */
-export function hermesInstallCopies(hermesHome: string): string[] {
-  const agent = path.posix.join(hermesHome, 'hermes-agent');
-  return ['install-stamp.json', '.hermes-bootstrap-complete'].map((f) => path.posix.join(agent, f));
+export function hermesInstallCopies(hermesHome: string, installDirs: string[] = []): string[] {
+  const agents = [...new Set([path.posix.join(hermesHome, 'hermes-agent'), ...installDirs])];
+  return agents.flatMap((agent) => ['install-stamp.json', '.hermes-bootstrap-complete'].map((f) => path.posix.join(agent, f)));
+}
+
+/** What hermesInstallDirs reads of the disk. */
+export interface InstallFs {
+  /** The path with every link resolved, or null when it does not exist. */
+  realpath(p: string): string | null;
+  /** The start of a file's text, or null when it cannot be read. */
+  head(p: string): string | null;
+  exists(p: string): boolean;
+}
+
+export const realInstallFs: InstallFs = {
+  realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } },
+  head: (p) => {
+    try {
+      const fd = fs.openSync(p, 'r');
+      try { const b = Buffer.alloc(4096); return b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); }
+    } catch { return null; }
+  },
+  exists: (p) => fs.existsSync(p),
+};
+
+/**
+ * Where the Hermes program really lives, and the Python it runs on, for the sandbox to show read-only. The installer
+ * puts Hermes in ~/.hermes/hermes-agent with a virtualenv on a uv-managed Python (~/.local/share/uv/python), and
+ * HERMES_BIN is often a one-line launcher (`exec …/hermes "$@"`). When the bots' Hermes home is elsewhere (DATA_DIR),
+ * neither is under HERMES_HOME_PRIMARY, and a sandboxed bot fails with "exec: …/hermes: not found".
+ * Follows HERMES_BIN through links and such a launcher to its virtualenv, then reads the virtualenv's pyvenv.cfg.
+ * Folders of the system (/usr and the like) are left out: the sandbox shows them already.
+ */
+export function hermesInstallDirs(hermesBin: string, fsx: InstallFs = realInstallFs): string[] {
+  if (!path.posix.isAbsolute(hermesBin)) return [];
+  let bin = fsx.realpath(hermesBin);
+  if (!bin) return [];
+  const text = fsx.head(bin) ?? '';
+  const exec = text.startsWith('#!') ? /^\s*exec\s+["']?(\/[^\s"']+)["']?/m.exec(text) : null;
+  if (exec) bin = fsx.realpath(exec[1]) ?? bin;
+  const out: string[] = [];
+  let venv: string | null = null;
+  for (let d = path.posix.dirname(bin), i = 0; i < 4 && d !== '/'; d = path.posix.dirname(d), i++) {
+    if (fsx.exists(path.posix.join(d, 'pyvenv.cfg'))) { venv = d; break; }
+  }
+  if (venv) {
+    const parent = path.posix.dirname(venv);
+    // A virtualenv inside a source checkout (hermes-agent/.hermes): the checkout holds the code it runs.
+    const checkout = ['pyproject.toml', 'setup.py'].some((f) => fsx.exists(path.posix.join(parent, f)));
+    out.push(checkout ? parent : venv);
+    const home = /^\s*home\s*=\s*(\S.*?)\s*$/m.exec(fsx.head(path.posix.join(venv, 'pyvenv.cfg')) ?? '')?.[1];
+    if (home && path.posix.isAbsolute(home)) {
+      // home is the Python's bin folder. Show its install under the name the virtualenv's links use, and its real one.
+      const root = path.posix.dirname(home);
+      out.push(root);
+      const real = fsx.realpath(root);
+      if (real) out.push(real);
+    }
+  } else if (exec) {
+    // A launcher pointing at a program outside a virtualenv: show that program itself, not its whole folder.
+    out.push(bin);
+  }
+  return [...new Set(out)].filter((p) => p !== '/' && !SYSTEM_DIRS.some((s) => within(p, s)));
 }
 
 /** Folders whose PATH entries are never shown to a sandboxed bot. */
