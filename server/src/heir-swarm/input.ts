@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { sha256 } from '../lib/ids.js';
 import { HeirSwarmError, SafetyError } from './safety.js';
+import { DEFAULT_INPUT } from './config.js';
 import {
   CASE_COLUMNS, EVIDENCE_COLUMNS, LINK_COLUMNS, PERSON_COLUMNS, REVIEW_LOG_COLUMNS,
   type CaseBatch, type CaseRow, type EvidenceRow, type LinkRow, type PersonRow, type ReviewLogRow,
@@ -24,6 +25,9 @@ function isUnder(target: string, root: string): boolean {
 
 export function assertInputPathAllowed(file: string): void {
   const resolved = path.resolve(file);
+  // The repo's own sample cases: allowed wherever the repo is checked out, also at the live path on a Zo, where
+  // the rule below would otherwise refuse them (and every run on defaults with them).
+  if (isUnder(resolved, DEFAULT_INPUT)) return;
   for (const root of LIVE_ROOTS) {
     if (isUnder(resolved, root)) throw new SafetyError(`Refusing to read heir cases from ${root}. Point HEIR_SWARM_INPUT at a fixture or a copy.`);
   }
