@@ -66,6 +66,22 @@ test('only loopback targets count, and only under the configured domain', () => 
   assert.equal(C.frameable("default-src 'self'; frame-ancestors 'none'; img-src *"), "default-src 'self'; img-src *");
 });
 
+test('CODE_HOST_PREFIX puts a prefix before each tool name, for a domain several computers share', () => {
+  try {
+    process.env.CODE_HOST_PREFIX = 'vv-';
+    assert.equal(C.appForHost(null, 'vv-t3.code.test')?.id, 't3');
+    assert.equal(C.appForHost('vv-opencode.code.test', 'internal:8797')?.id, 'opencode');
+    assert.equal(C.appForHost(null, 't3.code.test'), null, 'without the prefix: another computer’s');
+    assert.equal(C.appForHost(null, 'xx-t3.code.test'), null);
+    assert.equal(C.appUrl(C.codeApps()[0]), 'https://vv-t3.code.test/');
+    process.env.CODE_HOST_PREFIX = '.*';
+    assert.equal(C.codeHostPrefix(), '', 'only letters, digits and dashes');
+    assert.equal(C.appForHost(null, 't3.code.test')?.id, 't3');
+  } finally {
+    delete process.env.CODE_HOST_PREFIX;
+  }
+});
+
 test('the Code API lists tools for the owner only and mints passes only for them', async () => {
   const owner = await (await app.request('/api/code/apps', { headers: { cookie: session['u-owner'] } })).json() as any;
   assert.equal(owner.owner, true);

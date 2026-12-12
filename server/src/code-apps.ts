@@ -25,6 +25,7 @@ import { findT3Bin } from './code-workspace.js';
  *   CODE_DOMAIN=example.com
  *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850   (the defaults)
  *   CODE_ALLOWED_EMAILS=a@example.com,b@example.com   (besides the owner; empty = the owner only)
+ *   CODE_HOST_PREFIX=vv-   (optional: hosts become vv-t3.<domain>, vv-opencode.<domain>, …)
  */
 
 export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
@@ -53,16 +54,29 @@ export function codeApps(): CodeApp[] {
   return out;
 }
 
-export const appUrl = (app: CodeApp) => `https://${app.id}.${codeDomain()}/`;
+/**
+ * CODE_HOST_PREFIX: put before each tool's name in its host, for a domain several computers share
+ * (CODE_HOST_PREFIX=vv- gives vv-opencode.<domain>, vv-t3.<domain>). Letters, digits and dashes only; anything else
+ * is ignored, so a bad value can't make a host match more than it should.
+ */
+export const codeHostPrefix = () => {
+  const p = (process.env.CODE_HOST_PREFIX ?? '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{0,30}$/.test(p) ? p : '';
+};
+
+export const appUrl = (app: CodeApp) => `https://${codeHostPrefix()}${app.id}.${codeDomain()}/`;
 
 /** The tool a request is for, by its host (Zo's front proxy may pass it on as X-Forwarded-Host). */
 export function appForHost(forwarded: string | null | undefined, host: string | null | undefined): CodeApp | null {
   const domain = codeDomain();
   if (!domain) return null;
+  const prefix = codeHostPrefix();
   for (const h of [forwarded, host]) {
     const name = (h ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
     if (!name.endsWith(`.${domain}`)) continue;
-    const sub = name.slice(0, -domain.length - 1);
+    const label = name.slice(0, -domain.length - 1);
+    if (!label.startsWith(prefix)) continue;
+    const sub = label.slice(prefix.length);
     const app = codeApps().find((a) => a.id === sub);
     if (app) return app;
   }
