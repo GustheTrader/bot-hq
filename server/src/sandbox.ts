@@ -399,11 +399,13 @@ export function hermesInstallDirs(hermesBin: string, fsx: InstallFs = realInstal
     out.push(checkout ? parent : venv);
     const home = /^\s*home\s*=\s*(\S.*?)\s*$/m.exec(fsx.head(path.posix.join(venv, 'pyvenv.cfg')) ?? '')?.[1];
     if (home && path.posix.isAbsolute(home)) {
-      // home is the Python's bin folder. Show its install under the name the virtualenv's links use, and its real one.
+      // home is the Python's bin folder. The sandbox binds a link as the folder it leads to, so a Python whose folder is
+      // a link to a sibling (uv: cpython-3.14-… -> cpython-3.14.10-…) is shown by the folder holding both, where the
+      // link the virtualenv's python points through still works.
       const root = path.posix.dirname(home);
-      out.push(root);
       const real = fsx.realpath(root);
-      if (real) out.push(real);
+      if (real && real !== root && path.posix.dirname(real) === path.posix.dirname(root)) out.push(path.posix.dirname(root));
+      else out.push(real ?? root);
     }
   } else if (exec) {
     // A launcher pointing at a program outside a virtualenv: show that program itself, not its whole folder.

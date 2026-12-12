@@ -176,11 +176,18 @@ test('the installer\'s layout: a launcher into a checkout\'s virtualenv on a uv 
     },
     [`${uv}/cpython-3.14.10-linux-x86_64-gnu`],
   );
-  assert.deepEqual(hermesInstallDirs('/root/.local/bin/hermes', fsx), [
-    '/root/.hermes/hermes-agent',
-    `${uv}/cpython-3.14-linux-x86_64-gnu`,
-    `${uv}/cpython-3.14.10-linux-x86_64-gnu`,
-  ]);
+  // uv's folder for the Python is a link to its sibling; the sandbox would bind it as that sibling, so both are shown
+  // through the folder holding them.
+  assert.deepEqual(hermesInstallDirs('/root/.local/bin/hermes', fsx), ['/root/.hermes/hermes-agent', uv]);
+});
+
+test('a Python folder that is no link is shown itself', () => {
+  const fsx = installFs({}, {
+    '/root/.hermes/hermes-agent/venv/bin/hermes': '#!/root/.hermes/hermes-agent/venv/bin/python\n',
+    '/root/.hermes/hermes-agent/venv/pyvenv.cfg': 'home = /opt/py312/bin\n',
+    '/root/.hermes/hermes-agent/setup.py': '',
+  }, ['/opt/py312']);
+  assert.deepEqual(hermesInstallDirs('/root/.hermes/hermes-agent/venv/bin/hermes', fsx), ['/root/.hermes/hermes-agent', '/opt/py312']);
 });
 
 test('a virtualenv on the system Python adds only the virtualenv; nothing for a bare name or a missing program', () => {
