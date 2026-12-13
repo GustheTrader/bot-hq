@@ -27,7 +27,7 @@ import { audit, content, contextFrom, ctxOf, endSpan, setAttrs, startSpan, trace
  */
 
 export type Trigger = (
-  | { type: 'user'; text: string }
+  | { type: 'user'; text: string; /** Asked for on a live voice call (voice.ts send_task): the call hears how it ended. */ voice?: { callId: string; taskSeq: number } }
   | { type: 'grok'; text: string; jobId: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
   | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number }
@@ -36,6 +36,29 @@ export type Trigger = (
   /** W3C traceparent of the turn that caused this one (bot → bot, subagents), so the whole chain is one trace. */
   traceparent?: string;
 };
+
+// ---------- turn results ----------
+
+/**
+ * How a queued trigger ended. `removed`: it never ran, because it was deleted from the queue or sent to other bots.
+ * `replies` are the assistant messages the turn wrote, in order.
+ */
+export type TurnOutcome = 'completed' | 'needs_input' | 'failed' | 'stopped' | 'removed';
+export interface TurnEnd { botId: string; trigger: Trigger; outcome: TurnOutcome; replies: string[]; error?: string }
+
+const turnEndListeners = new Set<(e: TurnEnd) => void>();
+
+/** Called once for every trigger enqueue() takes, when it has ended (or will never run). Returns an unsubscribe. */
+export function onTurnEnd(fn: (e: TurnEnd) => void): () => void {
+  turnEndListeners.add(fn);
+  return () => { turnEndListeners.delete(fn); };
+}
+
+function reportTurnEnd(e: TurnEnd) {
+  for (const fn of turnEndListeners) {
+    try { fn(e); } catch (err) { console.warn('[agent] turn-end listener failed', err); }
+  }
+}
 
 // ---------- per-bot serial queue ----------
 
@@ -90,6 +113,7 @@ export function deleteWaiting(id: string): boolean {
   if (!w || !w.movable) return false;
   takeWaiting(w.botId, id);
   appendRow(w.botId, 'event', { type: 'event', event: 'bot-message', text: `Deleted from the queue: ${w.label}` });
+  reportTurnEnd({ botId: w.botId, trigger: w.trigger, outcome: 'removed', replies: [] });
   return true;
 }
 
@@ -104,9 +128,11 @@ export function handOffWaiting(id: string, toBotIds: string[]): boolean {
   takeWaiting(w.botId, id);
   const fromName = getBotRow(w.botId)?.name ?? 'another bot';
   const t = w.trigger;
+  // The call this came from is with this bot; the others' replies go to their own chats, not to the call.
+  reportTurnEnd({ botId: w.botId, trigger: t, outcome: 'removed', replies: [] });
   for (const to of targets) {
     if (t.type === 'bot') enqueueBotMessage(t.fromBotId, to, t.text, t.depth);
-    else if (t.type === 'user') { appendRow(to, 'message', { type: 'message', role: 'user', text: t.text }); enqueue(to, t); }
+    else if (t.type === 'user') { appendRow(to, 'message', { type: 'message', role: 'user', text: t.text }); enqueue(to, { ...t, voice: undefined }); }
     else if (t.type === 'routine') { appendRow(to, 'event', { type: 'event', event: 'routine-run', text: `Running routine (handed over from ${fromName}): ${t.name}`, ref: t.routineId }); enqueue(to, t); }
     else if (t.type === 'system') enqueue(to, t);
   }
@@ -127,7 +153,20 @@ export function enqueue(botId: string, trigger: Trigger) {
   emitWaiting(botId);
   const prev = queues.get(botId) ?? Promise.resolve();
   // Deleted or sent elsewhere while it waited: its turn in the queue does nothing.
-  const next = prev.then(() => (takeWaiting(botId, item.id) ? runTurn(botId, trigger) : undefined)).catch((e) => console.error('[agent] turn failed', botId, e));
+  // Deleted or sent elsewhere already reported its end (deleteWaiting, handOffWaiting).
+  const next = prev
+    .then(async () => {
+      if (!takeWaiting(botId, item.id)) return;
+      try {
+        const r = await runTurn(botId, trigger);
+        // A turn that did not start (the bot was deleted, a Grok job already closed) wrote nothing.
+        reportTurnEnd({ botId, trigger, ...(r ?? { outcome: 'failed', replies: [], error: 'the turn did not run' }) });
+      } catch (e: any) {
+        reportTurnEnd({ botId, trigger, outcome: 'failed', replies: [], error: String(e?.message ?? e) });
+        throw e;
+      }
+    })
+    .catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => {
     if (trigger.type === 'grok') scheduledGrok.delete(trigger.jobId);
@@ -439,7 +478,8 @@ function captionFrom(reasoning: string): string | null {
 /** Hermes' own tool lookup (it loads rarely used tools on demand). */
 const TOOLBOX = new Set(['tool_search', 'tool_describe']);
 
-async function runTurn(botId: string, trigger: Trigger) {
+/** Runs one turn; undefined when it did not start. */
+async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, 'botId' | 'trigger'> | undefined> {
   const bot = getBotRow(botId);
   if (trigger.type === 'grok') {
     const job = db.prepare('SELECT * FROM grok_jobs WHERE id=?').get(trigger.jobId) as any;
@@ -488,6 +528,7 @@ async function runTurn(botId: string, trigger: Trigger) {
   turns.set(botId, turn);
   audit({ userId, botId, actor: trigger.type === 'user' ? 'user' : trigger.type === 'bot' ? `bot:${trigger.fromBotId}` : trigger.type, action: 'turn.start', target: harnessId, detail: { trigger: trigger.type, jobId: trigger.type === 'grok' ? trigger.jobId : undefined, routineId: trigger.type === 'routine' ? trigger.routineId : undefined }, span: turnSpan });
   const replies: string[] = [];
+  let result: Omit<TurnEnd, 'botId' | 'trigger'> | undefined;
   let turnError: unknown;
   /** Closes a tool call's span and writes its audit row. */
   const finishTool = (callId: string, name: string, status: string | undefined, summary: string | undefined, output?: unknown) => {
@@ -732,7 +773,8 @@ async function runTurn(botId: string, trigger: Trigger) {
       patchToolRow(botId, ref.seq, end);
       finishTool(ref.callId, ref.name, end.status, end.summary);
     }
-    const outcome = ctrl.signal.aborted ? 'stopped' : failed ? 'failed' : getLive(botId).question ? 'needs_input' : 'completed';
+    const outcome: TurnOutcome = ctrl.signal.aborted ? 'stopped' : failed ? 'failed' : getLive(botId).question ? 'needs_input' : 'completed';
+    result = { outcome, replies: [...replies], error: turnError ? String((turnError as any)?.message ?? turnError).slice(0, 500) : undefined };
     const reply = content(replies.join('\n\n'));
     endSpan(turnSpan, turnError, { 'bothq.turn.outcome': outcome, 'bothq.turn.steps': steps, 'langfuse.observation.output': reply, 'output.value': reply });
     audit({ userId, botId, actor: 'system', action: 'turn.end', target: harnessId, outcome, detail: { steps, ms: Date.now() - startedMs, error: turnError ? String((turnError as any)?.message ?? turnError).slice(0, 500) : undefined }, span: turnSpan });
@@ -753,4 +795,5 @@ async function runTurn(botId: string, trigger: Trigger) {
     else setLive(botId, { isRunning: false, caption: null });
     emitBot(botId);
   }
+  return result;
 }

@@ -202,6 +202,7 @@ export const useStore = create<State>((set, get) => ({
       case 'board':
       case 'memories':
       case 'services':
+      case 'voice-landed': // a voice call's hand-off ended (voice/call.ts)
         // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings) and HQ activity's Services.
         window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));
         return;

@@ -1,9 +1,9 @@
 // The in-browser voice agent. Grok Bot runs calls as a second, lightweight agent against the xAI realtime
-// API that speaks as the bot and relays real work to the bot's main text agent (send_task). Results come
-// back through the normal transcript stream and are injected into the call as [work_landed] notes.
+// API that speaks as the bot and relays real work to the bot's main text agent (send_task). When that work's own
+// turn ends, the server sends its result (a voice-landed event) and it is said on the call as a [work_landed] note.
 import { create } from 'zustand';
-import type { Row } from '@shared/types';
-import { sortedRows, useStore } from '../store';
+import type { ServerEvent } from '@shared/types';
+import { useStore } from '../store';
 import { voiceApi, type CallSubject, type VoiceSession } from './api';
 import { MicCapture, PcmPlayer, base64ToPcm, createAudioContext, micErrorMessage, openMic, pcmToBase64 } from './audio';
 import type { LiveKitLink } from './livekit';
@@ -68,7 +68,8 @@ export const isCallActive = (s: VoiceState = useVoice.getState()) => s.status ==
 
 type Json = Record<string, any>;
 
-interface PendingTask { seq: number; request: string; since: number; startedBusy: boolean; sawRunning: boolean; awaitingNoted: boolean; doneSince: number | null }
+interface PendingTask { seq: number; request: string; awaitingNoted: boolean }
+type VoiceLanded = Extract<ServerEvent, { type: 'voice-landed' }>;
 
 class VoiceCall {
   ended = false;
@@ -89,9 +90,15 @@ class VoiceCall {
   private inflight = new Map<string, { name: string; promise: Promise<string> }>();
   private handledCalls = new Set<string>();
   private tasks: PendingTask[] = [];
+  /** Hand-offs whose result already came (it can beat the tool's own answer), so they are not shown as working. */
+  private landed = new Set<number>();
   private notes: string[] = [];
   private flushWaiting = false;
   private unsubStore: (() => void) | null = null;
+  private onServerEvent = (e: Event) => {
+    const ev = (e as CustomEvent<ServerEvent>).detail;
+    if (ev?.type === 'voice-landed' && ev.callId === this.sess?.callId) this.workLanded(ev);
+  };
   private checkTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private onUnload = () => { if (this.sess && !this.ended) voiceApi.endBeacon(this.botId, this.sess.callId, this.transcript()); };
@@ -367,13 +374,22 @@ class VoiceCall {
     } else this.flushNotes();
   }
 
-  // ---------- work_landed: watch the text agent finish what was asked by voice ----------
+  // ---------- work_landed: the server says when what was asked by voice has ended ----------
 
   private addTask(seq: number, request: string) {
-    const live = useStore.getState().live[this.botId];
-    this.tasks.push({ seq, request, since: Date.now(), startedBusy: !!live?.isRunning, sawRunning: false, awaitingNoted: false, doneSince: null });
+    if (this.landed.has(seq)) return; // its result already arrived
+    this.tasks.push({ seq, request, awaitingNoted: false });
     this.syncWorking();
     this.scheduleCheck(800);
+  }
+
+  /** The hand-off's own turn ended (voice-landed, from voice.ts): say its outcome on the call. */
+  private workLanded(ev: VoiceLanded) {
+    if (this.ended || this.landed.has(ev.taskSeq)) return;
+    this.landed.add(ev.taskSeq);
+    this.tasks = this.tasks.filter((t) => t.seq !== ev.taskSeq);
+    this.syncWorking();
+    this.queueNote(ev.note);
   }
 
   private syncWorking() {
@@ -382,12 +398,10 @@ class VoiceCall {
   }
 
   private watchTranscript() {
+    window.addEventListener('grokbot:event', this.onServerEvent);
+    // Approvals the work stops for show in the bot's live state, which the store keeps current.
     this.unsubStore = useStore.subscribe((s, prev) => {
-      if (!this.tasks.length) return;
-      if (s.live[this.botId] !== prev.live[this.botId] || s.transcripts[this.botId] !== prev.transcripts[this.botId]) {
-        if (s.live[this.botId]?.isRunning) for (const t of this.tasks) t.sawRunning = true;
-        this.scheduleCheck(400);
-      }
+      if (this.tasks.length && s.live[this.botId] !== prev.live[this.botId]) this.scheduleCheck(400);
     });
   }
 
@@ -396,37 +410,16 @@ class VoiceCall {
     this.checkTimer = setTimeout(() => this.checkTasks(), ms);
   }
 
+  /** A hand-off paused for the user's approval: say so once per pause. Its end comes from the server (workLanded). */
   private checkTasks() {
     if (this.ended || !this.tasks.length) return;
-    const st = useStore.getState();
-    const live = st.live[this.botId];
-    const rows = sortedRows(st.transcripts[this.botId]);
-    const now = Date.now();
-    let recheck = false;
-    for (const task of [...this.tasks]) {
-      if (live?.isRunning) task.sawRunning = true;
-      const after = rows.filter((r) => r.seq > task.seq);
-      if (live?.awaiting) {
-        if (!task.awaitingNoted) {
-          task.awaitingNoted = true;
-          this.queueNote(`The work you handed off ("${clip(task.request, 160)}") is paused and needs ${this.firstName()}'s OK in the chat: ${live.awaiting.reason}. Tell them it's waiting for their approval on screen.`);
-        }
-        task.doneSince = null;
-        continue;
-      }
-      task.awaitingNoted = false;
-      const replies = after.filter((r) => r.body.type === 'message' && r.body.role === 'assistant' && !r.body.streaming);
-      const streaming = after.some((r) => r.body.type === 'message' && r.body.streaming);
-      const finished = !live?.isRunning && !streaming && (replies.length > 0 || (task.sawRunning && !task.startedBusy)) && now - task.since > 1500;
-      if (!finished) { task.doneSince = null; continue; }
-      // Stay "finished" for a moment: back-to-back queued turns briefly look idle.
-      if (task.doneSince === null) { task.doneSince = now; recheck = true; continue; }
-      if (now - task.doneSince < 1200) { recheck = true; continue; }
-      this.tasks = this.tasks.filter((t) => t !== task);
-      this.queueNote(landedNote(task.request, replies, after));
+    const live = useStore.getState().live[this.botId];
+    for (const task of this.tasks) {
+      if (!live?.awaiting) { task.awaitingNoted = false; continue; }
+      if (task.awaitingNoted) continue;
+      task.awaitingNoted = true;
+      this.queueNote(`The work you handed off ("${clip(task.request, 160)}") is paused and needs ${this.firstName()}'s OK in the chat: ${live.awaiting.reason}. Tell them it's waiting for their approval on screen.`);
     }
-    this.syncWorking();
-    if (recheck) this.scheduleCheck(700);
   }
 
   private firstName() {
@@ -465,6 +458,7 @@ class VoiceCall {
     if (this.ended) return;
     this.ended = true;
     window.removeEventListener('pagehide', this.onUnload);
+    window.removeEventListener('grokbot:event', this.onServerEvent);
     if (this.connectTimer) clearTimeout(this.connectTimer);
     if (this.checkTimer) clearTimeout(this.checkTimer);
     this.unsubStore?.();
@@ -486,15 +480,6 @@ class VoiceCall {
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
-function landedNote(request: string, replies: Row[], after: Row[]): string {
-  const text = replies.map((r) => (r.body.type === 'message' ? r.body.text : '')).join('\n\n').trim();
-  const waiting = after
-    .map((r) => r.body)
-    .filter((b) => b.type === 'card' && b.status === 'pending')
-    .map((b) => (b.type === 'card' ? (b.card === 'approval' ? b.title : b.card === 'question' ? `a question: ${b.question}` : b.card === 'connect' ? `connecting ${b.toolkitName}` : 'a draft to review') : ''));
-  return `The work you handed off just finished. Request: "${clip(request, 200)}". ${text ? `Your text agent replied:\n"""\n${clip(text, 1800)}\n"""` : 'It finished without a written reply.'}${waiting.length ? `\nStill waiting on the user in the chat: ${waiting.join('; ')}.` : ''}`;
-}
 
 /** Play a short TTS sample through the same PCM path the call uses. */
 export async function previewVoice(p: { botId: string; voice?: string; speed?: number; language?: string }): Promise<void> {
