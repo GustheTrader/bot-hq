@@ -270,6 +270,22 @@ CREATE INDEX IF NOT EXISTS spaces_user ON spaces(user_id, created_at);
 addColumn('bots', 'space_id', 'TEXT REFERENCES spaces(id)');
 addColumn('projects', 'space_id', 'TEXT REFERENCES spaces(id)');
 
+// Voice calls still open (voice.ts). Kept here, not in memory, so a server restart in the middle of a call loses
+// nothing: the browser talks to the voice service directly and carries on, and its tools and hang-up still work.
+db.exec(`
+CREATE TABLE IF NOT EXISTS voice_calls (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  start_seq INTEGER NOT NULL,
+  tasks TEXT NOT NULL DEFAULT '[]',
+  agent TEXT,
+  -- Results of the call's hand-offs (voice-landed), kept so a browser that missed the event can ask for them.
+  landed TEXT NOT NULL DEFAULT '[]'
+);
+`);
+addColumn('voice_calls', 'landed', "TEXT NOT NULL DEFAULT '[]'");
 
 // Legacy group chats were kind='room' with a JSON members list of bot ids. Promote them to
 // teams (with team_members rows) once, then leave 'room' behind. Idempotent: the UPDATE only

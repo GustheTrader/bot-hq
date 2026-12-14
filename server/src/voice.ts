@@ -9,9 +9,10 @@ import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import type { AuthVars } from './lib/auth.js';
 import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, updateRow } from './store.js';
-import { enqueue } from './agent/loop.js';
+import { enqueue, onTurnEnd, type TurnEnd } from './agent/loop.js';
+import { hub } from './lib/hub.js';
 import { computerState } from './computer.js';
-import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
+import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceCallRecord, VoiceOption } from './types.js';
 import { listMemories } from './engine-memory.js';
 import { complete as completeFree, freeChat, NotSetUp } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
@@ -341,7 +342,44 @@ interface ActiveCall {
   /** For a self-hosted call: what the voice worker asks for (GET /api/voice-agent/:callId/config). */
   agent?: { instructions: string; subject?: string; voice: string; speed: number; language: string; userName: string };
 }
-const calls = new Map<string, ActiveCall>();
+
+/**
+ * Open calls live in the database (table voice_calls), so a restart mid-call keeps them: the browser is connected to
+ * the voice service itself, not to us, so the call carries on, and its tools, results and hang-up must still work.
+ */
+const calls = {
+  get(id: string): ActiveCall | undefined {
+    const r = db.prepare('SELECT * FROM voice_calls WHERE id=?').get(id) as any;
+    return r ? fromRow(r) : undefined;
+  },
+  set(call: ActiveCall) {
+    db.prepare('INSERT OR REPLACE INTO voice_calls(id,bot_id,user_id,started_at,start_seq,tasks,agent) VALUES (?,?,?,?,?,?,?)')
+      .run(call.id, call.botId, call.userId, call.startedAt, call.startSeq, JSON.stringify(call.tasks), call.agent ? JSON.stringify(call.agent) : null);
+  },
+  addTask(id: string, task: string) {
+    const call = calls.get(id);
+    if (call) db.prepare('UPDATE voice_calls SET tasks=? WHERE id=?').run(JSON.stringify([...call.tasks, task]), id);
+  },
+  /** Keeps one hand-off's result on the call (one per task; a later result for the same task replaces it). */
+  addLanded(id: string, landed: Landed) {
+    const r = db.prepare('SELECT landed FROM voice_calls WHERE id=?').get(id) as any;
+    if (!r) return;
+    const list = parseJson<Landed[]>(r.landed, []).filter((l) => l.taskSeq !== landed.taskSeq);
+    db.prepare('UPDATE voice_calls SET landed=? WHERE id=?').run(JSON.stringify([...list, landed]), id);
+  },
+  landed: (id: string): Landed[] => parseJson<Landed[]>((db.prepare('SELECT landed FROM voice_calls WHERE id=?').get(id) as any)?.landed ?? null, []),
+  /** True when this removed the call (false: it had already ended). */
+  delete: (id: string) => db.prepare('DELETE FROM voice_calls WHERE id=?').run(id).changes > 0,
+  startedBefore: (t: number) => (db.prepare('SELECT * FROM voice_calls WHERE started_at < ?').all(t) as any[]).map(fromRow),
+};
+
+type Landed = Pick<Extract<ServerEvent, { type: 'voice-landed' }>, 'taskSeq' | 'outcome' | 'note'>;
+
+function parseJson<T>(s: string | null, fallback: T): T { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } }
+
+function fromRow(r: any): ActiveCall {
+  return { id: r.id, botId: r.bot_id, userId: r.user_id, startedAt: r.started_at, startSeq: r.start_seq, tasks: parseJson(r.tasks, []), agent: parseJson(r.agent, undefined) };
+}
 
 function callEvent(text: string, call: VoiceCallRecord): EventBody {
   return { type: 'event', event: 'voice-call', text, ref: call.id, call };
@@ -509,7 +547,7 @@ voiceApi.post('/session', async (c) => {
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
   const startRow = appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' }));
-  calls.set(callId, {
+  calls.set({
     id: callId, botId: bot.id, userId: user.id, startedAt: now(), startSeq: startRow.seq, tasks: [],
     ...(provider === 'local' ? { agent: { instructions, subject: subject || undefined, voice, speed: s.speed, language: s.language, userName: String(user.name || 'the user') } } : {}),
   });
@@ -548,7 +586,9 @@ type ToolResult = { output: string; taskSeq?: number };
 /** One relay tool of the voice agent, for the browser (/voice/tool) or the self-hosted worker (/voice-agent/:callId/tool). */
 function runTool(bot: any, user: { id: string; name: string }, callId: string | undefined, name: string, args: any): ToolResult {
   const a = args && typeof args === 'object' ? args : {};
-  const call = callId ? calls.get(callId) : undefined;
+  // Only a call with this bot counts: a call id from elsewhere neither records tasks nor hears results.
+  const found = callId ? calls.get(callId) : undefined;
+  const call = found && found.botId === bot.id ? found : undefined;
   const c = { json: (r: ToolResult) => r }; // the cases below return plain results
 
   switch (name) {
@@ -560,8 +600,9 @@ function runTool(bot: any, user: { id: string; name: string }, callId: string | 
       enqueue(bot.id, {
         type: 'user',
         text: `[Voice call: ${String(user.name || 'the user').split(/\s+/)[0]} asked for this on a live voice call with you. Do the work, then reply in plain, short text with the outcome. Your reply is read aloud on the call, so lead with the answer and skip markdown, links and IDs unless asked.]\n${request}`,
+        ...(call ? { voice: { callId: call.id, taskSeq: row.seq, generation: row.generation } } : {}),
       });
-      call?.tasks.push(clip(request, 200));
+      if (call) calls.addTask(call.id, clip(request, 200));
       return c.json({ output: 'Handed off. You are working on it now; the result will arrive as a [work_landed] note. Tell the user briefly that you are on it (unless you already did), then wait.', taskSeq: row.seq });
     }
     case 'recall_text_messages': {
@@ -607,6 +648,51 @@ function runTool(bot: any, user: { id: string; name: string }, callId: string | 
   }
 }
 
+// ---------- results of work handed off on a call ----------
+
+/** What a pending card asks of the user, in a few words. */
+const cardAsk = (b: any) => (b.card === 'approval' ? b.title : b.card === 'question' ? `a question: ${b.question}` : b.card === 'connect' ? `connecting ${b.toolkitName}` : 'a draft to review');
+
+/**
+ * The [work_landed] note for one hand-off, from how its own turn ended: the replies that turn wrote, not whatever
+ * the chat shows next (the bot may have been busy with something else first).
+ */
+export function landedNote(request: string, end: Pick<TurnEnd, 'outcome' | 'replies' | 'error'>, waitingOn: string[] = []): string {
+  const req = `Request: "${clip(request, 200)}".`;
+  const text = end.replies.join('\n\n').trim();
+  const said = text ? ` Your text agent replied:\n"""\n${clip(text, 1800)}\n"""` : '';
+  const waiting = waitingOn.length ? `\nStill waiting on the user in the chat: ${waitingOn.join('; ')}.` : '';
+  switch (end.outcome) {
+    case 'completed':
+      return `The work you handed off just finished. ${req}${said || ' It finished without a written reply.'}${waiting}`;
+    case 'needs_input':
+      return `The work you handed off needs the user's answer before it can go on. ${req}${said}${waiting} Tell them what it is asking; they can answer you here or in the chat.`;
+    case 'stopped':
+      return `The work you handed off was stopped before it finished. ${req}${said}`;
+    case 'removed':
+      return `The work you handed off was taken off your queue (deleted, or sent to another Bot) before you started it, so you are not doing it. ${req}`;
+    default:
+      return `The work you handed off did not finish: ${clip(end.error || 'something went wrong', 200)}. ${req}${said} Tell the user it didn't go through.`;
+  }
+}
+
+onTurnEnd((end) => {
+  const t = end.trigger;
+  if (t.type !== 'user' || !t.voice) return;
+  const call = calls.get(t.voice.callId);
+  if (!call || call.botId !== end.botId) return; // the call ended meanwhile: the result is in the chat
+  // Row numbers start again after "New chat", so the task's row is looked up in the chat it was written to.
+  const { taskSeq, generation } = t.voice;
+  const taskRow = db.prepare('SELECT body FROM rows WHERE bot_id=? AND generation=? AND seq=?').get(end.botId, generation, taskSeq) as any;
+  const request = parseJson<any>(taskRow?.body ?? null, null)?.text ?? t.text;
+  const waitingOn = (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='card' AND seq>? ORDER BY seq").all(end.botId, generation, taskSeq) as any[])
+    .map((r) => JSON.parse(r.body)).filter((b) => b.status === 'pending').map(cardAsk);
+  const landed: Landed = { taskSeq, outcome: end.outcome, note: landedNote(String(request), end, waitingOn) };
+  // Kept on the call too: the event reaches only a connected browser, and one that reconnects asks GET /landed.
+  calls.addLanded(call.id, landed);
+  hub.emit(call.userId, { type: 'voice-landed', botId: end.botId, callId: call.id, ...landed });
+});
+
 /** null without XAI_API_KEY (DATA_DIR only): the OpenAI client refuses an empty key. */
 const xai = env.xaiKey ? new OpenAI({ apiKey: env.xaiKey, baseURL: XAI, timeout: 45_000 }) : null;
 
@@ -642,14 +728,23 @@ async function summarizeCall(botName: string, transcript: { role: string; text: 
   return text ? clip(text.replace(/\s+/g, ' '), 240) : null;
 }
 
+/** Results of this call's hand-offs so far: the browser asks after its event stream reconnects, for any it missed. */
+voiceApi.get('/landed', (c) => {
+  const user = c.get('user');
+  const bot = ownBot(user.id, c.req.query('botId') ?? '');
+  const call = calls.get(c.req.query('callId') ?? '');
+  if (!bot || !call || call.botId !== bot.id) return c.json({ landed: [] });
+  return c.json({ landed: calls.landed(call.id) });
+});
+
 voiceApi.post('/end', async (c) => {
   const user = c.get('user');
   const { botId, callId, transcript, error } = await c.req.json<{ botId: string; callId: string; transcript?: { role: string; text: string }[]; error?: string }>();
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
   const call = calls.get(callId);
-  if (!call || call.botId !== bot.id) return c.json({ ok: true, duplicate: true });
-  calls.delete(callId);
+  // The page's unload beacon and its normal hang-up can both arrive: only the first writes the record.
+  if (!call || call.botId !== bot.id || !calls.delete(callId)) return c.json({ ok: true, duplicate: true });
 
   const durationMs = now() - call.startedAt;
   const lines = (Array.isArray(transcript) ? transcript : [])
@@ -668,14 +763,18 @@ voiceApi.post('/end', async (c) => {
   return c.json({ ok: true, seq: row.seq });
 });
 
-// Calls whose tab vanished without /end: close them after 2h so the map can't grow forever.
-setInterval(() => {
-  for (const call of calls.values()) {
-    if (now() - call.startedAt < 2 * 3600_000) continue;
-    calls.delete(call.id);
+/** Calls whose tab vanished without /end: closed after 2h, so the table can't grow forever. */
+export function closeStaleCalls(maxAgeMs = 2 * 3600_000): number {
+  let closed = 0;
+  for (const call of calls.startedBefore(now() - maxAgeMs)) {
+    if (!calls.delete(call.id)) continue;
     appendRow(call.botId, 'event', callEvent('Voice call ended', { id: call.id, phase: 'ended', tasks: call.tasks }));
+    emitBot(call.botId);
+    closed++;
   }
-}, 10 * 60_000).unref();
+  return closed;
+}
+setInterval(() => { try { closeStaleCalls(); } catch (e: any) { console.warn('[voice] stale call sweep failed:', e?.message); } }, 10 * 60_000).unref();
 
 // ---------- TTS preview & STT dictation ----------
 
