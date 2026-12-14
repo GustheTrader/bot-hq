@@ -13,11 +13,17 @@ process.env.LIVEKIT_URL = 'wss://voice.example.test/';
 process.env.LIVEKIT_API_KEY = 'APIkey';
 process.env.LIVEKIT_API_SECRET = 'lk-secret-that-is-long-enough-0123456789';
 process.env.VOICE_PROVIDER = 'local';
+// No network in this test: ending a call asks a model for a summary (xAI, else the free model), and the clients
+// take fetch when the module loads. Refused here (401: not retried), the summary is skipped and the record is
+// written without one.
+globalThis.fetch = (async () => new Response('{"error":{"message":"no network in tests"}}', { status: 401, headers: { 'content-type': 'application/json' } })) as typeof fetch;
 
 const { db, now } = await import('../src/db.js');
 const { voiceApi, voiceAgentApi, landedNote, closeStaleCalls } = await import('../src/voice.js');
 const { voiceAgentToken } = await import('../src/voice-local.js');
 const { hub } = await import('../src/lib/hub.js');
+const { appendRow, clearConversation } = await import('../src/store.js');
+const { enqueue } = await import('../src/agent/loop.js');
 const { Hono } = await import('hono');
 
 const user = 'u-calls';
@@ -106,6 +112,31 @@ test("a hand-off's result comes from its own turn, as a voice-landed event for t
   assert.match(ev.note, /did not finish/);
   assert.match(ev.note, /Check my inbox/);
   assert.deepEqual(JSON.parse((db.prepare('SELECT tasks FROM voice_calls WHERE id=?').get(callId) as any).tasks), ['Check my inbox']);
+
+  // Kept on the call as well: a browser whose event stream was down when it was sent asks for it on reconnect.
+  const kept = await app.request(`/voice/landed?botId=bot-t&callId=${callId}`);
+  assert.deepEqual((await kept.json() as any).landed, [{ taskSeq, outcome: 'failed', note: ev.note }]);
+  const other = await app.request(`/voice/landed?botId=bot-a&callId=${callId}`); // not this bot's call
+  assert.deepEqual((await other.json() as any).landed, []);
+  await post(app, '/voice/end', { botId: 'bot-t', callId });
+});
+
+test('after "New chat", a hand-off still reads its request from the chat it was written to', async () => {
+  const callId = await startCall('bot-t');
+  const asked = appendRow('bot-t', 'message', { type: 'message', role: 'user', text: 'Water the plants' });
+  clearConversation('bot-t'); // row numbers start again at 1
+  let reused: any;
+  while (!reused || reused.seq < asked.seq) reused = appendRow('bot-t', 'message', { type: 'message', role: 'user', text: 'Something newer' });
+  assert.equal(reused.seq, asked.seq); // the same number, in the new chat
+
+  const landed = new Promise<any>((resolve, reject) => {
+    const off = hub.subscribe(user, (ev) => { if (ev.type === 'voice-landed' && ev.callId === callId) { off(); resolve(ev); } });
+    setTimeout(() => { off(); reject(new Error('no voice-landed event')); }, 10_000).unref();
+  });
+  enqueue('bot-t', { type: 'user', text: 'fallback', voice: { callId, taskSeq: asked.seq, generation: asked.generation } });
+  const ev = await landed;
+  assert.match(ev.note, /Water the plants/);
+  assert.doesNotMatch(ev.note, /Something newer/);
   await post(app, '/voice/end', { botId: 'bot-t', callId });
 });
 

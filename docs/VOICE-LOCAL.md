@@ -83,7 +83,7 @@ Bots keep the voice names they have (Luna, Rex, Eve…). Each name is spoken by 
 - Listen with Silero VAD and faster-whisper (`language` unless it is `auto`). Speak with Kokoro (`voice`, `speed`). Allow interruptions.
 - Publish captions (LiveKit Agents does this on `lk.transcription`) and the `lk.agent.state` attribute. The browser shows both.
 - If `subject` is set, add it as a user message once: `[Record reference] <subject>`, followed by the same note the realtime call adds (web/src/voice/call.ts, `sendSubject`).
-- **After `send_task`** returns a `taskSeq`, send the browser `{"seq": <taskSeq>, "request": "<request>"}` as text on topic `bothq.task`. When that hand-off's own turn ends, Bot HQ sends the browser a `voice-landed` event with the result, and the browser passes it on as a `bothq.note`.
+- **After `send_task`** returns a `taskSeq`, send the browser `{"seq": <taskSeq>, "request": "<request>"}` as text on topic `bothq.task`. When that hand-off's own turn ends, Bot HQ sends the browser a `voice-landed` event with the result, and the browser passes it on as a `bothq.note`. The result is also kept on the call, so a browser whose event stream was reconnecting asks `GET /api/voice/landed` for any it missed.
 - **On text from the browser on topic `bothq.note`** (a `[work_landed]` note), add it as a user message and reply when the caller is not speaking.
 - On `end_the_call`, say goodbye and then leave the room. The browser ends the call when the worker leaves.
 

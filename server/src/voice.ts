@@ -8,11 +8,11 @@ import { db, now } from './db.js';
 import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import type { AuthVars } from './lib/auth.js';
-import { appendRow, emitBot, getBotRow, getLive, getRow, listRoutines, listTasks, updateRow } from './store.js';
+import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, updateRow } from './store.js';
 import { enqueue, onTurnEnd, type TurnEnd } from './agent/loop.js';
 import { hub } from './lib/hub.js';
 import { computerState } from './computer.js';
-import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
+import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceCallRecord, VoiceOption } from './types.js';
 import { listMemories } from './engine-memory.js';
 import { complete as completeFree, freeChat, NotSetUp } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
@@ -360,14 +360,25 @@ const calls = {
     const call = calls.get(id);
     if (call) db.prepare('UPDATE voice_calls SET tasks=? WHERE id=?').run(JSON.stringify([...call.tasks, task]), id);
   },
+  /** Keeps one hand-off's result on the call (one per task; a later result for the same task replaces it). */
+  addLanded(id: string, landed: Landed) {
+    const r = db.prepare('SELECT landed FROM voice_calls WHERE id=?').get(id) as any;
+    if (!r) return;
+    const list = parseJson<Landed[]>(r.landed, []).filter((l) => l.taskSeq !== landed.taskSeq);
+    db.prepare('UPDATE voice_calls SET landed=? WHERE id=?').run(JSON.stringify([...list, landed]), id);
+  },
+  landed: (id: string): Landed[] => parseJson<Landed[]>((db.prepare('SELECT landed FROM voice_calls WHERE id=?').get(id) as any)?.landed ?? null, []),
   /** True when this removed the call (false: it had already ended). */
   delete: (id: string) => db.prepare('DELETE FROM voice_calls WHERE id=?').run(id).changes > 0,
   startedBefore: (t: number) => (db.prepare('SELECT * FROM voice_calls WHERE started_at < ?').all(t) as any[]).map(fromRow),
 };
 
+type Landed = Pick<Extract<ServerEvent, { type: 'voice-landed' }>, 'taskSeq' | 'outcome' | 'note'>;
+
+function parseJson<T>(s: string | null, fallback: T): T { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } }
+
 function fromRow(r: any): ActiveCall {
-  const parse = <T>(s: string | null, fallback: T): T => { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } };
-  return { id: r.id, botId: r.bot_id, userId: r.user_id, startedAt: r.started_at, startSeq: r.start_seq, tasks: parse(r.tasks, []), agent: parse(r.agent, undefined) };
+  return { id: r.id, botId: r.bot_id, userId: r.user_id, startedAt: r.started_at, startSeq: r.start_seq, tasks: parseJson(r.tasks, []), agent: parseJson(r.agent, undefined) };
 }
 
 function callEvent(text: string, call: VoiceCallRecord): EventBody {
@@ -589,7 +600,7 @@ function runTool(bot: any, user: { id: string; name: string }, callId: string | 
       enqueue(bot.id, {
         type: 'user',
         text: `[Voice call: ${String(user.name || 'the user').split(/\s+/)[0]} asked for this on a live voice call with you. Do the work, then reply in plain, short text with the outcome. Your reply is read aloud on the call, so lead with the answer and skip markdown, links and IDs unless asked.]\n${request}`,
-        ...(call ? { voice: { callId: call.id, taskSeq: row.seq } } : {}),
+        ...(call ? { voice: { callId: call.id, taskSeq: row.seq, generation: row.generation } } : {}),
       });
       if (call) calls.addTask(call.id, clip(request, 200));
       return c.json({ output: 'Handed off. You are working on it now; the result will arrive as a [work_landed] note. Tell the user briefly that you are on it (unless you already did), then wait.', taskSeq: row.seq });
@@ -670,11 +681,16 @@ onTurnEnd((end) => {
   if (t.type !== 'user' || !t.voice) return;
   const call = calls.get(t.voice.callId);
   if (!call || call.botId !== end.botId) return; // the call ended meanwhile: the result is in the chat
-  const request = (getRow(end.botId, t.voice.taskSeq)?.body as any)?.text ?? t.text;
-  const bot = getBotRow(end.botId);
-  const waitingOn = bot ? (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='card' AND seq>? ORDER BY seq").all(end.botId, bot.generation, t.voice.taskSeq) as any[])
-    .map((r) => JSON.parse(r.body)).filter((b) => b.status === 'pending').map(cardAsk) : [];
-  hub.emit(call.userId, { type: 'voice-landed', botId: end.botId, callId: call.id, taskSeq: t.voice.taskSeq, outcome: end.outcome, note: landedNote(String(request), end, waitingOn) });
+  // Row numbers start again after "New chat", so the task's row is looked up in the chat it was written to.
+  const { taskSeq, generation } = t.voice;
+  const taskRow = db.prepare('SELECT body FROM rows WHERE bot_id=? AND generation=? AND seq=?').get(end.botId, generation, taskSeq) as any;
+  const request = parseJson<any>(taskRow?.body ?? null, null)?.text ?? t.text;
+  const waitingOn = (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='card' AND seq>? ORDER BY seq").all(end.botId, generation, taskSeq) as any[])
+    .map((r) => JSON.parse(r.body)).filter((b) => b.status === 'pending').map(cardAsk);
+  const landed: Landed = { taskSeq, outcome: end.outcome, note: landedNote(String(request), end, waitingOn) };
+  // Kept on the call too: the event reaches only a connected browser, and one that reconnects asks GET /landed.
+  calls.addLanded(call.id, landed);
+  hub.emit(call.userId, { type: 'voice-landed', botId: end.botId, callId: call.id, ...landed });
 });
 
 /** null without XAI_API_KEY (DATA_DIR only): the OpenAI client refuses an empty key. */
@@ -711,6 +727,15 @@ async function summarizeCall(botName: string, transcript: { role: string; text: 
   const text = raw.trim();
   return text ? clip(text.replace(/\s+/g, ' '), 240) : null;
 }
+
+/** Results of this call's hand-offs so far: the browser asks after its event stream reconnects, for any it missed. */
+voiceApi.get('/landed', (c) => {
+  const user = c.get('user');
+  const bot = ownBot(user.id, c.req.query('botId') ?? '');
+  const call = calls.get(c.req.query('callId') ?? '');
+  if (!bot || !call || call.botId !== bot.id) return c.json({ landed: [] });
+  return c.json({ landed: calls.landed(call.id) });
+});
 
 voiceApi.post('/end', async (c) => {
   const user = c.get('user');

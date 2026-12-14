@@ -27,7 +27,7 @@ import { audit, content, contextFrom, ctxOf, endSpan, setAttrs, startSpan, trace
  */
 
 export type Trigger = (
-  | { type: 'user'; text: string; /** Asked for on a live voice call (voice.ts send_task): the call hears how it ended. */ voice?: { callId: string; taskSeq: number } }
+  | { type: 'user'; text: string; /** Asked for on a live voice call (voice.ts send_task): the call hears how it ended. */ voice?: { callId: string; taskSeq: number; generation: number } }
   | { type: 'grok'; text: string; jobId: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
   | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number }

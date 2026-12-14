@@ -280,9 +280,12 @@ CREATE TABLE IF NOT EXISTS voice_calls (
   started_at INTEGER NOT NULL,
   start_seq INTEGER NOT NULL,
   tasks TEXT NOT NULL DEFAULT '[]',
-  agent TEXT
+  agent TEXT,
+  -- Results of the call's hand-offs (voice-landed), kept so a browser that missed the event can ask for them.
+  landed TEXT NOT NULL DEFAULT '[]'
 );
 `);
+addColumn('voice_calls', 'landed', "TEXT NOT NULL DEFAULT '[]'");
 
 // Legacy group chats were kind='room' with a JSON members list of bot ids. Promote them to
 // teams (with team_members rows) once, then leave 'room' behind. Idempotent: the UPDATE only

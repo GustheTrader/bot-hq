@@ -99,6 +99,14 @@ class VoiceCall {
     const ev = (e as CustomEvent<ServerEvent>).detail;
     if (ev?.type === 'voice-landed' && ev.callId === this.sess?.callId) this.workLanded(ev);
   };
+  /** The event stream reconnected: results sent while it was down never arrived, so ask the server for them. */
+  private onResync = () => {
+    const callId = this.sess?.callId;
+    if (!callId || this.ended) return;
+    voiceApi.landed(this.botId, callId)
+      .then((list) => list.forEach((l) => this.workLanded({ type: 'voice-landed', botId: this.botId, callId, ...l })))
+      .catch((e) => console.warn('[voice] missed results check failed', e));
+  };
   private checkTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private onUnload = () => { if (this.sess && !this.ended) voiceApi.endBeacon(this.botId, this.sess.callId, this.transcript()); };
@@ -399,6 +407,7 @@ class VoiceCall {
 
   private watchTranscript() {
     window.addEventListener('grokbot:event', this.onServerEvent);
+    window.addEventListener('grokbot:resync', this.onResync);
     // Approvals the work stops for show in the bot's live state, which the store keeps current.
     this.unsubStore = useStore.subscribe((s, prev) => {
       if (this.tasks.length && s.live[this.botId] !== prev.live[this.botId]) this.scheduleCheck(400);
@@ -459,6 +468,7 @@ class VoiceCall {
     this.ended = true;
     window.removeEventListener('pagehide', this.onUnload);
     window.removeEventListener('grokbot:event', this.onServerEvent);
+    window.removeEventListener('grokbot:resync', this.onResync);
     if (this.connectTimer) clearTimeout(this.connectTimer);
     if (this.checkTimer) clearTimeout(this.checkTimer);
     this.unsubStore?.();
