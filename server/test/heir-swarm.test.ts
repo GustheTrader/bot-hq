@@ -161,8 +161,25 @@ test('safety limits refuse outreach, claim filing, public publish, and live path
   assert.throws(() => assertInputPathAllowed('/var/lib/lostassets/cases.sqlite'), /Refusing to read/);
   assert.doesNotThrow(() => assertInputPathAllowed(FIXTURES));
   assert.doesNotThrow(() => assertInputPathAllowed(path.join(FIXTURES, 'cases.csv')));
+  // The sample cases under a live root, wherever this test runs: what a Zo has at /home/workspace/Projects/bot-hq.
+  const live = fs.mkdtempSync(path.join(os.tmpdir(), 'heir-live-'));
+  const fixtures = path.join(live, 'repo', 'server', 'fixtures', 'heir-swarm');
+  fs.mkdirSync(fixtures, { recursive: true });
+  fs.writeFileSync(path.join(fixtures, 'cases.csv'), 'id\n');
+  const rules = { liveRoots: [live], fixtures };
+  assert.doesNotThrow(() => assertInputPathAllowed(fixtures, rules));
+  assert.doesNotThrow(() => assertInputPathAllowed(path.join(fixtures, 'cases.csv'), rules));
+  assert.throws(() => assertInputPathAllowed(path.join(live, 'cases.sqlite'), rules), /Refusing to read/);
   const row = { OWNER_NAME: 'MARTHA QUILL', OWNER_NAME_RAW: '', OWNER_CITY: 'SACRAMENTO', OWNER_STATE: 'CA', HOLDER_NAME: 'NORTHWIND BANK' } as CaseRow;
   assert.equal(queriesFor(row).some((query) => /ucpi\.sco\.ca\.gov/i.test(query)), false);
+});
+
+test('a link in the sample folder to a live database is refused like the database', (t) => {
+  const live = fs.mkdtempSync(path.join(os.tmpdir(), 'heir-live-'));
+  const fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'heir-fixtures-'));
+  fs.writeFileSync(path.join(live, 'cases.csv'), 'id\n');
+  try { fs.symlinkSync(path.join(live, 'cases.csv'), path.join(fixtures, 'cases.csv')); } catch { t.skip('no symlinks here'); return; }
+  assert.throws(() => assertInputPathAllowed(path.join(fixtures, 'cases.csv'), { liveRoots: [live], fixtures }), /Refusing to read/);
 });
 
 test('robots.txt and the rate limiter gate public search', async () => {
