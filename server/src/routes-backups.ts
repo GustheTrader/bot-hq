@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { badJson } from './lib/http-errors.js';
-import { bodyWasMalformed } from './lib/json-body.js';
+import { optionalJsonBody } from './lib/json-body.js';
 import { BackupError, cancelConnect, connect, disconnect, runBackup, saveConfig, status } from './github-backup.js';
 
 /**
@@ -28,9 +28,8 @@ const guard = async (c: Context<AuthVars>, fn: () => Promise<Response>) => {
 backupsApi.get('/', (c) => guard(c, async () => c.json(await status(c.get('user').id))));
 
 backupsApi.put('/', (c) => guard(c, async () => {
-  // Read as null before, so a body with a typo in it saved "no changes" and answered 200.
-  if (bodyWasMalformed(c)) return badJson(c);
-  const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const b = await optionalJsonBody(c); // a body that is not JSON saves nothing: 400, at any size
+  if (!b) return badJson(c);
   saveConfig(c.get('user').id, b);
   return c.json(await status(c.get('user').id));
 }));

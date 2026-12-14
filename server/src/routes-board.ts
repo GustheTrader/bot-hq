@@ -1,7 +1,7 @@
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { badJson } from './lib/http-errors.js';
-import { bodyWasMalformed } from './lib/json-body.js';
+import { optionalJsonBody } from './lib/json-body.js';
 import { cardBrief, cardShown, createCard, deleteCard, getCard, listCards, updateCard } from './board.js';
 import { ProjectError } from './projects.js';
 import { listReviews } from './bot-reviews.js';
@@ -14,8 +14,6 @@ import { guard, startWork } from './routes-launch.js';
 export const boardApi = new Hono<AuthVars>();
 boardApi.use('*', requireUser);
 
-const body = async (c: Context<AuthVars>) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-
 /** ?project=<id> for one project, ?project=none for cards with no project; leave it out for every card. */
 boardApi.get('/', (c) => {
   const p = c.req.query('project');
@@ -25,9 +23,16 @@ boardApi.get('/', (c) => {
 /** Performance reviews for every bot, from the board's history. ?days= (1–365, default 30). Registered before /:id. */
 boardApi.get('/reviews', (c) => c.json(listReviews(c.get('user').id, Number(c.req.query('days') ?? 30))));
 
-boardApi.post('/', (c) => bodyWasMalformed(c) ? badJson(c) : guard(c, async () => c.json({ card: createCard(c.get('user').id, await body(c)) }, 201)));
+// A body that is not JSON is a 400 at any size: past the edge's cap (json-body.ts) it would otherwise read as {}.
+boardApi.post('/', (c) => guard(c, async () => {
+  const b = await optionalJsonBody(c);
+  return b ? c.json({ card: createCard(c.get('user').id, b) }, 201) : badJson(c);
+}));
 
-boardApi.patch('/:id', (c) => bodyWasMalformed(c) ? badJson(c) : guard(c, async () => c.json({ card: updateCard(c.get('user').id, c.req.param('id'), await body(c)) })));
+boardApi.patch('/:id', (c) => guard(c, async () => {
+  const b = await optionalJsonBody(c);
+  return b ? c.json({ card: updateCard(c.get('user').id, c.req.param('id'), b) }) : badJson(c);
+}));
 
 boardApi.delete('/:id', (c) => (deleteCard(c.get('user').id, c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: 'Card not found.' }, 404)));
 
