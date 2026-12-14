@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, hermesInstallDirs, insideReal,
+  DEFAULT_HIDE, JAIL_PROXY_PORT, SANDBOX_UID_BASE, botHqPaths, botNet, displayJailSpec, engineJailSpec, hermesInstallCopies, hermesInstallDirs, insideReal, jailHermesBin,
   chownTree, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid, xSocketDir,
   type FsLike, type InstallFs,
 } from '../src/sandbox.js';
@@ -179,6 +179,14 @@ test('the installer\'s layout: a launcher into a checkout\'s virtualenv on a uv 
   // uv's folder for the Python is a link to its sibling; the sandbox would bind it as that sibling, so both are shown
   // through the folder holding them.
   assert.deepEqual(hermesInstallDirs('/root/.local/bin/hermes', fsx), ['/root/.hermes/hermes-agent', uv]);
+});
+
+test('a HERMES_BIN that is a link is started by the file it leads to, the path the jail shows', () => {
+  const fsx = installFs({ '/root/.local/bin/hermes': '/root/.hermes/hermes-agent/hermes' }, { '/root/.hermes/hermes-agent/hermes': '#!/usr/bin/env python3\n' });
+  assert.equal(jailHermesBin('/root/.local/bin/hermes', fsx), '/root/.hermes/hermes-agent/hermes');
+  assert.equal(jailHermesBin('/opt/hermes/bin/hermes', installFs({}, { '/opt/hermes/bin/hermes': '' })), '/opt/hermes/bin/hermes');
+  assert.equal(jailHermesBin('/missing/hermes', installFs({}, {})), '/missing/hermes', 'nothing to resolve: as given');
+  assert.equal(jailHermesBin('hermes', fsx), 'hermes', 'a bare name is found on PATH');
 });
 
 test('a Python folder that is no link is shown itself', () => {

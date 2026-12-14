@@ -414,6 +414,15 @@ export function hermesInstallDirs(hermesBin: string, fsx: InstallFs = realInstal
   return [...new Set(out)].filter((p) => p !== '/' && !SYSTEM_DIRS.some((s) => within(p, s)));
 }
 
+/**
+ * The path to start Hermes by inside a jail. The jail binds a link as the file it leads to (bot-jail.py), so a
+ * HERMES_BIN that is itself a link (~/.local/bin/hermes -> …) does not exist there under its own name: the jail
+ * shows, and starts, the file it resolves to. A bare name (found on PATH) is left as it is.
+ */
+export function jailHermesBin(hermesBin: string, fsx: InstallFs = realInstallFs): string {
+  return path.posix.isAbsolute(hermesBin) ? fsx.realpath(hermesBin) ?? hermesBin : hermesBin;
+}
+
 /** Folders whose PATH entries are never shown to a sandboxed bot. */
 export function defaultPrivateRoots(extra: string[] = []): string[] {
   return [...new Set([os.homedir(), ...extra].filter(Boolean))];

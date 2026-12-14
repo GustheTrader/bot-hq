@@ -15,7 +15,7 @@ import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
 import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
-import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
+import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailHermesBin, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
  * Every bot is run by a Hermes agent.
@@ -410,8 +410,11 @@ export function botJailPaths(botId: string): { userId: string; home: string | nu
 export function jailCommon() {
   // Where HERMES_BIN really leads (its install and Python), when that is outside the Hermes home.
   const install = hermesInstallDirs(env.hermesBin);
+  // The same path is shown and started: a link's own path does not exist inside the jail (see jailHermesBin).
+  const hermesBin = jailHermesBin(env.hermesBin);
   return {
-    programs: [...(path.isAbsolute(env.hermesBin) ? [env.hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools'), ...install],
+    hermesBin,
+    programs: [...(path.isAbsolute(hermesBin) ? [hermesBin] : []), path.join(env.hermesHome, 'hermes-agent'), path.join(env.hermesHome, 'tools'), ...install],
     pathEnv: process.env.PATH ?? '',
     privateRoots: defaultPrivateRoots([profile.paths.workspace, path.dirname(path.resolve(env.dbPath))]),
     copies: hermesInstallCopies(env.hermesHome, install),
@@ -560,7 +563,7 @@ async function startGateway(botId: string): Promise<void> {
       extraHide: common.extraHide,
     });
     // The spec names the bot's home, so the jail's command line names the bot (jailPid checks that).
-    ({ command, args } = jailCommand(spec, [env.hermesBin, ...args], process.env.SANDBOX_PYTHON || 'python3'));
+    ({ command, args } = jailCommand(spec, [common.hermesBin, ...args], process.env.SANDBOX_PYTHON || 'python3'));
   } else if (SANDBOX === 'unavailable' && ownHome) {
     console.warn(`[engine] ${b.name}: no sandbox here (needs Linux and root); it runs as this server's user`);
   }
