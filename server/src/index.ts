@@ -72,9 +72,6 @@ expireStaleApprovals();
 restorePendingQuestions();
 
 const app = new Hono();
-// Read every JSON body once, before a handler can throw over it or swallow the failure: that verdict is what
-// tells a client mistake (400) from a real fault (500). See lib/json-body.ts.
-app.use('*', observeJsonBody);
 app.onError(handleApiError);
 // The Code tab's tools (T3, OpenCode, herdr) on their own subdomains: those hosts never reach Bot HQ's routes (see code-apps.ts).
 app.use('*', async (c, next) => {
@@ -89,6 +86,10 @@ app.use('*', async (c, next) => {
   const moved = appHostForPath(new URL(c.req.url).pathname);
   return moved ? redirectToAppHost(c, moved) : next();
 });
+// Read every JSON body once, before a handler can throw over it or swallow the failure: that verdict is what
+// tells a client mistake (400) from a real fault (500). See lib/json-body.ts. After the host dispatch above, so a
+// Code app or app host gets its requests exactly as sent, /api paths included.
+app.use('*', observeJsonBody);
 app.get('/api/health', (c) => c.json({ ok: true, engine: 'hermes' }));
 // Every supervised service at once (LC-04): 200 when all are up (or none are supervised), 503 otherwise.
 app.get('/api/health/services', (c) => { const h = servicesHealth(); return c.json(h.body, h.status); });

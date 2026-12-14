@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { bodyProblem } from './json-body.js';
+import { EmptyJsonBody } from './json-body.js';
 
 /**
  * The answer to a client that sent a body the route cannot use.
@@ -10,14 +10,11 @@ import { bodyProblem } from './json-body.js';
  * route that answered a bad body by hand is gone: the edge refuses it first.
  */
 
-const badJson = (c: Context, error = 'The request body is not valid JSON.') => c.json({ error }, 400);
+export const badJson = (c: Context, error = 'The request body is not valid JSON.') => c.json({ error }, 400);
 
 export function handleApiError(err: Error, c: Context) {
-  if (err instanceof SyntaxError) {
-    const problem = bodyProblem(c);
-    if (problem === 'bad') return badJson(c);
-    if (problem === 'empty') return badJson(c, 'The request body is empty.');
-  }
+  // Only the parse the edge marked (json-body.ts): any other SyntaxError a handler raises is a fault, a 500.
+  if (err instanceof EmptyJsonBody) return badJson(c, err.message);
   const where = `${c.req.method.toUpperCase()} ${new URL(c.req.url).pathname}`;
   console.error(`[http] ${where} failed:`, err);
   return c.text('Internal Server Error', 500);

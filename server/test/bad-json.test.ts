@@ -116,7 +116,36 @@ test('a body too large to judge is left to the route, not buffered twice', async
   assert.equal(r.status, 500);
 });
 
+test('past the cap, a valid body still reaches the route whole', async () => {
+  // The edge stops reading its copy at the cap and cancels it; the handler's copy must not lose a byte.
+  const pad = 'y'.repeat(300 * 1024);
+  const r = await call('POST', '/api/probe/echo', JSON.stringify({ pad }));
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as any).seen.pad.length, pad.length);
+});
+
+test('routes with optional fields refuse a body that is not JSON at any size', async () => {
+  // Past the cap the edge does not judge the body, and these routes used to read a failed parse as {}: a PATCH
+  // that changed nothing and answered 200.
+  const big = `{"title":"${'x'.repeat(300 * 1024)}"`;
+  for (const [method, p] of [['POST', '/api/board'], ['PATCH', '/api/board/nope'], ['PUT', '/api/backups']] as const) {
+    const r = await call(method, p, big);
+    assert.equal(r.status, 400, `${method} ${p}`);
+    assert.match(((await r.json()) as any).error, /JSON/i, `${method} ${p}`);
+  }
+});
+
+test('only application/*+json counts as a JSON type', async () => {
+  // Not JSON types, so the edge leaves them alone and the route sees the request as sent (here: its own 500).
+  for (const type of ['foo+json', 'text/x+json']) {
+    assert.equal((await call('POST', '/api/probe/fault', '{"a":', type)).status, 500, type);
+  }
+  assert.equal((await call('POST', '/api/probe/echo', '{"a":', 'application/vnd.api+json')).status, 400);
+});
+
 test('a SyntaxError from a handler is still a 500, even when it looks like a JSON error', async () => {
+  // An empty body neither: only the parse the edge marked is the client's mistake.
+  assert.equal((await call('POST', '/api/probe/fault', '')).status, 500);
   // What the handler raises is not evidence about the body: this one sends a perfectly good body and then fails.
   assert.equal((await call('POST', '/api/probe/fault', '{"a":1}')).status, 500);
   // Same error on a GET, where no body could have been wrong.
