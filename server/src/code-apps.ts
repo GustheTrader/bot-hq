@@ -56,21 +56,29 @@ export function codeApps(): CodeApp[] {
 
 /**
  * CODE_HOST_PREFIX: put before each tool's name in its host, for a domain several computers share
- * (CODE_HOST_PREFIX=vv- gives vv-opencode.<domain>, vv-t3.<domain>). Letters, digits and dashes only; anything else
- * is ignored, so a bad value can't make a host match more than it should.
+ * (CODE_HOST_PREFIX=vv- gives vv-opencode.<domain>, vv-t3.<domain>). Letters, digits and dashes only. A value set
+ * but not valid is null: then no host matches at all (fail closed), since reading it as "no prefix" would accept the
+ * bare tool names this setting exists to leave to the other computers.
  */
-export const codeHostPrefix = () => {
+export const codeHostPrefix = (): string | null => {
   const p = (process.env.CODE_HOST_PREFIX ?? '').trim().toLowerCase();
-  return /^[a-z0-9][a-z0-9-]{0,30}$/.test(p) ? p : '';
+  if (p === '' || /^[a-z0-9][a-z0-9-]{0,30}$/.test(p)) return p;
+  if (!warnedPrefix) {
+    warnedPrefix = true;
+    console.warn(`[code] CODE_HOST_PREFIX=${JSON.stringify(process.env.CODE_HOST_PREFIX)} is not valid (letters, digits and dashes): the Code tab's tools answer on no host until it is fixed`);
+  }
+  return null;
 };
+let warnedPrefix = false;
 
-export const appUrl = (app: CodeApp) => `https://${codeHostPrefix()}${app.id}.${codeDomain()}/`;
+export const appUrl = (app: CodeApp) => `https://${codeHostPrefix() ?? ''}${app.id}.${codeDomain()}/`;
 
 /** The tool a request is for, by its host (Zo's front proxy may pass it on as X-Forwarded-Host). */
 export function appForHost(forwarded: string | null | undefined, host: string | null | undefined): CodeApp | null {
   const domain = codeDomain();
   if (!domain) return null;
   const prefix = codeHostPrefix();
+  if (prefix === null) return null; // an invalid prefix matches nothing
   for (const h of [forwarded, host]) {
     const name = (h ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
     if (!name.endsWith(`.${domain}`)) continue;
