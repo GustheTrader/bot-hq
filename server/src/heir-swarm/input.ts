@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { sha256 } from '../lib/ids.js';
 import { HeirSwarmError, SafetyError } from './safety.js';
+import { DEFAULT_INPUT } from './config.js';
 import {
   CASE_COLUMNS, EVIDENCE_COLUMNS, LINK_COLUMNS, PERSON_COLUMNS, REVIEW_LOG_COLUMNS,
   type CaseBatch, type CaseRow, type EvidenceRow, type LinkRow, type PersonRow, type ReviewLogRow,
@@ -22,10 +23,26 @@ function isUnder(target: string, root: string): boolean {
   return t === r || t.startsWith(r + path.sep);
 }
 
-export function assertInputPathAllowed(file: string): void {
-  const resolved = path.resolve(file);
-  for (const root of LIVE_ROOTS) {
-    if (isUnder(resolved, root)) throw new SafetyError(`Refusing to read heir cases from ${root}. Point HEIR_SWARM_INPUT at a fixture or a copy.`);
+/** The path with every link resolved; as written when it does not exist (yet). */
+function realPath(p: string): string {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+
+/** Where heir cases may not be read from, and the repo's own sample cases (overridable in tests). */
+export interface InputRules { liveRoots: string[]; fixtures: string }
+const DEFAULT_RULES: InputRules = { liveRoots: LIVE_ROOTS, fixtures: DEFAULT_INPUT };
+
+export function assertInputPathAllowed(file: string, rules: InputRules = DEFAULT_RULES): void {
+  // Judged by where the path really leads: a link (in the sample folder or anywhere else) to a live database is
+  // refused like the database itself.
+  const real = realPath(file);
+  // The repo's own sample cases: allowed wherever the repo is checked out, also at the live path on a Zo, where
+  // the rule below would otherwise refuse them (and every run on defaults with them).
+  if (isUnder(real, realPath(rules.fixtures))) return;
+  for (const root of rules.liveRoots) {
+    if (isUnder(real, root) || isUnder(path.resolve(file), root)) {
+      throw new SafetyError(`Refusing to read heir cases from ${root}. Point HEIR_SWARM_INPUT at a fixture or a copy.`);
+    }
   }
 }
 
@@ -76,6 +93,7 @@ export function pickColumns<T extends string>(raw: Record<string, string>, colum
 
 function readCsvFile(file: string): Record<string, string>[] {
   if (!fs.existsSync(file)) return [];
+  assertInputPathAllowed(file); // each file too: one of them can be a link out of an allowed folder
   return parseCsv(fs.readFileSync(file, 'utf8'));
 }
 
