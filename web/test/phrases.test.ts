@@ -23,16 +23,19 @@ test('a negative tick lands on a phrase instead of nothing', () => {
   const l = live('thinking');
   // list[-1] is undefined, which React renders as an empty caption.
   assert.equal(activityPhrase(l, [], -1), 'Putting it together');
+  assert.equal(activityPhrase(l, [], -2), 'Mulling it over');
   assert.equal(activityPhrase(l, [], -3), 'Thinking it through');
+  assert.equal(activityPhrase(l, [], -4), 'Putting it together');
+  assert.equal(activityPhrase(l, [], -5), 'Mulling it over');
   assert.equal(activityPhrase(l, [], -7), 'Putting it together');
-  for (const tick of [-1, -2, -3, -4, -5]) assert.equal(typeof activityPhrase(l, [], tick), 'string');
 });
 
-test('a fractional or unreadable tick still names a phrase', () => {
+test('a fractional or unreadable tick still names the right phrase', () => {
   const l = live('working');
-  assert.equal(typeof activityPhrase(l, [], 1.5), 'string');
-  assert.equal(typeof activityPhrase(l, [], Number.NaN), 'string');
-  assert.equal(typeof activityPhrase(l, [], Number.POSITIVE_INFINITY), 'string');
+  assert.equal(activityPhrase(l, [], 1.5), 'Making progress', 'truncated to 1');
+  assert.equal(activityPhrase(l, [], Number.NaN), 'Getting it done', 'the first phrase');
+  assert.equal(activityPhrase(l, [], Number.POSITIVE_INFINITY), 'Getting it done');
+  assert.equal(activityPhrase(l, [], Number.NEGATIVE_INFINITY), 'Getting it done');
 });
 
 test('one-phrase kinds and unknown kinds still answer', () => {
