@@ -52,9 +52,11 @@ To turn it on:
 
 1. Pick a domain you own, e.g. `example.com`, and attach these names to the `bot-hq` Zo service as custom domains
    (Zo settings, Services, bot-hq), adding the DNS records Zo asks for: `hq.example.com`, `t3.example.com`,
-   `opencode.example.com`, `herdr.example.com`.
+   `opencode.example.com`, `herdr.example.com`. With `CODE_HOST_PREFIX` (step 2), the tool names carry the prefix:
+   attach `vv-t3.example.com`, `vv-opencode.example.com`, `vv-herdr.example.com` instead.
 2. In Bot HQ's `.env` on Zo: `CODE_DOMAIN=example.com` (optional `CODE_APPS=t3=http://127.0.0.1:3090,...` to
-   change ports). Then restart `bot-hq` (the auto-deploy restarts it only when `main` moves, so an edited `.env`
+   change ports; optional `CODE_HOST_PREFIX=vv-` when several computers share one domain, which makes the names
+   `vv-t3.example.com`, `vv-opencode.example.com` and so on). Then restart `bot-hq` (the auto-deploy restarts it only when `main` moves, so an edited `.env`
    is not picked up by itself).
 3. Open Bot HQ at `https://hq.example.com`. The tools keep their sign-in in browser storage, which browsers allow
    inside a page only when it is on the same site, so from another address (the Vercel one) the Code tab says so and

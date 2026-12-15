@@ -60,21 +60,10 @@ enum Cmd {
     },
 }
 
-fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let fmt = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).with_ansi(ansi);
-    if std::env::var("BOTHQ_A2UI_LOG_FORMAT").as_deref() == Ok("json") {
-        fmt.json().init();
-    } else {
-        fmt.init();
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
-    init_tracing();
+    // Kept alive to the end of main: dropping it flushes the spans still queued.
+    let _telemetry = bothq_a2ui_agent::telemetry::init();
     let cli = Cli::parse();
     if let Some(Cmd::Record { symbol, count, interval_ms, out }) = cli.cmd {
         let client = Kalshi::new(&cli.kalshi_base)?;

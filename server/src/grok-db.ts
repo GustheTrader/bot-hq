@@ -1,5 +1,6 @@
 import './grok-guard.js';
 import { db, now } from './db.js';
+import { audit } from './lib/telemetry.js';
 
 /**
  * Storage for the Grok Bot bridge. Single HQ process assumed (see REPORT.md): there is no cross-process lease.
@@ -80,10 +81,11 @@ const SETTABLE = new Set(['pending_text', 'question_seq', 'started_at', 'finishe
 export function transitionJob(id: string, from: readonly string[], to: string, fields: Record<string, unknown> = {}, callback?: { excerpt?: string | null }): boolean {
   for (const k of Object.keys(fields)) if (!SETTABLE.has(k)) throw new Error(`bad field ${k}`);
   return db.transaction(() => {
-    const job = db.prepare('SELECT id,title,status FROM grok_jobs WHERE id=?').get(id) as any;
+    const job = db.prepare('SELECT id,title,status,user_id,bot_id FROM grok_jobs WHERE id=?').get(id) as any;
     if (!job || !from.includes(job.status)) return false;
     const sets = ['status=?', ...Object.keys(fields).map((k) => `${k}=?`)];
     db.prepare(`UPDATE grok_jobs SET ${sets.join(',')} WHERE id=?`).run(to, ...Object.values(fields), id);
+    audit({ userId: job.user_id, botId: job.bot_id, actor: 'grok', action: 'grok.job', target: id, outcome: to, detail: { from: job.status, reason: fields.end_reason } });
     if (callback) queueCallback(id, to, callbackText(job, to, callback.excerpt));
     return true;
   })();

@@ -17,6 +17,8 @@ export function startEvents(): () => void {
     st.loadBots().catch(() => {});
     st.loadComputer().catch(() => {});
     if (st.selectedBotId) { st.loadRows(st.selectedBotId).catch(() => {}); st.loadRoutines(st.selectedBotId).catch(() => {}); }
+    // Events sent while we were away are gone: a live voice call asks for the results it may have missed.
+    window.dispatchEvent(new Event('grokbot:resync'));
   };
 
   const open = () => {

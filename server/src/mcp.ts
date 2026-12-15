@@ -6,7 +6,8 @@ import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { COMPOSIO_OFF, composioEnabled, composioTools } from './composio.js';
 import { mcpToken, primaryBotId } from './engine.js';
-import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, turnDepth } from './agent/loop.js';
+import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, spanForTool, turnDepth } from './agent/loop.js';
+import { audit, content } from './lib/telemetry.js';
 import { NEEDS_COMPOSIO, RESEARCH_TOOL_NAMES, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
 import { macroRpc } from './macro-client.js';
 import { MAX_PROGRAM, macroProgramNeedsApproval } from './macro-guard.js';
@@ -97,6 +98,22 @@ async function callTool(botId: string | null, rawName: string, args: any): Promi
  * (the run_code row sums the calls up) and nothing may wait on the user's approval mid-script.
  */
 async function runTool(botId: string, userId: string, name: string, args: any, rowSeq: number | null, inner: boolean): Promise<CallResult> {
+  const r = await runToolUnaudited(botId, userId, name, args, rowSeq, inner);
+  // Calls inside a turn started here are audited when the turn sees their result (agent/loop.ts). These are the
+  // ones it never sees: Code Mode's inner calls, and calls from the engine's other sessions (iMessage, Telegram, cron).
+  if (inner || rowSeq === null) {
+    const res: any = r;
+    audit({
+      userId, botId, actor: `bot:${botId}`, action: 'tool.call', target: name,
+      outcome: res?.isError ? 'error' : 'done',
+      detail: { via: inner ? 'codemode' : 'mcp', args: content(args) },
+      span: spanForTool(botId, rowSeq),
+    });
+  }
+  return r;
+}
+
+async function runToolUnaudited(botId: string, userId: string, name: string, args: any, rowSeq: number | null, inner: boolean): Promise<CallResult> {
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage, depth: turnDepth(botId) };
   try {
     const own = toolMap.get(name);
@@ -105,6 +122,7 @@ async function runTool(botId: string, userId: string, name: string, args: any, r
     const pol = policyFor(userId, name, args);
     if (pol.decision === 'block') {
       noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Not allowed' });
+      audit({ userId, botId, actor: 'system', action: 'tool.blocked', target: name, outcome: 'denied', detail: { policy: pol.key, args: content(args) }, span: spanForTool(botId, rowSeq) });
       return text(DECLINED);
     }
     if (pol.decision === 'ask' && inner) {

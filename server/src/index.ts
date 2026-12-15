@@ -1,5 +1,7 @@
 // Must stay the first import: loads the runtime profile (config.json), then refuses to start on test-only switches or an unsafe bridge listener.
 import './grok-guard.js';
+// Second: starts the trace exporter (when configured) before anything records a span.
+import { startAuditPrune } from './lib/telemetry.js';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
@@ -12,6 +14,7 @@ import { startActivityFile } from './activity.js';
 import { api } from './routes.js';
 import { attachVncRelay } from './vnc.js';
 import { appForHost, attachCodeSockets, codeApi, handleCodeApp } from './code-apps.js';
+import { attachLivekitRelay, proxyLivekit } from './livekit-proxy.js';
 import { a2uiApi, attachA2uiRelay } from './a2ui-relay.js';
 import { initRoutines } from './routines.js';
 import { initTriggers } from './triggers.js';
@@ -35,12 +38,15 @@ import { launchApi } from './routes-launch.js';
 import { enqueue, expireStaleApprovals } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
+import { handleApiError } from './lib/http-errors.js';
+import { observeJsonBody } from './lib/json-body.js';
 import { configApi } from './routes-config.js';
 import { grokPanelApi } from './routes-grok-panel.js';
 import { startIdleWatcher } from './idle.js';
 import { workspaceApi } from './routes-workspace.js';
 import { startScreenSleeper } from './screen-sleep.js';
 import { mcpApi } from './mcp.js';
+import { auditApi } from './routes-audit.js';
 import { initEngines } from './engine.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
@@ -66,6 +72,7 @@ expireStaleApprovals();
 restorePendingQuestions();
 
 const app = new Hono();
+app.onError(handleApiError);
 // The Code tab's tools (T3, OpenCode, herdr) on their own subdomains: those hosts never reach Bot HQ's routes (see code-apps.ts).
 app.use('*', async (c, next) => {
   const tool = appForHost(c.req.header('x-forwarded-host'), c.req.header('host'));
@@ -79,6 +86,10 @@ app.use('*', async (c, next) => {
   const moved = appHostForPath(new URL(c.req.url).pathname);
   return moved ? redirectToAppHost(c, moved) : next();
 });
+// Read every JSON body once, before a handler can throw over it or swallow the failure: that verdict is what
+// tells a client mistake (400) from a real fault (500). See lib/json-body.ts. After the host dispatch above, so a
+// Code app or app host gets its requests exactly as sent, /api paths included.
+app.use('*', observeJsonBody);
 app.get('/api/health', (c) => c.json({ ok: true, engine: 'hermes' }));
 // Every supervised service at once (LC-04): 200 when all are up (or none are supervised), 503 otherwise.
 app.get('/api/health/services', (c) => { const h = servicesHealth(); return c.json(h.body, h.status); });
@@ -94,6 +105,9 @@ app.all('/field/*', (c) => proxyField(c));
 // Home Service Team (Sierra Home Pros operations), a Build-flow sub page behind Bot HQ's sign-in (see homeservice.ts).
 app.all('/homeservice', (c) => c.redirect(`/homeservice/${new URL(c.req.url).search}`));
 app.all('/homeservice/*', (c) => proxyHomeservice(c));
+// Self-hosted voice: the LiveKit server's signaling, when it listens on loopback only (see livekit-proxy.ts).
+app.all('/livekit', (c) => proxyLivekit(c));
+app.all('/livekit/*', (c) => proxyLivekit(c));
 app.route('/mcp', mcpApi);
 app.route('/api/checkins', checkinsApi);
 app.route('/api/rooms', roomsApi);
@@ -111,6 +125,7 @@ app.route('/api/workspace', workspaceApi);
 app.route('/api/grok-panel', grokPanelApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
+app.route('/api/audit', auditApi);
 app.route('/api', api);
 app.route('/api', configApi);
 
@@ -130,6 +145,7 @@ const server = serve({ fetch: app.fetch, port: env.port, hostname: process.env.H
 attachCodeSockets(server as unknown as Server);
 attachVncRelay(server as unknown as Server);
 attachA2uiRelay(server as unknown as Server);
+attachLivekitRelay(server as unknown as Server);
 // GROKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initRoutines(enqueue);
@@ -143,6 +159,7 @@ initProactive(enqueue);
 // Build-flow, Home Service, Code Mode and Redis as children of Bot HQ, when SERVICES says so (off by default).
 startServices();
 startIdleWatcher();
+startAuditPrune();
 startScreenSleeper();
 initEngines();
 recoverGrokJobs();

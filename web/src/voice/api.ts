@@ -1,4 +1,4 @@
-import type { VoiceOption } from '@shared/types';
+import type { ServerEvent, VoiceOption } from '@shared/types';
 
 export interface VoiceSession {
   callId: string;
@@ -40,6 +40,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 let optionsPromise: Promise<VoiceOptions> | null = null;
 
+type VoiceLandedOutcome = Extract<ServerEvent, { type: 'voice-landed' }>['outcome'];
+
 export const voiceApi = {
   options: () => (optionsPromise ??= fetch('/api/voice/options', { credentials: 'include' }).then((r) => {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -47,6 +49,12 @@ export const voiceApi = {
   }).catch((e) => { optionsPromise = null; throw e; })),
   session: (botId: string, about?: CallSubject) => post<VoiceSession>('/session', { botId, about, aboutAsMessage: true }),
   tool: (botId: string, callId: string, name: string, args: unknown) => post<{ output: string; taskSeq?: number }>('/tool', { botId, callId, name, args }),
+  /** Results of the call's hand-offs so far, for any the event stream missed while it was reconnecting. */
+  landed: async (botId: string, callId: string) => {
+    const res = await fetch(`/api/voice/landed?botId=${encodeURIComponent(botId)}&callId=${encodeURIComponent(callId)}`, { credentials: 'include' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json() as { landed: { taskSeq: number; outcome: VoiceLandedOutcome; note: string }[] }).landed;
+  },
   end: (botId: string, callId: string, transcript: { role: 'user' | 'assistant'; text: string }[], error?: string) => post<{ ok: true }>('/end', { botId, callId, transcript, error }),
   /** Best-effort end on tab close. */
   endBeacon: (botId: string, callId: string, transcript: { role: 'user' | 'assistant'; text: string }[]) => {

@@ -37,6 +37,7 @@ curl -s 127.0.0.1:8790/a2ui/health
 | `--kalshi-base` | `BOTHQ_A2UI_KALSHI_BASE` | `https://api.elections.kalshi.com/trade-api/v2` |
 | crash hooks | `BOTHQ_A2UI_PAUSE_AT`, `BOTHQ_A2UI_PAUSE_SECS` | off, 30 s |
 | logs | `RUST_LOG`, `BOTHQ_A2UI_LOG_FORMAT=json` | `info`, text on stderr |
+| traces | `LANGFUSE_HOST` + `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY`, or `OTEL_EXPORTER_OTLP_ENDPOINT`; `OTEL_SERVICE_NAME`, `TELEMETRY_DISABLED=1` | off. Same settings as Bot HQ, see `docs/TELEMETRY.md`. Spans: `renderer.connect` / `renderer.message`, `execute_tool <function>`, `paper_order.place`; market ticks open none |
 
 The Kalshi feed needs no key. Prices are read from the `*_dollars` strings (`yes_bid_dollars`,
 `yes_ask_dollars`, `last_price_dollars`) and sizes from the `*_fp` strings. Legacy integer cents are

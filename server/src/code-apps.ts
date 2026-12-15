@@ -25,6 +25,7 @@ import { findT3Bin } from './code-workspace.js';
  *   CODE_DOMAIN=example.com
  *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850   (the defaults)
  *   CODE_ALLOWED_EMAILS=a@example.com,b@example.com   (besides the owner; empty = the owner only)
+ *   CODE_HOST_PREFIX=vv-   (optional: hosts become vv-t3.<domain>, vv-opencode.<domain>, …)
  */
 
 export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
@@ -53,16 +54,37 @@ export function codeApps(): CodeApp[] {
   return out;
 }
 
-export const appUrl = (app: CodeApp) => `https://${app.id}.${codeDomain()}/`;
+/**
+ * CODE_HOST_PREFIX: put before each tool's name in its host, for a domain several computers share
+ * (CODE_HOST_PREFIX=vv- gives vv-opencode.<domain>, vv-t3.<domain>). Letters, digits and dashes only. A value set
+ * but not valid is null: then no host matches at all (fail closed), since reading it as "no prefix" would accept the
+ * bare tool names this setting exists to leave to the other computers.
+ */
+export const codeHostPrefix = (): string | null => {
+  const p = (process.env.CODE_HOST_PREFIX ?? '').trim().toLowerCase();
+  if (p === '' || /^[a-z0-9][a-z0-9-]{0,30}$/.test(p)) return p;
+  if (!warnedPrefix) {
+    warnedPrefix = true;
+    console.warn(`[code] CODE_HOST_PREFIX=${JSON.stringify(process.env.CODE_HOST_PREFIX)} is not valid (letters, digits and dashes): the Code tab's tools answer on no host until it is fixed`);
+  }
+  return null;
+};
+let warnedPrefix = false;
+
+export const appUrl = (app: CodeApp) => `https://${codeHostPrefix() ?? ''}${app.id}.${codeDomain()}/`;
 
 /** The tool a request is for, by its host (Zo's front proxy may pass it on as X-Forwarded-Host). */
 export function appForHost(forwarded: string | null | undefined, host: string | null | undefined): CodeApp | null {
   const domain = codeDomain();
   if (!domain) return null;
+  const prefix = codeHostPrefix();
+  if (prefix === null) return null; // an invalid prefix matches nothing
   for (const h of [forwarded, host]) {
     const name = (h ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
     if (!name.endsWith(`.${domain}`)) continue;
-    const sub = name.slice(0, -domain.length - 1);
+    const label = name.slice(0, -domain.length - 1);
+    if (!label.startsWith(prefix)) continue;
+    const sub = label.slice(prefix.length);
     const app = codeApps().find((a) => a.id === sub);
     if (app) return app;
   }

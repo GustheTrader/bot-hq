@@ -31,6 +31,10 @@ process.env.CODE_DOMAIN = 'code.test';
 const inheritedAllowed = process.env.CODE_ALLOWED_EMAILS;
 delete process.env.CODE_ALLOWED_EMAILS;
 after(() => { if (inheritedAllowed === undefined) delete process.env.CODE_ALLOWED_EMAILS; else process.env.CODE_ALLOWED_EMAILS = inheritedAllowed; });
+// Hosts without a prefix are expected below, whatever the shell exports; restored when the file is done.
+const inheritedPrefix = process.env.CODE_HOST_PREFIX;
+delete process.env.CODE_HOST_PREFIX;
+after(() => { if (inheritedPrefix === undefined) delete process.env.CODE_HOST_PREFIX; else process.env.CODE_HOST_PREFIX = inheritedPrefix; });
 process.env.CODE_APPS = `t3=http://127.0.0.1:${port},opencode=http://127.0.0.1:${port},herdr=http://10.0.0.5:7681`;
 
 const { db, now } = await import('../src/db.js');
@@ -64,6 +68,26 @@ test('only loopback targets count, and only under the configured domain', () => 
   assert.equal(C.appForHost(null, 't3.code.test.evil.com'), null);
   assert.equal(C.appForHost(null, 'herdr.code.test'), null, 'not configured');
   assert.equal(C.frameable("default-src 'self'; frame-ancestors 'none'; img-src *"), "default-src 'self'; img-src *");
+});
+
+test('CODE_HOST_PREFIX puts a prefix before each tool name, for a domain several computers share', () => {
+  try {
+    process.env.CODE_HOST_PREFIX = 'vv-';
+    assert.equal(C.appForHost(null, 'vv-t3.code.test')?.id, 't3');
+    assert.equal(C.appForHost('vv-opencode.code.test', 'internal:8797')?.id, 'opencode');
+    assert.equal(C.appForHost(null, 't3.code.test'), null, 'without the prefix: another computer’s');
+    assert.equal(C.appForHost(null, 'xx-t3.code.test'), null);
+    assert.equal(C.appUrl(C.codeApps()[0]), 'https://vv-t3.code.test/');
+    // Not valid: no host matches, not the bare names (another computer's on a shared domain).
+    for (const bad of ['.*', 'VV_']) {
+      process.env.CODE_HOST_PREFIX = bad;
+      assert.equal(C.codeHostPrefix(), null, bad);
+      assert.equal(C.appForHost(null, 't3.code.test'), null, bad);
+      assert.equal(C.appForHost(null, 'vv-t3.code.test'), null, bad);
+    }
+  } finally {
+    delete process.env.CODE_HOST_PREFIX;
+  }
 });
 
 test('the Code API lists tools for the owner only and mints passes only for them', async () => {

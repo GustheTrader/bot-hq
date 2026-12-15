@@ -473,6 +473,8 @@ export type ServerEvent =
   | { type: 'memories'; botId: string }
   | { type: 'connections' }
   | { type: 'services' }
+  /** Work handed off on a voice call ended (voice.ts): `note` is the [work_landed] text the call should say. */
+  | { type: 'voice-landed'; botId: string; callId: string; taskSeq: number; outcome: 'completed' | 'needs_input' | 'failed' | 'stopped' | 'removed'; note: string }
   | { type: 'ping' };
 
 // ---- supervised services (server/src/supervisor.ts, GET /api/services)

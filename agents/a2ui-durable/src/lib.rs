@@ -8,6 +8,7 @@ pub mod feed;
 pub mod journal;
 pub mod schema;
 pub mod server;
+pub mod telemetry;
 
 #[cfg(test)]
 mod tests;
