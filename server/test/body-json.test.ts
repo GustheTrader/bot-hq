@@ -77,6 +77,16 @@ test('creating a task with a body that is not JSON is a 400', async () => {
   }
 });
 
+test('a body sent as text or form data is judged here, not at the edge', async () => {
+  // The app's edge only inspects a JSON media type, so these reach the handler and used to be 500s.
+  for (const type of ['text/plain', 'application/x-www-form-urlencoded']) {
+    const r = await checkinsApi.request('/', { method: 'PUT', headers: { cookie, 'content-type': type }, body: 'not json' });
+    assert.equal(r.status, 400, type);
+    const t = await revoptApi.request('/tasks', { method: 'POST', headers: { cookie, 'content-type': type }, body: '{' });
+    assert.equal(t.status, 400, type);
+  }
+});
+
 test('a real task body still gets past the guard to its own validation', async () => {
   // No team, so the route answers with its own "Pick a team for this task." — proof the body was read.
   const r = await postTask(JSON.stringify({ title: 'Follow up' }));

@@ -190,7 +190,10 @@ revoptApi.get('/buildflow/jobs/:number', async (c) => {
 /** Create a task. */
 revoptApi.post('/tasks', async (c) => {
   const userId = c.get('user').id;
-  const body = await jsonObject(c);
+  const body = await jsonObject<{
+    teamId?: string; kind?: string; title?: string; detail?: string; target?: string;
+    priority?: string; status?: string; payload?: Record<string, unknown>; dueAt?: number | null;
+  }>(c);
   if (!body) return c.json({ error: 'expected a JSON object of the task' }, 400);
   if (!body.teamId || !ownTeam(userId, body.teamId)) return c.json({ error: 'Pick a team for this task.' }, 400);
   const cleaned = clean(body);

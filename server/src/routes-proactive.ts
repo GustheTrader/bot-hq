@@ -10,7 +10,7 @@ checkinsApi.use('*', requireUser);
 checkinsApi.get('/', (c) => c.json(getCheckins(c.get('user').id)));
 
 checkinsApi.put('/', async (c) => {
-  const body = await jsonObject(c);
+  const body = await jsonObject<{ enabled?: boolean; times?: string[]; timezone?: string }>(c);
   if (!body) return c.json({ error: 'expected a JSON object of the check-in settings' }, 400);
   try {
     return c.json(setCheckins(c.get('user').id, body));
