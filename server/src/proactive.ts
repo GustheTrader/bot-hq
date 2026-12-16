@@ -40,18 +40,20 @@ const MAX_TIMES = 6;
 export function setCheckins(userId: string, p: { enabled?: boolean; times?: string[]; timezone?: string }) {
   const cur = getCheckins(userId);
   const wanted = p.times ?? cur.times;
+  if (!Array.isArray(wanted)) throw new Error('Check-in times must be a list of "HH:MM" strings. Nothing was changed.');
   const bad = wanted.filter((t) => typeof t !== 'string' || !TIME_RE.test(t));
   if (bad.length) {
     const shown = bad.slice(0, 3).map((t) => JSON.stringify(t)).join(', ');
     throw new Error(`Check-in times are "HH:MM" on a 24-hour clock, e.g. 09:00 or 16:30 — not ${shown}. Nothing was changed.`);
   }
-  if (wanted.length > MAX_TIMES) {
-    throw new Error(`At most ${MAX_TIMES} check-ins a day — that would be ${wanted.length}. Nothing was changed.`);
+  // Count distinct times: seven copies of 09:00 is one check-in a day, not seven.
+  const times = [...new Set(wanted)];
+  if (times.length > MAX_TIMES) {
+    throw new Error(`At most ${MAX_TIMES} check-ins a day — that would be ${times.length}. Nothing was changed.`);
   }
-  if (wanted.length === 0 && (p.enabled ?? cur.enabled)) {
+  if (times.length === 0 && (p.enabled ?? cur.enabled)) {
     throw new Error('Check-ins need at least one time. Set times, or turn check-ins off instead. Nothing was changed.');
   }
-  const times = [...new Set(wanted)];
   const tz = p.timezone ?? cur.timezone;
   new Intl.DateTimeFormat('en-US', { timeZone: tz }); // throws on a bad zone
   db.prepare(`INSERT INTO proactivity(user_id,enabled,times,timezone,updated_at) VALUES (?,?,?,?,?)

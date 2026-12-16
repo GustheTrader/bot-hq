@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +19,11 @@ const { initProactive, getCheckins, setCheckins } = await import('../src/proacti
 
 initProactive(() => {});
 
+after(() => {
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function mkUser(): string {
   const id = newId('usr');
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, `${id}@example.com`, id, now());
@@ -27,12 +32,16 @@ function mkUser(): string {
 
 test('a time that is not HH:MM is refused, not dropped', () => {
   const u = mkUser();
+  // Save something first, so "nothing changed" means this row and not the built-in default.
+  setCheckins(u, { enabled: true, times: ['07:15'], timezone: 'Europe/London' });
   // "9:00" and "9am" are how people write a time; both used to be filtered out and saved as nothing,
   // so the bot was told the change worked and no check-in ever fired.
   for (const bad of ['9:00', '9am', '24:00', '09:60', '0900', '']) {
     assert.throws(() => setCheckins(u, { enabled: true, times: [bad], timezone: 'UTC' }), /HH:MM/, `accepted ${JSON.stringify(bad)}`);
   }
-  assert.deepEqual(getCheckins(u).times, ['09:00', '16:30'], 'the stored times are untouched after a refused call');
+  const kept = getCheckins(u);
+  assert.deepEqual(kept.times, ['07:15'], 'the saved times survive a refused call');
+  assert.equal(kept.timezone, 'Europe/London', 'and so does the saved timezone');
 });
 
 test('a good time alongside a bad one is refused too, and says which one', () => {
@@ -62,9 +71,18 @@ test('more than six times a day is refused instead of quietly cut', () => {
   assert.throws(() => setCheckins(u, { enabled: true, times: many, timezone: 'UTC' }), /At most 6 check-ins a day/);
 });
 
+test('the day is six check-ins, not six strings: repeats collapse first', () => {
+  const u = mkUser();
+  const r = setCheckins(u, { enabled: true, times: Array(9).fill('09:00'), timezone: 'UTC' });
+  assert.deepEqual(r.times, ['09:00']);
+});
+
+test('times that are not a list are refused with a sentence, not a TypeError', () => {
+  const u = mkUser();
+  assert.throws(() => setCheckins(u, { enabled: true, times: '09:00' as unknown as string[], timezone: 'UTC' }), /list of "HH:MM" strings/);
+});
+
 test('a timezone that is not a zone still throws, so the bot can ask for the right one', () => {
   const u = mkUser();
   assert.throws(() => setCheckins(u, { enabled: true, times: ['09:00'], timezone: 'Mars/Olympus' }));
 });
-
-fs.rmSync(dir, { recursive: true, force: true });
