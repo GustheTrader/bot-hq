@@ -2,7 +2,7 @@ import { Composio } from '@composio/core';
 import { OpenAIResponsesProvider } from '@composio/openai';
 import { db } from './db.js';
 import { env } from './env.js';
-import { makeFailurePause } from './lib/failure-pause.js';
+import { makeFailurePause, type FailurePause } from './lib/failure-pause.js';
 import type { Toolkit } from './types.js';
 
 /** Without COMPOSIO_API_KEY (allowed only with DATA_DIR set) connectors, Google sign-in and triggers are off. */
@@ -111,19 +111,23 @@ export async function startConnect(userId: string, toolkit: string, callbackUrl:
 }
 
 /** OpenAI-Responses-format function tools for this user's Composio session (meta tools). */
-export async function composioTools(userId: string): Promise<any[]> {
+export async function composioTools(
+  userId: string,
+  deps: { session?: (id: string) => Promise<any>; pause?: FailurePause } = {},
+): Promise<any[]> {
   if (!env.composioKey) return [];
+  const pause = deps.pause ?? toolsPause;
   // A revoked key answers 401 for every call, and the tool list is rebuilt on every tools/list the agents ask
   // for, so without this each of those pays a round trip and writes the same warning: the live server's stderr
   // log held 21 identical "tools unavailable 401 InvalidAPIKey" lines.
-  if (toolsPause.blocked(userId)) return [];
+  if (pause.blocked(userId)) return [];
   try {
-    const session = await sessionFor(userId);
+    const session = await (deps.session ?? sessionFor)(userId);
     const tools = await session.tools();
-    toolsPause.ok(userId);
+    pause.ok(userId);
     return Array.isArray(tools) ? tools : [];
   } catch (e) {
-    toolsPause.failed(userId);
+    pause.failed(userId);
     console.warn('[composio] tools unavailable', (e as Error).message);
     return [];
   }
