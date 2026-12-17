@@ -101,7 +101,10 @@ a { color: inherit; }
 .portrait-collections { display: grid; gap: 16px; width: 100%; min-width: 0; }
 .portrait-collection { border: 0; padding: 0; margin: 0; min-width: 0; }
 .portrait-collection legend { padding: 0 0 8px; font-size: 12px; color: var(--color-text-secondary); }
-.portrait-picker__presets { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Shelves of twelve: two even rows of six. */
+.portrait-picker__presets { display: grid; grid-template-columns: repeat(6, max-content); gap: 8px; }
+.portrait-picker__presets .portrait-maker-tile { display: grid; place-items: center; width: 54px; height: 54px; border: 1px dashed var(--color-border-secondary, #ffffff40); color: var(--color-text-secondary); }
+.portrait-picker__presets .portrait-maker-tile:hover:not(:disabled) { border-color: #7faaff; color: var(--color-text-primary); }
 .portrait-picker__presets button { padding: 2px; border: 1px solid transparent; background: transparent; border-radius: 12px; cursor: pointer; }
 .portrait-picker__presets button[aria-pressed="true"] { border-color: #7faaff; }
 .portrait-picker__presets :is(img, .portrait-tile) { display: block; border-radius: 9px; }

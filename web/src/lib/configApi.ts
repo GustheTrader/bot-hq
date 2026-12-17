@@ -1,4 +1,4 @@
-import type { BackupParts, BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Project, ProjectSkill, Routine, Skill, Subscription, Task, Toolkit, WaitingItem } from '@shared/types';
+import type { BackupParts, BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Persona, Project, ProjectSkill, Routine, SavedAvatar, Skill, Subscription, Task, Toolkit, WaitingItem } from '@shared/types';
 import { ApiError } from './api';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -81,7 +81,10 @@ export interface KeyProviderRow { id: string; name: string; keyUrl: string; note
 export interface MyKeys { computer: boolean; manage: boolean; deepseek?: boolean; keys: KeyProviderRow[] }
 export interface KeyList { providers: KeyProviderRow[]; manage?: boolean; failed?: number }
 
-export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode'>>;
+export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode' | 'voice' | 'voiceSpeed' | 'voiceLanguage'>>;
+
+/** The fields of a persona that can be sent when making or changing one. */
+export type PersonaInput = Partial<Pick<Persona, 'name' | 'label' | 'description' | 'instructions' | 'avatarImage' | 'voice' | 'voiceSpeed' | 'voiceLanguage'>>;
 
 /** 9Router (Settings > Models). Mirrors server/src/ninerouter.ts; never carries a key back. */
 export interface RouterProviderDef { id: string; name: string; group: 'google' | 'free' | 'paid'; note: string; keyUrl: string; extra?: { field: 'accountId'; label: string } }
@@ -142,6 +145,16 @@ export const configApi = {
   addTeamMember: (email: string) => req<{ member: { id: string; name: string }; botsMoved: number }>('POST', '/team-members', { email }),
   removeTeamMember: (id: string) => req<{ ok: true }>('DELETE', `/team-members/${id}`),
   updateBot: (botId: string, p: BotPatch) => req<{ bot: Bot }>('PATCH', `/bots/${botId}`, p),
+  /** Settings → Avatars: the workspace's own avatars, and whether drawing from a prompt is set up. */
+  avatars: () => req<{ avatars: SavedAvatar[]; generate: { available: boolean; styles: string[] } }>('GET', '/avatars'),
+  saveAvatar: (name: string, image: string) => req<{ avatar: SavedAvatar }>('POST', '/avatars', { name, image }),
+  deleteAvatar: (id: string) => req<{ ok: true }>('DELETE', `/avatars/${id}`),
+  generateAvatar: (prompt: string, style?: string) => req<{ image: string }>('POST', '/avatars/generate', { prompt, style }),
+  /** Settings → Personas. Applying one is updateBot with its fields. */
+  personas: () => req<{ personas: Persona[] }>('GET', '/personas'),
+  createPersona: (p: PersonaInput) => req<{ persona: Persona }>('POST', '/personas', p),
+  updatePersona: (id: string, p: PersonaInput) => req<{ persona: Persona }>('PATCH', `/personas/${id}`, p),
+  deletePersona: (id: string) => req<{ ok: true }>('DELETE', `/personas/${id}`),
   deleteBot: (botId: string) => req<{ ok: true }>('DELETE', `/bots/${botId}`),
   makePrimary: (botId: string) => req<{ ok: true }>('POST', `/bots/${botId}/primary`),
   fresh: (botId: string) => req<{ ok: true }>('POST', `/bots/${botId}/fresh`),

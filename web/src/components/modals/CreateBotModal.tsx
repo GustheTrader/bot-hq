@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AvatarColor, Bot } from '@shared/types';
 import { portraitPreset } from '@shared/portraits';
 import { BotAvatarFor, PortraitPresets } from '../../avatar/BotAvatar';
+import { useMyAvatars } from '../../avatar/myAvatars';
 import { api, type PublicTemplate } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
 import { COLOR_ORDER, palette } from '../../lib/colors';
@@ -46,6 +47,7 @@ function GitHubStep({ gh, onChange }: { gh: GitHubAccount | null | 'loading'; on
 const COLOR_ROWS = [COLOR_ORDER.slice(0, 6), COLOR_ORDER.slice(6)];
 
 export function CreateBotModal() {
+  const myAvatars = useMyAvatars();
   const setModal = useStore((s) => s.setModal);
   const peerCount = useStore((s) => s.bots.filter((bot) => bot.kind !== 'team' && !bot.isPrimary).length);
   const [name, setName] = useState('');
@@ -198,7 +200,7 @@ export function CreateBotModal() {
               ))}
             </div>
           )}
-          <PortraitPresets value={avatarImage} onSelect={setAvatarImage} />
+          <PortraitPresets value={avatarImage} mine={myAvatars} onSelect={setAvatarImage} />
           <div className="swatches" role="radiogroup" aria-label="Accent color">
             {COLOR_ROWS.map((row, i) => (
               <div key={i} className="swatches__row">

@@ -15,6 +15,8 @@ import { ConfirmButton } from './ui';
 import { WikiSection } from './WikiSection';
 import { ModelsSection } from './ModelsSection';
 import { SkillsSection } from './SkillsSection';
+import { AvatarsSection } from './AvatarsSection';
+import { PersonasSection } from './PersonasSection';
 import { BackupsSection } from './BackupsSection';
 import { GrokPanelSection } from './GrokPanelSection';
 import { AuditSection } from './AuditSection';
@@ -27,6 +29,8 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'subscriptions', label: 'Subscriptions' },
   { id: 'models', label: 'Models' },
   { id: 'skills', label: 'Skills' },
+  { id: 'avatars', label: 'Avatars' },
+  { id: 'personas', label: 'Personas' },
   { id: 'wiki', label: 'Wiki' },
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
@@ -67,6 +71,8 @@ export function AppSettings() {
           {section === 'subscriptions' && <SubscriptionsSection />}
           {section === 'models' && <ModelsSection />}
           {section === 'skills' && <SkillsSection initialBotId={skillsBotId} />}
+          {section === 'avatars' && <AvatarsSection />}
+          {section === 'personas' && <PersonasSection />}
           {section === 'wiki' && <WikiSection />}
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}

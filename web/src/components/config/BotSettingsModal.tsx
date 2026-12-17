@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AvatarColor, AvatarShape, Bot, Memory, Routine, Skill } from '@shared/types';
 import { BotAvatar, BotAvatarFor, PICKER_SHAPES, PortraitPresets } from '../../avatar/BotAvatar';
+import { useMyAvatars } from '../../avatar/myAvatars';
 import { COLOR_ORDER, botVars, palette } from '../../lib/colors';
 import { configApi, type BotSettingsBundle } from '../../lib/configApi';
 import { useConfigUI, useVersion, type BotSettingsTab } from '../../configStore';
@@ -114,6 +115,7 @@ async function importPortrait(file: File) {
 
 function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(bot));
+  const mine = useMyAvatars();
   const [picker, setPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -165,7 +167,9 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {picker && (bot.kind === 'team'
           ? <LookPicker shape={draft.avatarShape} color={draft.avatarColor} onShape={(s) => put('avatarShape', s)} onColor={(c) => put('avatarColor', c)} />
           : <div className="portrait-picker">
-              <PortraitPresets value={draft.avatarImage} disabled={importing || saving} onSelect={(value) => put('avatarImage', value)} />
+              <PortraitPresets value={draft.avatarImage} disabled={importing || saving} mine={mine} onSelect={(value) => put('avatarImage', value)}
+                // Making one opens Settings → Avatars; offered only with nothing unsaved here, so no edit is lost.
+                onMake={dirty ? undefined : () => { useConfigUI.getState().closeBotSettings(); useConfigUI.getState().openAppSettings('avatars'); }} />
               <label htmlFor="cfg-avatar">Import bot image</label>
               <input id="cfg-avatar" type="file" accept="image/jpeg,image/png,image/webp" disabled={importing || saving} onChange={(event) => {
                 const file = event.currentTarget.files?.[0];

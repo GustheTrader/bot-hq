@@ -513,3 +513,16 @@ export interface ServiceStatus {
 
 /** GET /api/services. `now` is the server's clock, so uptimes and countdowns do not depend on the browser's. */
 export interface ServicesView { enabled: boolean; error: string | null; services: ServiceStatus[]; events: ServiceEvent[]; now?: number }
+
+/** Settings → Personas: a saved look, personality and voice that can be applied to any bot (routes-avatars.ts). */
+export interface Persona {
+  id: string; name: string; label: string; description: string; instructions: string;
+  /** A portrait preset (`preset:<n>`) or a JPEG data URL; null keeps the bot's own. */
+  avatarImage: string | null;
+  /** Voice chat settings; null keeps the bot's own. */
+  voice: string | null; voiceSpeed: number | null; voiceLanguage: string | null;
+  createdAt: number; updatedAt: number;
+}
+
+/** Settings → Avatars: one the person made (from a prompt or a photo); `image` is a 384×384 JPEG data URL. */
+export interface SavedAvatar { id: string; name: string; image: string }
