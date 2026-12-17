@@ -1,4 +1,5 @@
 import { db, now } from './db.js';
+import { dueSlot } from './lib/checkin-slots.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -20,6 +21,7 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
   )`);
   enqueueFn = enqueue;
   setInterval(tick, 60_000).unref();
+  tick(); // a check-in whose time passed while Bot HQ was stopped is due now, not in a minute
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
 }
 
@@ -50,14 +52,26 @@ function localParts(tz: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
 }
 
+/** How late a tick may be and still fire: one minute of ticking plus a late loop. */
+const SLOT_WINDOW_MIN = 5;
+/**
+ * How late the first tick after Bot HQ starts may be. The ticker only runs while the process does, so a 09:00
+ * check-in was lost for the whole day whenever the computer was asleep at 09:00 — common for an app on a laptop.
+ * Two hours of catch-up, once per slot per day, is enough to cover a night's sleep without paging a stale check-in.
+ */
+const CATCH_UP_MIN = 120;
+let firstTick = true;
+
 function tick() {
   if (!enqueueFn) return;
+  const window = firstTick ? CATCH_UP_MIN : SLOT_WINDOW_MIN;
+  firstTick = false;
   const rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
   for (const r of rows) {
     try {
       const { date, hm } = localParts(r.timezone);
       const times: string[] = JSON.parse(r.times);
-      const slot = times.find((t) => minutesBetween(t, hm) >= 0 && minutesBetween(t, hm) < 5);
+      const slot = dueSlot(times, hm, window);
       if (!slot) continue;
       const key = `${date} ${slot}`;
       if (r.last_fired === key) continue;
@@ -68,12 +82,6 @@ function tick() {
     }
   }
 }
-
-const minutesBetween = (from: string, to: string) => {
-  const [fh, fm] = from.split(':').map(Number);
-  const [th, tm] = to.split(':').map(Number);
-  return th * 60 + tm - (fh * 60 + fm);
-};
 
 export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
