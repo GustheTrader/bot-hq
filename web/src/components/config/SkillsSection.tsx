@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, LibrarySkill } from '@shared/types';
 import { configApi } from '../../lib/configApi';
+import { categoryOf, groupSkills, skillCategory, type SkillCategoryKey } from '../../lib/skillCategories';
 import { sourceLabel, sourceOptions } from '../../lib/skillSources';
 import { useStore } from '../../store';
 import { Switch } from './ui';
@@ -72,12 +73,22 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
 
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SourceFilter>('all');
-  const shown = useMemo(() => {
+  const [cat, setCat] = useState<'all' | SkillCategoryKey>('all');
+  // Search and source narrow the library; the groups (and their counts on the chips) are made from what is left,
+  // sorted by name so the same skill from two sources sits side by side.
+  const groups = useMemo(() => {
     if (!library) return [];
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return library.filter((s) => (source === 'all' || s.source === source)
-      && words.every((w) => `${s.name} ${s.description} ${s.category} ${s.id}`.toLowerCase().includes(w)));
+    const shown = library.filter((s) => (source === 'all' || s.source === source)
+      && words.every((w) => `${s.name} ${s.description} ${s.category} ${s.id} ${skillCategory(categoryOf(s)).title}`.toLowerCase().includes(w)));
+    shown.sort((a, b) => a.name.localeCompare(b.name) || sourceLabel(a).localeCompare(sourceLabel(b)));
+    return groupSkills(shown);
   }, [library, query, source]);
+  // A picked category the search or source leaves empty would hide every match (and its own chip), so all groups show
+  // until the search lets it match again.
+  const pickedCat = cat !== 'all' && groups.some((g) => g.category.key === cat) ? cat : 'all';
+  const shownGroups = pickedCat === 'all' ? groups : groups.filter((g) => g.category.key === pickedCat);
+  const shownCount = groups.reduce((n, g) => n + g.skills.length, 0);
 
   const on = new Set(active ?? []);
   // Until the library loads, a skill is only its id: no source or description is claimed for it.
@@ -126,7 +137,7 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
           <div className="cfg-section__label">On for {bot.name}</div>
           <div className="cfg-card">
             {onSkills.map((s) => (
-              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} unknown={(s as { unknown?: boolean }).unknown} on busy={busy.has(s.id)} onToggle={(v) => toggle(s.id, v)} />
+              <SkillRow key={s.id} skill={s} missing={(s as { missing?: boolean }).missing} unknown={(s as { unknown?: boolean }).unknown} on showCategory busy={busy.has(s.id)} onToggle={(v) => toggle(s.id, v)} />
             ))}
           </div>
         </section>
@@ -141,25 +152,50 @@ export function SkillsSection({ initialBotId }: { initialBotId?: string | null }
             {sources.map((o) => <option key={o.key} value={o.key}>{o.label}{o.count ? ` (${o.count})` : ''}</option>)}
           </select>
         </div>
-        <div className="cfg-card">
-          {libError ? (
-            <div className="cfg-empty cfg-empty--flat">{libError}</div>
-          ) : !library ? (
-            <div className="cfg-empty cfg-empty--flat">Loading…</div>
-          ) : shown.length === 0 ? (
+        {groups.length > 0 && (
+          <div className="skills-cats" role="group" aria-label="Category">
+            <button type="button" className={`skills-cat${pickedCat === 'all' ? ' is-on' : ''}`} aria-pressed={pickedCat === 'all'} onClick={() => setCat('all')}>
+              All <span className="skills-cat__n">{shownCount}</span>
+            </button>
+            {groups.map((g) => (
+              <button key={g.category.key} type="button" className={`skills-cat${pickedCat === g.category.key ? ' is-on' : ''}`} aria-pressed={pickedCat === g.category.key}
+                title={g.category.subtitle} onClick={() => setCat(pickedCat === g.category.key ? 'all' : g.category.key)}>
+                {g.category.title} <span className="skills-cat__n">{g.skills.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {libError ? (
+          <div className="cfg-card"><div className="cfg-empty cfg-empty--flat">{libError}</div></div>
+        ) : !library ? (
+          <div className="cfg-card"><div className="cfg-empty cfg-empty--flat">Loading…</div></div>
+        ) : shownGroups.length === 0 ? (
+          <div className="cfg-card">
             <div className="cfg-empty cfg-empty--flat">{library.length ? 'No skill matches.' : 'No skills on the computer yet.'}</div>
-          ) : (
-            shown.map((s) => (
-              <SkillRow key={s.id} skill={s} on={on.has(s.id)} busy={busy.has(s.id)} disabled={!bot || !active || (!on.has(s.id) && active.length >= max)} onToggle={(v) => toggle(s.id, v)} />
-            ))
-          )}
-        </div>
+          </div>
+        ) : (
+          shownGroups.map((g) => (
+            <div key={g.category.key} className="skills-group">
+              <div className="skills-group__head">
+                <h3 className="skills-group__title">{g.category.title}</h3>
+                <span className="skills-group__count">{g.skills.length}</span>
+              </div>
+              <p className="skills-group__sub">{g.category.subtitle}</p>
+              <div className="cfg-card">
+                {g.skills.map((s) => (
+                  <SkillRow key={s.id} skill={s} on={on.has(s.id)} busy={busy.has(s.id)} disabled={!bot || !active || (!on.has(s.id) && active.length >= max)} onToggle={(v) => toggle(s.id, v)} />
+                ))}
+              </div>
+            </div>
+          ))
+        )}
       </section>
     </>
   );
 }
 
-function SkillRow({ skill, on, busy, disabled, missing, unknown, onToggle }: { skill: LibrarySkill; on: boolean; busy?: boolean; disabled?: boolean; missing?: boolean; unknown?: boolean; onToggle: (v: boolean) => void }) {
+/** `showCategory`: in a list that is not grouped by category, say the skill's category after its source. */
+function SkillRow({ skill, on, busy, disabled, missing, unknown, showCategory, onToggle }: { skill: LibrarySkill; on: boolean; busy?: boolean; disabled?: boolean; missing?: boolean; unknown?: boolean; showCategory?: boolean; onToggle: (v: boolean) => void }) {
   return (
     <div className="cfg-row">
       <div className="cfg-row__text">
@@ -167,7 +203,7 @@ function SkillRow({ skill, on, busy, disabled, missing, unknown, onToggle }: { s
         <div className="cfg-row__sub skills-desc" title={skill.description || undefined}>
           {missing ? 'No longer on the computer. Turn it off to remove it.' : unknown ? 'Details show once the library loads.' : skill.description || 'No description.'}
         </div>
-        {!missing && !unknown && <div className="skills-meta">{sourceLabel(skill)}{skill.category ? ` · ${skill.category}` : ''}</div>}
+        {!missing && !unknown && <div className="skills-meta">{sourceLabel(skill)}{showCategory ? ` · ${skillCategory(categoryOf(skill)).title}` : ''}</div>}
       </div>
       <Switch on={on} onChange={onToggle} disabled={busy || disabled} label={`${on ? 'Turn off' : 'Turn on'} ${skill.name}`} />
     </div>
