@@ -1,5 +1,5 @@
-import type { AvatarColor, AvatarShape, Bot } from '@shared/types';
-import { isPortraitPreset, PORTRAIT_GROUPS, PORTRAITS } from '@shared/portraits';
+import type { AvatarColor, AvatarShape, Bot, SavedAvatar } from '@shared/types';
+import { isPortraitPreset, PORTRAIT_GROUPS, PORTRAIT_SHELVES, PORTRAITS } from '@shared/portraits';
 import { palette } from '../lib/colors';
 import { Icon } from '../components/Icon';
 import { useStore } from '../store';
@@ -102,22 +102,42 @@ export function BotAvatarFor({ bot, size, star, className }: { bot: PortraitBot;
   );
 }
 
-export function PortraitPresets({ value, disabled, onSelect }: { value?: string | null; disabled?: boolean; onSelect: (value: string) => void }) {
+
+/**
+ * The portrait picker: shelves of twelve (PORTRAIT_SHELVES), then the person's own avatars if any.
+ * `onMake` adds the "make your own" tile as the Originals shelf's twelfth place; without it that shelf shows eleven.
+ */
+export function PortraitPresets({ value, disabled, onSelect, onMake, mine }: {
+  value?: string | null; disabled?: boolean; onSelect: (value: string) => void; onMake?: () => void; mine?: SavedAvatar[];
+}) {
   return <div className="portrait-collections">
-    {PORTRAIT_GROUPS.map((group, groupIndex) => {
-      const offset = PORTRAIT_GROUPS.slice(0, groupIndex).reduce((sum, entry) => sum + entry.names.length, 0);
-      return <fieldset key={group.name} className="portrait-collection">
-        <legend>{group.name}</legend>
+    {mine && mine.length > 0 && <fieldset className="portrait-collection">
+      <legend>My avatars</legend>
+      <div className="portrait-picker__presets">
+        {mine.map((a) => (
+          <button key={a.id} type="button" aria-label={a.name} title={a.name} aria-pressed={value === a.image} disabled={disabled} onClick={() => onSelect(a.image)}>
+            <img src={a.image} alt={a.name} width={48} height={48} draggable={false} />
+          </button>
+        ))}
+      </div>
+    </fieldset>}
+    {PORTRAIT_SHELVES.map((shelf) => (
+      <fieldset key={shelf.name} className="portrait-collection">
+        <legend>{shelf.name}</legend>
         <div className="portrait-picker__presets">
-          {group.names.map((name, index) => {
-            const id = offset + index;
+          {shelf.slots.map((id) => {
             const option = `preset:${id}`;
-            return <button key={name} type="button" aria-label={name} title={name} aria-pressed={value === option} disabled={disabled} onClick={() => onSelect(option)}>
-              <PresetPortrait index={id} size={48} name={name} />
+            return <button key={id} type="button" aria-label={PORTRAITS[id]} title={PORTRAITS[id]} aria-pressed={value === option} disabled={disabled} onClick={() => onSelect(option)}>
+              <PresetPortrait index={id} size={48} name={PORTRAITS[id]} />
             </button>;
           })}
+          {shelf.maker && onMake && (
+            <button type="button" className="portrait-maker-tile" aria-label="Make your own avatar" title="Make your own avatar" disabled={disabled} onClick={onMake}>
+              <Icon name="plus" size={18} opacity={0.8} />
+            </button>
+          )}
         </div>
-      </fieldset>;
-    })}
+      </fieldset>
+    ))}
   </div>;
 }

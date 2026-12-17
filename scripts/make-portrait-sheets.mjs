@@ -3,6 +3,7 @@
  * Draws the vector portrait sheets in web/public/portraits:
  *   construction-robots.svg: 12 robots for construction, service and build businesses
  *   tron-betting.svg:        12 neon "light-suit" figures for sports betting
+ *   cosmic-5d.svg:           12 cosmic beings in deep space (the 5th Dimension set)
  *
  * Each sheet is a 4×3 grid of 300×300 tiles, read by BotAvatar.tsx the same way as the PNG sheets (the tile order
  * matches the names in shared/portraits.ts). Run `node scripts/make-portrait-sheets.mjs` after changing a design.
@@ -250,6 +251,108 @@ const TRON = [
 ];
 
 // ---------------------------------------------------------------------------------------------------------------
+// 5th Dimension: cosmic beings in deep space
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A small seeded random, so the starfields are the same on every run. */
+function seeded(seed) {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => ((s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) >>> 0) / 4294967296);
+}
+
+/** Deep space: a glow at the centre, two nebula clouds, stars, and sometimes a planet. */
+function space(i, p) {
+  const r = seeded(i + 11);
+  const stars = Array.from({ length: 46 }, () => {
+    const x = (r() * 300).toFixed(1), y = (r() * 300).toFixed(1), big = r() > 0.88;
+    return `<circle cx="${x}" cy="${y}" r="${big ? 1.7 : (0.5 + r() * 0.8).toFixed(2)}" fill="#fff" opacity="${(0.35 + r() * 0.6).toFixed(2)}"${big ? ' filter="url(#glow)"' : ''}/>`;
+  }).join('');
+  const planet = p.planet ? (() => {
+    const { x, y, rr, col, ring } = p.planet;
+    return `<circle cx="${x}" cy="${y}" r="${rr}" fill="${col}" opacity="0.9"/><circle cx="${x - rr * 0.35}" cy="${y - rr * 0.35}" r="${rr * 0.8}" fill="#fff" opacity="0.12"/>`
+      + (ring ? `<ellipse cx="${x}" cy="${y}" rx="${rr * 1.9}" ry="${rr * 0.45}" fill="none" stroke="${col}" stroke-width="2" opacity="0.7" transform="rotate(-18 ${x} ${y})"/>` : '');
+  })() : '';
+  return `<rect width="300" height="300" fill="url(#cbg${i})"/>
+<ellipse cx="${p.cloud?.[0] ?? 80}" cy="${p.cloud?.[1] ?? 90}" rx="120" ry="60" fill="${p.n1}" opacity="0.32" filter="url(#soft)" transform="rotate(-24 150 150)"/>
+<ellipse cx="230" cy="190" rx="110" ry="50" fill="${p.n2}" opacity="0.26" filter="url(#soft)" transform="rotate(20 150 150)"/>
+${stars}${planet}`;
+}
+
+/** Sigils, glowing, drawn around (0,0) at roughly 40px. */
+const SIGILS = {
+  compass: (c) => `<path d="M0 -22 L5 -5 L22 0 L5 5 L0 22 L-5 5 L-22 0 L-5 -5 Z" fill="${c}"/><circle r="26" fill="none" stroke="${c}" stroke-width="1.6" opacity="0.7"/>`,
+  eye: (c) => `<path d="M-24 0 Q0 -20 24 0 Q0 20 -24 0 Z" fill="none" stroke="${c}" stroke-width="3"/><circle r="8" fill="${c}"/><circle r="3" fill="#02030a"/>${[-14, 0, 14].map((x) => `<path d="M${x} -16 L${x * 1.25} -24" stroke="${c}" stroke-width="2"/>`).join('')}`,
+  voidring: (c) => `<circle r="20" fill="#000" stroke="${c}" stroke-width="3.5"/><ellipse rx="30" ry="8" fill="none" stroke="${c}" stroke-width="2" transform="rotate(-20)"/><circle r="9" fill="#000" stroke="${c}" stroke-width="1" opacity="0.8"/>`,
+  aurora: (c) => `<path d="M-24 8 Q-12 -12 0 4 Q12 20 24 -2" stroke="${c}" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M-24 -4 Q-12 -22 0 -8 Q12 6 24 -14" stroke="${c}" stroke-width="2" fill="none" opacity="0.7"/><path d="M-22 18 Q-10 4 2 14 Q14 24 24 12" stroke="${c}" stroke-width="2" fill="none" opacity="0.5"/>`,
+  quasar: (c) => `<circle r="7" fill="${c}"/><ellipse rx="20" ry="6" fill="none" stroke="${c}" stroke-width="2.5"/><path d="M0 -8 L-3 -26 L0 -30 L3 -26 Z M0 8 L-3 26 L0 30 L3 26 Z" fill="${c}"/>`,
+  crescent: (c) => `<path d="M8 -20 A21 21 0 1 0 8 20 A16 16 0 1 1 8 -20 Z" fill="${c}"/><circle cx="16" cy="-10" r="2" fill="${c}"/><circle cx="20" cy="4" r="1.5" fill="${c}"/>`,
+  sun: (c) => `<circle r="11" fill="${c}"/>${Array.from({ length: 12 }, (_, k) => `<path d="M0 -16 L0 -${k % 2 ? 22 : 27}" stroke="${c}" stroke-width="3" stroke-linecap="round" transform="rotate(${k * 30})"/>`).join('')}`,
+  comet: (c) => `<circle cx="12" cy="-12" r="7" fill="${c}"/><path d="M7 -7 L-22 22 M10 -4 L-14 24 M4 -10 L-24 14" stroke="${c}" stroke-width="2.6" stroke-linecap="round" opacity="0.8"/>`,
+  spiral: (c) => `<circle r="4" fill="${c}"/>${[0, 120, 240].map((a) => `<path d="M0 0 Q14 -4 18 8 Q20 20 6 24" stroke="${c}" stroke-width="2.6" fill="none" stroke-linecap="round" transform="rotate(${a})"/>`).join('')}`,
+  lotus: (c) => `<path d="M0 16 Q-8 0 0 -20 Q8 0 0 16 Z M0 16 Q-20 8 -22 -8 Q-8 -4 0 16 Z M0 16 Q20 8 22 -8 Q8 -4 0 16 Z" fill="none" stroke="${c}" stroke-width="2.4"/><path d="M-24 20 H24" stroke="${c}" stroke-width="2.4"/><circle cy="-28" r="3" fill="${c}"/>`,
+  hexshield: (c) => `<path d="M0 -24 L21 -12 V12 L0 24 L-21 12 V-12 Z" fill="none" stroke="${c}" stroke-width="3"/><path d="M0 -12 L10 -6 V6 L0 12 L-10 6 V-6 Z" fill="${c}" opacity="0.85"/>`,
+  tesseract: (c) => `<rect x="-20" y="-20" width="40" height="40" fill="none" stroke="${c}" stroke-width="2.6"/><rect x="-9" y="-9" width="18" height="18" fill="none" stroke="${c}" stroke-width="2.2"/><path d="M-20 -20 L-9 -9 M20 -20 L9 -9 M20 20 L9 9 M-20 20 L-9 9" stroke="${c}" stroke-width="2"/>`,
+};
+
+/** Heads, around a centre near (150, 140). `c` is the glow, `i` keeps gradient ids per tile. */
+const HEADS = {
+  hood: (c, i) => `<path d="M90 216 Q80 118 150 72 Q220 118 210 216 Q182 194 150 194 Q118 194 90 216 Z" fill="url(#crobe${i})" stroke="${c}" stroke-width="2.5" filter="url(#glow)"/>
+<ellipse cx="150" cy="150" rx="34" ry="44" fill="#02030a"/>
+<ellipse cx="136" cy="148" rx="7" ry="3.6" fill="${c}" filter="url(#glow)"/><ellipse cx="164" cy="148" rx="7" ry="3.6" fill="${c}" filter="url(#glow)"/>`,
+  helm: (c, i) => `<rect x="118" y="188" width="64" height="18" rx="6" fill="#0b1020" stroke="${c}" stroke-width="2"/>
+<circle cx="150" cy="138" r="60" fill="url(#cglass${i})" stroke="${c}" stroke-width="3" filter="url(#glow)"/>
+<ellipse cx="150" cy="142" rx="42" ry="32" fill="#02030a" stroke="${c}" stroke-width="1.5"/>
+${[[132, 132], [158, 150], [170, 128], [140, 156], [150, 124]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.4" fill="#fff" opacity="0.85"/>`).join('')}
+<path d="M118 126 Q128 110 148 108" stroke="#fff" stroke-width="4" opacity="0.4" fill="none" stroke-linecap="round"/>
+<path d="M150 78 V60" stroke="${c}" stroke-width="2.5"/><circle cx="150" cy="58" r="4" fill="${c}" filter="url(#glow)"/>`,
+  crown: (c, i) => `<circle cx="150" cy="138" r="72" fill="none" stroke="${c}" stroke-width="2" opacity="0.55" stroke-dasharray="3 7" filter="url(#glow)"/>
+<circle cx="150" cy="138" r="62" fill="none" stroke="${c}" stroke-width="3" opacity="0.8" filter="url(#glow)"/>
+<ellipse cx="150" cy="146" rx="38" ry="48" fill="url(#cface${i})" stroke="${c}" stroke-width="2"/>
+<path d="M128 146 Q136 140 144 146 M156 146 Q164 140 172 146" stroke="${c}" stroke-width="3" fill="none" stroke-linecap="round" filter="url(#glow)"/>
+<path d="M118 104 L128 84 L138 100 L150 76 L162 100 L172 84 L182 104 Z" fill="${c}" opacity="0.9" filter="url(#glow)"/>`,
+  mask: (c, i) => `<ellipse cx="150" cy="140" rx="46" ry="58" fill="#0b0d1a" stroke="${c}" stroke-width="2.5" filter="url(#glow)"/>
+<path d="M114 128 Q150 112 186 128 Q184 176 150 194 Q116 176 114 128 Z" fill="url(#cface${i})"/>
+<path d="M124 140 Q134 130 146 142 Q134 148 124 140 Z M176 140 Q166 130 154 142 Q166 148 176 140 Z" fill="#fff" filter="url(#glow)"/>
+<path d="M150 98 V112" stroke="${c}" stroke-width="3" filter="url(#glow)"/>`,
+  orb: (c, i) => `<circle cx="150" cy="136" r="52" fill="url(#cglass${i})" stroke="${c}" stroke-width="2.5" filter="url(#glow)"/>
+<path d="M104 122 Q150 112 196 128 M100 146 Q150 136 200 150" stroke="${c}" stroke-width="1.6" fill="none" opacity="0.5"/>
+<ellipse cx="150" cy="136" rx="92" ry="18" fill="none" stroke="${c}" stroke-width="3" transform="rotate(-14 150 136)" filter="url(#glow)"/>
+<circle cx="136" cy="140" r="5" fill="#fff" filter="url(#glow)"/><circle cx="164" cy="140" r="5" fill="#fff" filter="url(#glow)"/>`,
+};
+
+function cosmic(i, p) {
+  const { c } = p;
+  const defs = [
+    `<radialGradient id="cbg${i}" cx="0.5" cy="0.45" r="0.8"><stop offset="0" stop-color="${p.bg}"/><stop offset="1" stop-color="#010108"/></radialGradient>`,
+    lin(`crobe${i}`, p.robe ?? '#1a1440', '#04030c', 0, 1),
+    rad(`cglass${i}`, p.glass ?? '#3b2a7a', '#080614'),
+    lin(`cface${i}`, p.face ?? '#2a2160', '#0a0818', 0, 1),
+  ].join('\n');
+  const tile = `${space(i, p)}
+<path d="M34 300 Q42 226 104 208 Q150 198 196 208 Q258 226 266 300 Z" fill="url(#crobe${i})" stroke="${c}" stroke-width="2.5" filter="url(#glow)"/>
+<path d="M118 206 L150 250 L182 206 M74 300 Q82 252 116 232 M226 300 Q218 252 184 232" stroke="${c}" stroke-width="2.2" fill="none" opacity="0.85" filter="url(#glow)"/>
+<g transform="translate(150 272)"><circle r="23" fill="#02030a" stroke="${c}" stroke-width="2"/><g transform="scale(0.74)" filter="url(#glow)">${SIGILS[p.sigil](c)}</g></g>
+${HEADS[p.head](c, i)}
+<g transform="translate(248 58) scale(0.9)" filter="url(#glow)" opacity="0.95">${SIGILS[p.sigil](c)}</g>`;
+  return { defs, tile };
+}
+
+const COSMIC = [
+  { name: 'Star Navigator', head: 'helm', sigil: 'compass', c: '#7dd3fc', n1: '#1d4ed8', n2: '#7c3aed', bg: '#0b1a44', glass: '#1e3a8a' },
+  { name: 'Nebula Oracle', head: 'hood', sigil: 'eye', c: '#f0abfc', n1: '#db2777', n2: '#7c3aed', bg: '#2a0b3d', robe: '#3b0f4f' },
+  { name: 'Void Walker', head: 'mask', sigil: 'voidring', c: '#a78bfa', n1: '#312e81', n2: '#111827', bg: '#0a0618', face: '#120c2a' },
+  { name: 'Aurora Sage', head: 'crown', sigil: 'aurora', c: '#6ee7b7', n1: '#059669', n2: '#0ea5e9', bg: '#03241f', face: '#0b3b37', planet: { x: 52, y: 58, rr: 16, col: '#34d399' } },
+  { name: 'Quasar Pilot', head: 'helm', sigil: 'quasar', c: '#fde047', n1: '#ca8a04', n2: '#4338ca', bg: '#1c1708', glass: '#3f3a12' },
+  { name: 'Lunar Keeper', head: 'hood', sigil: 'crescent', c: '#e2e8f0', n1: '#475569', n2: '#1e3a8a', bg: '#0f172a', robe: '#1e293b', planet: { x: 54, y: 62, rr: 22, col: '#cbd5e1' } },
+  { name: 'Solar Envoy', head: 'crown', sigil: 'sun', c: '#fb923c', n1: '#ea580c', n2: '#be123c', bg: '#2a0f05', face: '#4a1d0b' },
+  { name: 'Comet Scout', head: 'helm', sigil: 'comet', c: '#22d3ee', n1: '#0891b2', n2: '#4f46e5', bg: '#04202b', glass: '#0e4a5c' },
+  { name: 'Galaxy Weaver', head: 'orb', sigil: 'spiral', c: '#c084fc', n1: '#9333ea', n2: '#2563eb', bg: '#1d0b3a', glass: '#6d28d9' },
+  { name: 'Astral Monk', head: 'hood', sigil: 'lotus', c: '#fcd34d', n1: '#b45309', n2: '#7c3aed', bg: '#231407', robe: '#3a2008' },
+  { name: 'Dark Matter Sentinel', head: 'mask', sigil: 'hexshield', c: '#818cf8', n1: '#1e1b4b', n2: '#020617', bg: '#06051a', face: '#151236', planet: { x: 60, y: 236, rr: 18, col: '#4338ca', ring: true } },
+  { name: 'Cosmic Architect', head: 'orb', sigil: 'tesseract', c: '#5eead4', n1: '#0d9488', n2: '#7c3aed', bg: '#042a2a', glass: '#115e59', planet: { x: 58, y: 64, rr: 14, col: '#a78bfa', ring: true } },
+];
+
+// ---------------------------------------------------------------------------------------------------------------
 
 const robots = ROBOTS.map((p, i) => robot(i, p));
 fs.writeFileSync(path.join(OUT, 'construction-robots.svg'), sheet('Construction robots', robots.map((r) => r.defs).join('\n'), robots.map((r) => r.tile)));
@@ -258,4 +361,7 @@ const tronDefs = [lin('tshell', '#1b2236', '#05070d', 0.5, 1), lin('tsuit', '#12
 const trons = TRON.map((p, i) => tron(i, p));
 fs.writeFileSync(path.join(OUT, 'tron-betting.svg'), sheet('Tron sports betting', tronDefs, trons.map((t) => t.tile)));
 
-console.log(JSON.stringify({ robots: ROBOTS.map((r) => r.name), tron: TRON.map((t) => t.name) }));
+const cosmics = COSMIC.map((p, i) => cosmic(i, p));
+fs.writeFileSync(path.join(OUT, 'cosmic-5d.svg'), sheet('5th Dimension', cosmics.map((t) => t.defs).join('\n'), cosmics.map((t) => t.tile)));
+
+console.log(JSON.stringify({ robots: ROBOTS.map((r) => r.name), tron: TRON.map((t) => t.name), cosmic: COSMIC.map((t) => t.name) }));
