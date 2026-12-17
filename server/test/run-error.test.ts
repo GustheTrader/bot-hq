@@ -39,6 +39,21 @@ test('a string failure is handled, and a very long one is cut', () => {
   assert.equal(describeRunError('the run failed'), 'the run failed');
   const long = 'x'.repeat(500);
   const s = describeRunError(new Error(long));
-  assert.equal(s.length, 300);
+  assert.equal(Array.from(s).length, 300);
   assert.ok(s.endsWith('…'));
+});
+
+test('a rejection that is not an Error still carries its message', () => {
+  // Some clients reject with `{ message }` rather than an Error; the text is just as useful.
+  assert.equal(describeRunError({ message: 'provider unavailable' }), 'provider unavailable');
+  assert.match(describeRunError({ message: 'rate_limited' }), /"rate_limited"/);
+  assert.equal(describeRunError({ code: 500 }), 'the run failed');
+});
+
+test('cutting a long message never splits an emoji in half', () => {
+  const s = describeRunError(new Error('😀'.repeat(400)));
+  assert.ok(s.endsWith('…'));
+  assert.equal(Array.from(s).length, 300, 'cut by code point');
+  assert.ok(!s.includes('\uFFFD'), 'no replacement character from a half surrogate pair');
+  assert.equal([...s].filter((c) => c === '😀').length, 299);
 });
