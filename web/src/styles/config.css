@@ -307,4 +307,16 @@
 .skills-filter select { flex: 0 0 auto; width: auto; }
 .skills-meta { margin-top: 2px; font-size: 11px; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Library categories: filter chips, then one titled group per category with its subtitle. */
+.skills-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
+.skills-cat { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0.5px solid var(--color-border-tertiary); border-radius: var(--radius-full); background: var(--color-bg-pane); color: var(--color-text-secondary); font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.skills-cat:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.skills-cat.is-on { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-bg-pane); }
+.skills-cat__n { font-weight: 400; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.skills-group { display: flex; flex-direction: column; }
+.skills-group + .skills-group { margin-top: 10px; }
+.skills-group__head { display: flex; align-items: baseline; gap: 8px; }
+.skills-group__title { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); }
+.skills-group__count { font-size: 12px; color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.skills-group__sub { margin: 2px 0 8px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .skills-from-library { margin-bottom: 12px; }
