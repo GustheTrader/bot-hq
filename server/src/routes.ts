@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import { isPortraitPreset } from './portraits.js';
 import { Cron } from 'croner';
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
 import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import { appLimit } from './lib/paging.js';
+import { jsonObject } from './lib/json.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
 import { freeLlm } from './free-llm.js';
@@ -388,19 +389,6 @@ function createFromTemplate(user: { id: string; actorId?: string }, body: any) {
   appendRow(bot.id, 'event', { type: 'event', event: 'routine-created', text: `Routine created: ${r.name} · ${describeCron(r.schedule)}`, ref: id });
   hub.emit(userId, { type: 'routines', botId: bot.id });
   return getBot(bot.id)!;
-}
-
-/**
- * A JSON object body, or null when the request had none or it did not parse. Without this, an empty or
- * malformed body throws inside the handler and the client gets a 500 instead of being told what is wrong.
- */
-async function jsonObject(c: Context<AuthVars>): Promise<any> {
-  try {
-    const v = await c.req.json();
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
-  }
 }
 
 api.post('/bots', async (c) => {
