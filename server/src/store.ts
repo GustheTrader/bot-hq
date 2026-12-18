@@ -6,14 +6,27 @@ import { Cron } from 'croner';
 // ---------- bots ----------
 
 export function toBot(r: any): Bot {
-  const last = db
-    .prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND generation=? AND kind IN ('message','card','event') ORDER BY seq DESC LIMIT 1")
-    .get(r.id, r.generation) as any;
   let lastPreview: string | null = null;
-  if (last) {
-    const b = JSON.parse(last.body) as RowBody;
+  // The newest row may be corrupt (a hand edit, a half-written migration): skip it rather than fail the bot list,
+  // which is what every screen loads first.
+  const recent = db
+    .prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND generation=? AND kind IN ('message','card','event') ORDER BY seq DESC LIMIT 5")
+    .all(r.id, r.generation) as any[];
+  let lastAt: number | null = null;
+  for (const raw of recent) {
+    let body: RowBody;
+    try {
+      const v = JSON.parse(raw.body);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      body = v as RowBody;
+    } catch {
+      continue;
+    }
+    const b = body;
     lastPreview =
       b.type === 'message' ? b.text : b.type === 'card' ? (b.card === 'approval' ? `Waiting for you: ${b.title}` : b.card === 'question' ? b.question : b.card === 'connect' ? `Connect ${b.toolkitName}` : 'Draft') : b.type === 'event' ? b.text : null;
+    lastAt = raw.created_at ?? null;
+    break;
   }
   return {
     id: r.id,
@@ -42,7 +55,7 @@ export function toBot(r: any): Bot {
     generation: r.generation,
     unread: r.unread,
     lastPreview: lastPreview ? lastPreview.slice(0, 140) : null,
-    lastActivityAt: last?.created_at ?? r.updated_at,
+    lastActivityAt: lastAt ?? r.updated_at,
     createdAt: r.created_at,
   };
 }
@@ -71,7 +84,7 @@ function toRow(r: any): Row | null {
   } catch {
     return null;
   }
-  if (!body || typeof body !== 'object') return null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   return { botId: r.bot_id, generation: r.generation, seq: r.seq, updatedSeq: r.updated_seq, kind: r.kind, body: body as Row['body'], createdAt: r.created_at };
 }
 
@@ -133,10 +146,23 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   };
   const limit = pageSize(opts.limit);
   const cursor = typeof opts.beforeSeq === 'number' && Number.isFinite(opts.beforeSeq) && opts.beforeSeq > 0 ? Math.trunc(opts.beforeSeq) : undefined;
-  const rows = (cursor
-    ? db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, cursor, limit)
-    : db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, limit)) as any[];
-  return rows.reverse().map(toRow).filter((r): r is Row => r !== null);
+  // Ask for a page, and keep asking past corrupt rows until the page is full or the history runs out: filtering
+  // after LIMIT would otherwise answer an empty page while older good rows still exist, and the transcript reads
+  // an empty page as the end of the thread. Bounded, so a thread made only of corrupt rows cannot spin.
+  const descBefore = db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?');
+  const descNewest = db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?');
+  const pages: Row[][] = [];
+  let at = cursor;
+  for (let batch = 0; batch < 10; batch++) {
+    const want = limit - pages.reduce((n, p) => n + p.length, 0);
+    if (want <= 0) break;
+    const rows = (at ? descBefore.all(botId, b.generation, at, want) : descNewest.all(botId, b.generation, want)) as any[];
+    if (!rows.length) break;
+    at = rows[rows.length - 1].seq;
+    const ok = rows.reverse().map(toRow).filter((r): r is Row => r !== null);
+    pages.unshift(ok);
+  }
+  return pages.flat();
 }
 
 export function clearConversation(botId: string) {
@@ -203,12 +229,13 @@ export function restorePendingQuestions() {
       `SELECT r.bot_id, r.seq, r.body, r.created_at FROM rows r
        JOIN bots b ON b.id = r.bot_id AND b.generation = r.generation
        WHERE r.kind = 'card'
+         AND json_valid(r.body)
          AND json_extract(r.body, '$.card') = 'question'
          AND json_extract(r.body, '$.status') = 'pending'
          AND NOT EXISTS (
            SELECT 1 FROM rows m
            WHERE m.bot_id = r.bot_id AND m.generation = r.generation AND m.seq > r.seq
-             AND m.kind = 'message' AND json_extract(m.body, '$.role') = 'user')
+             AND m.kind = 'message' AND json_valid(m.body) AND json_extract(m.body, '$.role') = 'user')
        ORDER BY r.seq ASC`,
     )
     .all() as any[];
