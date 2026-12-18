@@ -62,8 +62,17 @@ export function emitBot(botId: string) {
 
 // ---------- rows ----------
 
-function toRow(r: any): Row {
-  return { botId: r.bot_id, generation: r.generation, seq: r.seq, updatedSeq: r.updated_seq, kind: r.kind, body: JSON.parse(r.body), createdAt: r.created_at };
+function toRow(r: any): Row | null {
+  // A row whose body is not JSON (a hand edit, a half-written migration) must not take the whole thread down:
+  // one bad row would make every read of the conversation throw, with no way to see the rest or delete it.
+  let body: unknown;
+  try {
+    body = JSON.parse(r.body);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object') return null;
+  return { botId: r.bot_id, generation: r.generation, seq: r.seq, updatedSeq: r.updated_seq, kind: r.kind, body: body as Row['body'], createdAt: r.created_at };
 }
 
 function bumpRev(botId: string): number {
@@ -95,7 +104,7 @@ export function updateRow(botId: string, seq: number, body: RowBody): Row | null
     if (!existing) return null;
     const rev = bumpRev(botId);
     db.prepare('UPDATE rows SET body=?, updated_seq=? WHERE bot_id=? AND generation=? AND seq=?').run(JSON.stringify(body), rev, botId, b.generation, seq);
-    return { userId: b.user_id as string, row: { ...toRow(existing), body, updatedSeq: rev } as Row };
+    return { userId: b.user_id as string, row: { ...(toRow(existing) ?? { botId, generation: b.generation, seq, kind: existing.kind, body, updatedSeq: rev, createdAt: existing.created_at }), body, updatedSeq: rev } as Row };
   });
   const res = tx();
   if (!res) return null;
@@ -113,7 +122,7 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   const b = getBotRow(botId);
   if (!b) return [];
   if (opts.afterRev !== undefined) {
-    return (db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND updated_seq>? ORDER BY seq ASC').all(botId, b.generation, opts.afterRev) as any[]).map(toRow);
+    return (db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND updated_seq>? ORDER BY seq ASC').all(botId, b.generation, opts.afterRev) as any[]).map(toRow).filter((r): r is Row => r !== null);
   }
   // A query string is not a number: `limit=-5` used to reach SQLite as LIMIT -5, which means no limit
   // at all, and `limit=abc` reached it as NaN, which made better-sqlite3 throw. A missing, unusable or
@@ -127,7 +136,7 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   const rows = (cursor
     ? db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, cursor, limit)
     : db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, limit)) as any[];
-  return rows.reverse().map(toRow);
+  return rows.reverse().map(toRow).filter((r): r is Row => r !== null);
 }
 
 export function clearConversation(botId: string) {
