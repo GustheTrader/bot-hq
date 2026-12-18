@@ -1,5 +1,5 @@
 import { db, now } from './db.js';
-import { dueSlot } from './lib/checkin-slots.js';
+import { dueSlot, firedSlot, windowFor } from './lib/checkin-slots.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -52,29 +52,28 @@ function localParts(tz: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
 }
 
-/** How late a tick may be and still fire: one minute of ticking plus a late loop. */
-const SLOT_WINDOW_MIN = 5;
 /**
- * How late the first tick after Bot HQ starts may be. The ticker only runs while the process does, so a 09:00
- * check-in was lost for the whole day whenever the computer was asleep at 09:00 — common for an app on a laptop.
- * Two hours of catch-up, once per slot per day, is enough to cover a night's sleep without paging a stale check-in.
+ * How late a tick may be and still fire: one minute of ticking plus a slow loop. The window widens with the time
+ * since the last tick (up to `MAX_CATCH_UP_MIN`), because the ticker only runs while the process does — a machine
+ * that slept straight through 09:00 comes back with a tick hours late, and the check-in would otherwise be lost
+ * for the day. A slot already fired today never fires twice, so a wide window cannot duplicate a check-in.
  */
-const CATCH_UP_MIN = 120;
-let firstTick = true;
+let lastTickAt: number | null = null;
 
 function tick() {
   if (!enqueueFn) return;
-  const window = firstTick ? CATCH_UP_MIN : SLOT_WINDOW_MIN;
-  firstTick = false;
+  const startedAt = Date.now();
+  const window = windowFor(lastTickAt === null ? null : (startedAt - lastTickAt) / 60_000);
+  lastTickAt = startedAt;
   const rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
   for (const r of rows) {
     try {
       const { date, hm } = localParts(r.timezone);
       const times: string[] = JSON.parse(r.times);
-      const slot = dueSlot(times, hm, window);
+      const fired = firedSlot(r.last_fired, date);
+      const slot = dueSlot(times, hm, window, fired);
       if (!slot) continue;
       const key = `${date} ${slot}`;
-      if (r.last_fired === key) continue;
       db.prepare('UPDATE proactivity SET last_fired=? WHERE user_id=?').run(key, r.user_id);
       fireCheckin(r.user_id, r.silent_streak);
     } catch (e) {
