@@ -77,6 +77,14 @@ test('the day is six check-ins, not six strings: repeats collapse first', () => 
   assert.deepEqual(r.times, ['09:00']);
 });
 
+test('exactly six distinct times is the limit, and six are kept', () => {
+  const u = mkUser();
+  const six = ['01:00', '02:00', '03:00', '04:00', '05:00', '06:00'];
+  const r = setCheckins(u, { enabled: true, times: six, timezone: 'UTC' });
+  assert.deepEqual(r.times, six, 'the boundary is allowed, not one short of it');
+  assert.deepEqual(getCheckins(u).times, six, 'and it is stored, not just echoed back');
+});
+
 test('times that are not a list are refused with a sentence, not a TypeError', () => {
   const u = mkUser();
   assert.throws(() => setCheckins(u, { enabled: true, times: '09:00' as unknown as string[], timezone: 'UTC' }), /list of "HH:MM" strings/);
