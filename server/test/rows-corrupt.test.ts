@@ -59,23 +59,32 @@ test('the incremental read (afterRev) skips them too', () => {
 });
 
 test('a page fills past corrupt rows instead of answering empty', () => {
-  // Twelve good rows, and a run of six corrupt ones in the middle of them.
-  const s = S.appendRow('bot_r', 'message', { type: 'message', role: 'user', text: 'mid' } as any);
-  for (let i = 0; i < 6; i++) raw('bot_r', 950 + i, 'message', 'not json at all');
-  for (let i = 0; i < 10; i++) S.appendRow('bot_r', 'message', { type: 'message', role: 'user', text: `after ${i}` } as any);
-  const page = S.listRows('bot_r', { limit: 5 });
+  // A fresh bot: three good rows, a run of six corrupt ones, then ten more. The corrupt rows sit in the middle,
+  // so paging has to walk across them to reach the oldest rows.
+  db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('bot_p', 'usr_r', 'P', now(), now());
+  const first = S.appendRow('bot_p', 'message', { type: 'message', role: 'user', text: 'p1' } as any);
+  S.appendRow('bot_p', 'message', { type: 'message', role: 'user', text: 'p2' } as any);
+  S.appendRow('bot_p', 'message', { type: 'message', role: 'user', text: 'p3' } as any);
+  for (let i = 0; i < 6; i++) raw('bot_p', 4 + i, 'message', 'not json at all');
+  // The corrupt rows were inserted behind appendRow's back, so put the counter past them before appending more.
+  db.prepare('UPDATE bots SET next_seq=? WHERE id=?').run(10, 'bot_p');
+  for (let i = 0; i < 10; i++) S.appendRow('bot_p', 'message', { type: 'message', role: 'user', text: `after ${i}` } as any);
+
+  const page = S.listRows('bot_p', { limit: 5 });
   assert.equal(page.length, 5, 'a full page of good rows, not an empty one');
-  assert.ok(!page.some((r) => r.seq >= 950 && r.seq < 956));
-  // Walking back with the cursor still reaches the oldest good row.
+  assert.ok(!page.some((r) => r.seq >= 4 && r.seq <= 9), 'no corrupt row in the page');
+
+  // Walking back with the cursor crosses the corrupt run and still reaches the oldest row.
   let cursor = page[0].seq;
   const seen: number[] = page.map((r) => r.seq);
   for (let i = 0; i < 10 && cursor; i++) {
-    const older = S.listRows('bot_r', { limit: 5, beforeSeq: cursor });
+    const older = S.listRows('bot_p', { limit: 5, beforeSeq: cursor });
     if (!older.length) break;
     seen.push(...older.map((r) => r.seq));
     cursor = older[0].seq;
   }
-  assert.ok(seen.includes(s.seq), 'the row on the far side of the corrupt run is still reachable');
+  assert.equal(seen.length, 13, 'every good row, exactly once');
+  assert.ok(seen.includes(first.seq), 'the row before the corrupt run is still reachable');
 });
 
 test('updating a row that was corrupt repairs it instead of throwing', () => {
