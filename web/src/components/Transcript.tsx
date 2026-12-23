@@ -1,4 +1,4 @@
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Bot, LiveState, MessageBody, Row, ToolCallBody } from '@shared/types';
 import { BotAvatar, BotAvatarFor } from '../avatar/BotAvatar';
 import { isWaitingForYou } from '../lib/phrases';
@@ -6,8 +6,10 @@ import { clock, dividerLabel, duration } from '../lib/time';
 import { displayName, useStore } from '../store';
 import { ThinkingBlock } from './ActivityLine';
 import { CardRow } from './cards/Cards';
+import { WithPrCards } from './cards/PrCard';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
+import { findPrLinks } from '../lib/prLinks';
 import { showFileOnComputer } from '../lib/showFile';
 import { MessageActions } from './MessageActions';
 import { Picture } from './Picture';
@@ -61,14 +63,16 @@ function cornerClass(i: number, n: number) {
   return ' is-mid';
 }
 
-const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left' | 'right'; pos: string }) {
+const Bubble = memo(function Bubble({ row, side, pos, onResize }: { row: Row; side: 'left' | 'right'; pos: string; onResize: (el: HTMLElement, by: number) => void }) {
   const b = row.body as MessageBody;
   const botLabel = useStore((s) => { const x = s.bots.find((y) => y.id === row.botId); return x ? displayName(x) : 'a bot'; });
-  return (
+  // Not while the text is still arriving: a half-written link names another pull request.
+  const prs = useMemo(() => (b.streaming ? null : findPrLinks(b.text)), [b.text, b.streaming]);
+  const draw = (cards: ReactNode, replaceText: boolean) => (
     <>
     {b.author && side === 'right' && (pos === '' || pos === ' is-first') && <div className="bubble__author">{b.author}</div>}
     <div className={`bubble-wrap is-${side}`}>
-      <div className={`bubble is-${side === 'right' ? 'user' : 'agent'}${pos}${b.streaming ? ' is-streaming' : ''}`}>
+      {replaceText ? cards : <div className={`bubble is-${side === 'right' ? 'user' : 'agent'}${pos}${b.streaming ? ' is-streaming' : ''}`}>
         {side === 'right' ? <div className="bubble__plain">{b.text}</div> : <Markdown text={b.text || ' '} onOpenPath={(path) => showFileOnComputer(row.botId, path)} />}
         {b.citations && b.citations.length > 0 && (
           <div className="bubble__cites">
@@ -79,14 +83,17 @@ const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left'
             })}
           </div>
         )}
-      </div>
+      </div>}
       <span className="bubble__meta">
         <span className="bubble__time">{clock(row.createdAt)}</span>
         {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? (b.author ?? 'me') : (b.from?.name ?? botLabel)} isReply={b.role === 'assistant'} />}
       </span>
     </div>
+    {!replaceText && cards}
     </>
   );
+  if (!prs?.links.length) return draw(null, false);
+  return <WithPrCards links={prs.links} only={prs.only && !b.citations?.length} side={side} onResize={onResize}>{draw}</WithPrCards>;
 });
 
 function SenderLabel({ from }: { from: NonNullable<MessageBody['from']> }) {
@@ -240,6 +247,14 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [bot.id]);
 
+  // A pull request card settled: stay at the bottom, or keep what is being read still when the change is above it.
+  const onResize = useCallback((changed: HTMLElement, by: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    else if (changed.getBoundingClientRect().top < el.getBoundingClientRect().top) el.scrollTop += by;
+  }, []);
+
   const onScroll = () => {
     const el = scrollRef.current!;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -270,7 +285,7 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
                 <div key={it.key} className={`group is-${it.side}`}>
                   {it.from && <SenderLabel from={it.from} />}
                   {it.rows.map((r, i) => (
-                    <Fragment key={r.seq}><Bubble row={r} side={it.side} pos={cornerClass(i, it.rows.length)} /></Fragment>
+                    <Fragment key={r.seq}><Bubble row={r} side={it.side} pos={cornerClass(i, it.rows.length)} onResize={onResize} /></Fragment>
                   ))}
                 </div>
               );
