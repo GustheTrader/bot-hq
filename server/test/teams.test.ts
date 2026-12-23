@@ -179,6 +179,14 @@ test('an observer is never a volunteer but runs when @mentioned', () => {
   const pulled: string[] = [];
   dispatchRoomMessage(team, '@Watcher what do you see?', (botId) => pulled.push(botId));
   assert.deepEqual(pulled, [eye]);
+
+  // The name only inside a quote is not a mention; outside the quote it still is.
+  const quoted: string[] = [];
+  dispatchRoomMessage(team, '> @Watcher what do you see?\n\nany news on this?', (botId) => quoted.push(botId));
+  assert.deepEqual(quoted, [lead]);
+  const both: string[] = [];
+  dispatchRoomMessage(team, '> nothing yet\n\n@Watcher look again', (botId) => both.push(botId));
+  assert.deepEqual(both, [eye]);
 });
 
 test('promoting a new lead demotes the old one and observers cannot lead', () => {

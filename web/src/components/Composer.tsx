@@ -1,8 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Bot } from '@shared/types';
+import type { Bot, Toolkit } from '@shared/types';
 import { api } from '../lib/api';
+import { applyMention, connectApp, isUsable } from '../lib/appMentions';
 import { configApi } from '../lib/configApi';
+import { isImeKey, isQuoteShortcut, OVERLAYS } from '../lib/keys';
+import { addQuote, MAX_QUOTES, withQuotes } from '../lib/quotes';
 import { displayName, useStore } from '../store';
+import { AddToChat, selectedChatText } from './AddToChat';
+import { APP_LIST_ID, AppMentionList, appOptionId, useAppMentions } from './AppMentions';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { endCall, isCallActive, startCall, useVoice } from '../voice/call';
@@ -10,6 +15,10 @@ import { useDictation } from '../voice/dictation';
 
 const MAX_H = 200;
 const drafts = new Map<string, string>();
+const setQuotes = (botId: string, change: (quotes: string[]) => string[]) => {
+  const { quotes, set } = useStore.getState();
+  set({ quotes: { ...quotes, [botId]: change(quotes[botId] ?? []) } });
+};
 
 export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const [text, setText] = useState(() => drafts.get(bot.id) ?? '');
@@ -23,9 +32,14 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const setModal = useStore((s) => s.setModal);
   const botId = useRef(bot.id);
   botId.current = bot.id;
+  const quotes = useStore((s) => s.quotes[bot.id]) ?? [];
+  const [caret, setCaret] = useState(0);
+  const pendingCaret = useRef<number | null>(null);
+  const mentions = useAppMentions(bot, text, caret);
+  const listOpen = mentions.list.length > 0;
 
   // Per-bot drafts.
-  useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
+  useEffect(() => { setText(drafts.get(bot.id) ?? ''); setCaret(0); setError(null); ref.current?.focus(); }, [bot.id]);
   useEffect(() => { drafts.set(bot.id, text); }, [bot.id, text]);
 
   // Auto-grow.
@@ -37,6 +51,42 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
     el.style.overflowY = el.scrollHeight > MAX_H ? 'auto' : 'hidden';
   }, [text]);
 
+  // Put the caret after a picked app, once React has written the new text.
+  useLayoutEffect(() => {
+    if (pendingCaret.current !== null) { ref.current?.setSelectionRange(pendingCaret.current, pendingCaret.current); pendingCaret.current = null; }
+  }, [text, caret]);
+
+  const quote = (picked: string) => {
+    const r = addQuote(useStore.getState().quotes[botId.current] ?? [], picked);
+    setQuotes(botId.current, () => r.quotes);
+    setError(r.full ? `You can add up to ${MAX_QUOTES} quotes to a message.` : null);
+    window.getSelection()?.removeAllRanges();
+    ref.current?.focus();
+  };
+
+  // ⌘L adds the text selected in the chat as a quote. Without any, the key stays the browser's own (its address bar).
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!isQuoteShortcut(e) || e.defaultPrevented || document.querySelector(OVERLAYS)) return;
+      const picked = selectedChatText();
+      if (picked) { e.preventDefault(); quote(picked); }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
+
+  const pickApp = (app: Toolkit) => {
+    if (!mentions.token) return;
+    const next = applyMention(text, mentions.token.start, caret, app.name);
+    setText(next.text); setCaret(next.caret);
+    pendingCaret.current = next.caret;
+    ref.current?.focus();
+    if (isUsable(app)) return;
+    const target = bot.id;
+    setError(null);
+    connectApp(app.slug).catch((e) => { if (botId.current === target) setError(`Couldn’t connect ${app.name}: ${(e as Error).message}`); });
+  };
+
   // ⌘I focuses the prompt.
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); ref.current?.focus(); } };
@@ -45,13 +95,16 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   }, []);
 
   const send = async () => {
-    const t = text.trim();
+    const target = bot.id;
+    const t = withQuotes(quotes, text);
     if (!t || sending) return;
     setSending(true); setError(null);
     try {
-      await api.send(bot.id, t);
-      setText('');
-      drafts.delete(bot.id);
+      await api.send(target, t);
+      // Another bot may be open by now, with its own draft; quotes added since then stay for the next message.
+      if (botId.current === target) setText('');
+      drafts.delete(target);
+      setQuotes(target, (now) => now.filter((q) => !quotes.includes(q)));
     } catch (e) {
       setError((e as Error).message || 'Message failed to send');
     } finally {
@@ -101,19 +154,33 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
     }
   };
 
-  const hasText = text.trim().length > 0;
+  const hasText = text.trim().length > 0 || quotes.length > 0;
   const multiline = text.includes('\n') || (ref.current?.scrollHeight ?? 0) > 30;
 
   return (
     <div className="composer-area">
       {error && <div className="composer__error">{error} <button type="button" className="link-btn" onClick={() => setError(null)}>Dismiss</button></div>}
       <input ref={fileRef} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} aria-label="Upload files" />
+      <AddToChat key={bot.id} onAdd={quote} />
+      {quotes.length > 0 && (
+        <div className="composer__quotes" role="list" aria-label="Quotes to send">
+          {quotes.map((q) => (
+            <span key={q} className="quote-chip" role="listitem" title={q}>
+              <span className="quote-chip__text">{q}</span>
+              <button type="button" onClick={() => { setQuotes(bot.id, (now) => now.filter((x) => x !== q)); ref.current?.focus(); }} aria-label={`Remove quote: ${q.slice(0, 60)}`} title="Remove">
+                <Icon name="close" size={10} opacity={0.66} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <div
         className={`composer${multiline ? ' is-multiline' : ''}${dragging ? ' is-dragging' : ''}`}
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); } }}
       >
+        {listOpen && <AppMentionList list={mentions.list} active={mentions.active} onHover={mentions.setActive} onPick={pickApp} />}
         <div className="composer__left">
           <span className="composer__plus-anchor">
             <button type="button" className="composer__btn" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
@@ -137,11 +204,22 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
             rows={1}
             value={text}
             placeholder={`Message ${displayName(bot)}`}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onBlur={() => setCaret(0) /* closes the app list */}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+              if (isImeKey(e.nativeEvent)) return;
+              if (listOpen) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mentions.move(e.key === 'ArrowDown' ? 1 : -1); return; }
+                if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); pickApp(mentions.list[mentions.active]); return; }
+                if (e.key === 'Escape') { e.preventDefault(); mentions.close(); return; }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
             }}
             aria-label={`Message ${bot.name}`}
+            aria-autocomplete="list"
+            aria-controls={listOpen ? APP_LIST_ID : undefined}
+            aria-activedescendant={listOpen ? appOptionId(mentions.list[mentions.active]) : undefined}
           />
         </div>
         <div className="composer__right">
