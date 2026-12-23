@@ -39,6 +39,7 @@ export function SignIn() {
 
   return (
     <div className="signin">
+      <div className="signin__wall" aria-hidden />
       <div className="signin__chrome"><TrafficLights /></div>
       <div className="signin__card">
         <div className="signin__hero">
