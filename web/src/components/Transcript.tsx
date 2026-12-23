@@ -10,6 +10,7 @@ import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 import { showFileOnComputer } from '../lib/showFile';
 import { MessageActions } from './MessageActions';
+import { Picture } from './Picture';
 
 type Item =
   | { kind: 'divider'; key: string; ts: number }
@@ -81,7 +82,7 @@ const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left'
       </div>
       <span className="bubble__meta">
         <span className="bubble__time">{clock(row.createdAt)}</span>
-        {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? (b.author ?? 'me') : (b.from?.name ?? botLabel)} />}
+        {!b.streaming && b.text && <MessageActions text={b.text} botId={row.botId} author={side === 'right' ? (b.author ?? 'me') : (b.from?.name ?? botLabel)} isReply={b.role === 'assistant'} />}
       </span>
     </div>
     </>
@@ -140,7 +141,7 @@ function StepRow({ call }: { call: ToolCallBody }) {
         <button type="button" className="step__row is-clickable" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? 'Hide details' : 'Show details'}>{body}</button>
       ) : <div className="step__row">{body}</div>}
       {open && args && <pre className="step__args">{args}</pre>}
-      {call.screenshot && <img className="step__shot" src={call.screenshot} alt="" />}
+      {call.screenshot && <Picture className="step__shot" src={call.screenshot} />}
     </li>
   );
 }
