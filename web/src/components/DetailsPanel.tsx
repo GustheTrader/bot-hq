@@ -4,6 +4,7 @@ import { BotAvatarFor } from '../avatar/BotAvatar';
 import { api, openPopup } from '../lib/api';
 import { botVars } from '../lib/colors';
 import { computerStatusText } from '../lib/computer';
+import { ESC_FIRST, escClosesDetails } from '../lib/keys';
 import { displayName, useSelectedBot, useStore } from '../store';
 import { Icon } from './Icon';
 import { ToolkitLogo } from './ToolkitLogo';
@@ -15,6 +16,7 @@ import { useConfigUI } from '../configStore';
 import { Glyph } from './config/glyphs';
 import { LibraryTab } from './config/LibraryTab';
 import { BotTasks } from './config/TasksView';
+import { RoutineResult } from './RoutineResult';
 
 // Other files import this from here; it lives in lib/computer so the viewer can use it too.
 export { computerStatusText };
@@ -40,6 +42,7 @@ function RoutineRow({ r }: { r: Routine }) {
       <span className="panel-row__text">
         <span className="panel-row__title">{r.name}</span>
         <span className="panel-row__sub">{enabled ? r.description || r.schedule : 'Paused'}</span>
+        <RoutineResult r={r} />
       </span>
       <Toggle on={enabled} onChange={toggle} label={`${r.name} ${enabled ? 'on' : 'off'}`} />
     </div>
@@ -54,6 +57,17 @@ export function DetailsPanel() {
   const set = useStore((s) => s.set);
   const [tab, setTab] = useState<'activity' | 'tasks' | 'library'>('activity');
   const [hideSuggested, setHideSuggested] = useState(() => { try { return localStorage.getItem('grokbot.hideSuggested') === '1'; } catch { return false; } });
+  // Esc closes the panel, also from the message box. What is open on top of it is looked up before anything else sees
+  // the key, because by the time it gets here a dialog may have closed itself with it.
+  useEffect(() => {
+    let blocked = false;
+    // An open dropdown list takes Esc too, and cannot be told from a closed one in every browser.
+    const before = (e: KeyboardEvent) => { if (e.key === 'Escape') blocked = !!document.fullscreenElement || e.target instanceof HTMLSelectElement || !!document.querySelector(ESC_FIRST); };
+    const k = (e: KeyboardEvent) => { if (escClosesDetails(e, blocked)) { e.preventDefault(); set({ detailsOpen: false }); } };
+    window.addEventListener('keydown', before, true);
+    window.addEventListener('keydown', k);
+    return () => { window.removeEventListener('keydown', before, true); window.removeEventListener('keydown', k); };
+  }, [set]);
   if (!bot) return null;
 
   const openComputer = (mode: ScreenMode) => set({ viewerOpen: true, viewerMode: mode, viewerHint: null });

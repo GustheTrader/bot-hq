@@ -10,6 +10,7 @@ import { openTerminalAgent } from '../gnoesis/github';
 import { GitHubRepoField } from '../gnoesis/GitHubRepoField';
 import { engineLabel, errText } from './shared';
 import { sourceLabel } from '../../lib/skillSources';
+import { isImeKey } from '../../lib/keys';
 
 /** Matches the server's limit on skills per request. */
 const MAX_SKILLS = 8;
@@ -187,6 +188,7 @@ export function Composer({ harnesses, project, projects, projectChoice = '', onP
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeKey(e.nativeEvent)) return;
     if (menuOpen && list.length > 0) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => (i + 1) % list.length); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx((i) => (i - 1 + list.length) % list.length); return; }

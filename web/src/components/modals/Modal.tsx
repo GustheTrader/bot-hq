@@ -16,7 +16,8 @@ export function Modal({ onClose, children, className, label, top }: { onClose: (
   }, [onClose]);
   return createPortal(
     <div className="modal-root">
-      <div className="modal-scrim" onMouseDown={onClose} />
+      {/* Without preventDefault the browser moves focus to the page after the dialog has handed it back. */}
+      <div className="modal-scrim" onMouseDown={(e) => { e.preventDefault(); onClose(); }} />
       <div ref={ref} className={`modal ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={label} style={top !== undefined ? { marginTop: top } : undefined}>
         {children}
       </div>

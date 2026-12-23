@@ -24,7 +24,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number }
+export interface AppsResponse { apps: Toolkit[]; connected: string[]; connectedApps?: Toolkit[]; categories: string[]; total: number }
 
 
 export interface Human { id: string; name: string; email: string | null; createdAt: number }
@@ -69,7 +69,7 @@ export const api = {
   screenUrl: (id: string) => req<{ url: string | null }>('GET', `/bots/${id}/screen-url`),
   ensureComputer: () => req<{ computer: ComputerState }>('POST', '/computer/ensure'),
 
-  apps: (search = '', category = '') => req<AppsResponse>('GET', `/apps?search=${encodeURIComponent(search)}&category=${encodeURIComponent(category)}`),
+  apps: (search = '', category = '', limit?: number) => req<AppsResponse>('GET', `/apps?search=${encodeURIComponent(search)}&category=${encodeURIComponent(category)}${limit ? `&limit=${limit}` : ''}`),
   connect: (slug: string, botId?: string, seq?: number) => req<{ redirectUrl: string }>('POST', `/apps/${slug}/connect`, { botId, seq }),
   disconnect: (slug: string) => req<{ ok: true }>('DELETE', `/apps/${slug}`),
 
