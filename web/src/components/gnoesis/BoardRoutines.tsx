@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { useVersion } from '../../configStore';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { nextRunLabel } from '../config/ui';
+import { RoutineResult } from '../RoutineResult';
 import { SendToBots } from './SendToBots';
 import { openBotChat } from './openBot';
 
@@ -68,7 +69,8 @@ export function BoardRoutines() {
           <div className="board-routines__list">
             {routines.map((r) => (
               <Row key={r.id} bot={byId.get(r.botId)} title={r.name}
-                sub={[r.enabled ? (r.description || r.schedule) : 'Paused', r.enabled ? nextRunLabel(r.nextRunAt, r.timezone) : '', r.action === 'github-backup' ? backupWhat(r) : ''].filter(Boolean).join(' · ')}>
+                sub={[r.enabled ? (r.description || r.schedule) : 'Paused', r.enabled ? nextRunLabel(r.nextRunAt, r.timezone) : '', r.action === 'github-backup' ? backupWhat(r) : ''].filter(Boolean).join(' · ')}
+                note={<RoutineResult r={r} />}>
                 <button type="button" className="send-to__btn" onClick={() => act(configApi.runRoutine(r.id), 'Running now')}>Run now</button>
                 <button type="button" className="send-to__btn" onClick={() => act(configApi.setRoutine(r.id, !r.enabled).then(loadRoutines), r.enabled ? 'Paused' : 'Resumed')}>{r.enabled ? 'Pause' : 'Resume'}</button>
                 {!r.schedule.startsWith('event:') && <SendToBots fromBotId={r.botId} allowMove onSend={(ids, move) => configApi.sendRoutine(r.id, ids, move).then(() => { say(move ? 'Moved' : 'Sent'); loadRoutines(); })} />}
@@ -88,7 +90,7 @@ export function backupWhat(r: Pick<Routine, 'backup'>): string {
   return parts.length ? `GitHub: ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]}` : 'GitHub';
 }
 
-function Row({ bot, title, sub, children }: { bot: Bot | undefined; title: string; sub: string; children: React.ReactNode }) {
+function Row({ bot, title, sub, note, children }: { bot: Bot | undefined; title: string; sub: string; note?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="board-routines__row">
       <button type="button" className="board-routines__bot" title={bot ? `Open ${bot.name}` : undefined} onClick={() => bot && openBotChat(bot.id)} disabled={!bot}>
@@ -97,6 +99,7 @@ function Row({ bot, title, sub, children }: { bot: Bot | undefined; title: strin
       <div className="board-routines__text">
         <div className="board-routines__title"><span className="board-routines__who">{bot?.name ?? 'A removed bot'}</span> {title}</div>
         <div className="board-routines__sub">{sub}</div>
+        {note}
       </div>
       <div className="board-routines__actions">{children}</div>
     </div>

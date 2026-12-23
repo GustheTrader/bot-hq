@@ -5,6 +5,7 @@ import { BatchSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { db, now } from '../db.js';
+import { markStopping } from './stopping.js';
 
 /**
  * Traces and the audit log for every agent run in Bot HQ (see docs/TELEMETRY.md).
@@ -63,7 +64,7 @@ if (provider) {
   trace.setGlobalTracerProvider(provider);
   propagation.setGlobalPropagator(new W3CTraceContextPropagator());
   console.log('[telemetry] tracing on');
-  const flush = () => { void provider.shutdown().catch(() => {}); };
+  const flush = () => { markStopping(); void provider.shutdown().catch(() => {}); };
   process.once('SIGTERM', flush);
   process.once('SIGINT', flush);
 }

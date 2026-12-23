@@ -16,6 +16,8 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
+export interface Checkins { enabled: boolean; times: string[]; timezone: string; instructions: string }
+
 export interface BotSettingsBundle {
   memories: Memory[];
   skills: Skill[];
@@ -174,6 +176,9 @@ export const configApi = {
   createBackupRoutine: (botId: string, b: { schedule: 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: BackupParts }) => req<{ routine: Routine }>('POST', `/bots/${botId}/routines/backup`, b),
   /** Copies a routine to other bots; `move` also removes it from this one. */
   sendRoutine: (id: string, botIds: string[], move: boolean) => req<{ ok: true }>('POST', `/routines/${id}/send`, { botIds, move }),
+  /** The main bot's check-ins, and the user's standing instructions for them. */
+  checkins: () => req<Checkins>('GET', '/checkins'),
+  saveCheckins: (p: Partial<Checkins>) => req<Checkins>('PUT', '/checkins', p),
   /** Work waiting behind each bot's current turn. */
   waiting: () => req<{ waiting: WaitingItem[] }>('GET', '/waiting'),
   deleteWaiting: (id: string) => req<{ ok: true }>('DELETE', `/waiting/${id}`),

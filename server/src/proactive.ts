@@ -1,10 +1,13 @@
-import { db, now } from './db.js';
+import { addColumn, db, now } from './db.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
  * The user (or the bot, via the set_checkins tool) picks local times; at each time the
  * primary bot gets a [check-in] turn and either sends ONE concise message or stays silent.
  */
+
+/** Longest standing instructions for check-ins. */
+export const MAX_CHECKIN_INSTRUCTIONS = 2000;
 
 let enqueueFn: ((botId: string, t: any) => void) | null = null;
 
@@ -18,6 +21,8 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
     silent_streak INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`);
+  // The user's standing instructions for messages the bot starts itself: what to raise, what to skip, tone.
+  addColumn('proactivity', 'instructions', "TEXT NOT NULL DEFAULT ''");
   enqueueFn = enqueue;
   setInterval(tick, 60_000).unref();
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
@@ -25,17 +30,20 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
 
 export function getCheckins(userId: string) {
   const r = db.prepare('SELECT * FROM proactivity WHERE user_id=?').get(userId) as any;
-  return r ? { enabled: !!r.enabled, times: JSON.parse(r.times) as string[], timezone: r.timezone } : { enabled: false, times: ['09:00', '16:30'], timezone: 'UTC' };
+  return r ? { enabled: !!r.enabled, times: JSON.parse(r.times) as string[], timezone: r.timezone, instructions: (r.instructions ?? '') as string } : { enabled: false, times: ['09:00', '16:30'], timezone: 'UTC', instructions: '' };
 }
 
-export function setCheckins(userId: string, p: { enabled?: boolean; times?: string[]; timezone?: string }) {
+export function setCheckins(userId: string, p: { enabled?: boolean; times?: string[]; timezone?: string; instructions?: string }) {
   const cur = getCheckins(userId);
   const times = (p.times ?? cur.times).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).slice(0, 6);
   const tz = p.timezone ?? cur.timezone;
   new Intl.DateTimeFormat('en-US', { timeZone: tz }); // throws on a bad zone
-  db.prepare(`INSERT INTO proactivity(user_id,enabled,times,timezone,updated_at) VALUES (?,?,?,?,?)
-    ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, times=excluded.times, timezone=excluded.timezone, updated_at=excluded.updated_at`)
-    .run(userId, (p.enabled ?? cur.enabled) ? 1 : 0, JSON.stringify(times), tz, now());
+  const instructions = p.instructions === undefined ? cur.instructions : p.instructions;
+  if (typeof instructions !== 'string') throw new Error('Instructions must be text.');
+  if (instructions.trim().length > MAX_CHECKIN_INSTRUCTIONS) throw new Error(`Instructions can be at most ${MAX_CHECKIN_INSTRUCTIONS} characters.`);
+  db.prepare(`INSERT INTO proactivity(user_id,enabled,times,timezone,instructions,updated_at) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, times=excluded.times, timezone=excluded.timezone, instructions=excluded.instructions, updated_at=excluded.updated_at`)
+    .run(userId, (p.enabled ?? cur.enabled) ? 1 : 0, JSON.stringify(times), tz, instructions.trim(), now());
   return getCheckins(userId);
 }
 
@@ -84,22 +92,25 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false) {
 
   const needsInput = db.prepare("SELECT b.name, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' LIMIT 10").all(userId) as any[];
   const since = now() - 12 * 3600_000;
-  const routineRuns = db.prepare("SELECT b.name bot, r.name FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
+  const routineRuns = db.prepare("SELECT b.name bot, r.name, r.last_status, r.last_error FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
   const pendingApprovals = db.prepare("SELECT b.name bot, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[];
   const otherBots = db.prepare("SELECT name, label FROM bots WHERE user_id=? AND is_primary=0").all(userId) as any[];
 
   const context = [
     needsInput.length ? `Tasks waiting on the user: ${needsInput.map((t) => `${t.title} (${t.name})`).join('; ')}` : 'No tasks waiting on the user.',
     pendingApprovals.length ? `Pending approvals: ${pendingApprovals.map((a) => `${a.bot}: ${a.tool}`).join('; ')}` : 'No pending approvals.',
-    routineRuns.length ? `Routines that ran in the last 12h: ${routineRuns.map((r) => `${r.name} (${r.bot})`).join('; ')}` : 'No routines ran in the last 12h.',
+    routineRuns.length ? `Routines that ran in the last 12h: ${routineRuns.map((r) => `${r.name} (${r.bot})${r.last_status === 'failed' ? ` [failed: ${r.last_error}]` : ''}`).join('; ')}` : 'No routines ran in the last 12h.',
     otherBots.length ? `Team: ${otherBots.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`).join(', ')}` : '',
   ].filter(Boolean).join('\n');
+
+  const { instructions } = getCheckins(userId);
 
   enqueueFn(primary.id, {
     type: 'system',
     text:
       `[check-in] Scheduled proactive check-in. Look at what's going on (use connected apps like calendar or email if useful, read your memories, check on other Bots if needed). ` +
       `If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), send ONE short message. ` +
-      `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}\n${context}`,
+      `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}` +
+      `${instructions ? `\n\nThe user's standing instructions for messages you start yourself (follow them on what to raise, what to skip and tone):\n${instructions}\n` : ''}\n${context}`,
   });
 }

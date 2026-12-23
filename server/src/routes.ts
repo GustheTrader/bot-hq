@@ -32,7 +32,7 @@ import { accountKeyList, deepseekShown, isAccountKeyProvider, setAccountKey } fr
 import { KeyError } from './provider-keys.js';
 import { orgo } from './orgo.js';
 import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
-import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
+import { clearFailures, runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { mirrorUserPostSoon } from './zulip.js';
@@ -778,6 +778,7 @@ api.patch('/routines/:id', async (c) => {
   if (!r) return c.json({ error: 'not found' }, 404);
   const { enabled } = await c.req.json<{ enabled: boolean }>();
   db.prepare('UPDATE routines SET enabled=? WHERE id=?').run(enabled ? 1 : 0, r.id);
+  if (enabled && !r.enabled) clearFailures(r.id);
   const next = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(r.id));
   enabled ? scheduleRoutine(next) : unscheduleRoutine(r.id);
   hub.emit(c.get('user').id, { type: 'routines', botId: r.bot_id });

@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS composio_sessions (
 `);
 
 // Idempotent column migrations for tables that predate a column.
-function addColumn(table: string, col: string, ddl: string) {
+export function addColumn(table: string, col: string, ddl: string) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
 }
@@ -152,6 +152,13 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS computers_box_id ON computers(box_id)
 addColumn('bots', 'avatar_image', 'TEXT');
 // NULL: the bot runs the routine's prompt. 'github-backup': Bot HQ backs the bot up itself (prompt holds what to include).
 addColumn('routines', 'action', 'TEXT');
+// How the latest run ended (routines.ts): NULL while it is queued or running, and for runs from before this was kept.
+addColumn('routines', 'last_status', 'TEXT');
+addColumn('routines', 'last_error', 'TEXT');
+// Failed runs in a row, and when the first of them ended. Enough of them over long enough and the routine pauses
+// itself (routines.ts), which empties failing_since: a full count without it marks a routine that did.
+addColumn('routines', 'failure_count', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('routines', 'failing_since', 'INTEGER');
 addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
 // Hermes engine: per-bot model choice, which engine runs the bot ('primary' = the existing agent,

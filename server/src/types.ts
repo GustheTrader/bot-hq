@@ -294,6 +294,14 @@ export interface Routine {
   action: 'github-backup' | null;
   /** What a 'github-backup' routine includes. */
   backup: BackupParts | null;
+  /** How the latest run ended; null while it is queued or running, or when that is not known. 'skipped': it never ran. */
+  lastStatus: 'ok' | 'failed' | 'stopped' | 'skipped' | null;
+  /** Why the latest run failed, in one short line. */
+  lastError: string | null;
+  /** Failed runs in a row. */
+  failureCount: number;
+  /** It paused itself after failing too many times in a row. */
+  pausedByFailures: boolean;
 }
 
 /** The parts of a bot a backup routine pushes: its memories, its skills, and its trace (chats plus each tool step). */

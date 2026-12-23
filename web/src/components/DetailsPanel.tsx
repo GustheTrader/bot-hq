@@ -15,6 +15,7 @@ import { useConfigUI } from '../configStore';
 import { Glyph } from './config/glyphs';
 import { LibraryTab } from './config/LibraryTab';
 import { BotTasks } from './config/TasksView';
+import { RoutineResult } from './RoutineResult';
 
 // Other files import this from here; it lives in lib/computer so the viewer can use it too.
 export { computerStatusText };
@@ -40,6 +41,7 @@ function RoutineRow({ r }: { r: Routine }) {
       <span className="panel-row__text">
         <span className="panel-row__title">{r.name}</span>
         <span className="panel-row__sub">{enabled ? r.description || r.schedule : 'Paused'}</span>
+        <RoutineResult r={r} />
       </span>
       <Toggle on={enabled} onChange={toggle} label={`${r.name} ${enabled ? 'on' : 'off'}`} />
     </div>
