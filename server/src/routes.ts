@@ -152,7 +152,17 @@ api.get('/auth/google/start', async (c) => {
   const attemptId = newId('login');
   const provisional = newId('usr');
   const cb = `${env.serverUrl}/api/auth/google/callback?attempt=${attemptId}`;
-  const { redirectUrl, connectedAccountId } = await startGoogleLogin(provisional, cb);
+  let started: Awaited<ReturnType<typeof startGoogleLogin>>;
+  try {
+    started = await startGoogleLogin(provisional, cb);
+    if (!started.redirectUrl) throw new Error('Composio returned no sign-in address');
+  } catch (e: any) {
+    // The browser is on this address itself, so a thrown error would leave the person on a blank "Internal Server Error".
+    const badKey = (e?.status ?? e?.statusCode ?? e?.cause?.status) === 401 || /invalid api key/i.test(String(e?.message));
+    console.error(`[auth] Google sign-in could not start${badKey ? ': Composio refused COMPOSIO_API_KEY; replace it in .env and restart' : ''}:`, e?.message ?? e);
+    return c.redirect(`${env.appUrl}/?login=error`);
+  }
+  const { redirectUrl, connectedAccountId } = started;
   db.prepare('INSERT INTO login_attempts(id,provisional_user_id,connected_account_id,created_at) VALUES (?,?,?,?)').run(attemptId, provisional, connectedAccountId ?? null, now());
   return c.redirect(redirectUrl);
 });
