@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
+import { isImeKey } from '../../lib/keys';
 import { displayName, useStore } from '../../store';
 import { Icon } from '../Icon';
 import { Modal } from './Modal';
@@ -38,6 +39,7 @@ export function SearchModal() {
           placeholder="Search Bots, chats and settings"
           aria-label="Search"
           onKeyDown={(e) => {
+            if (isImeKey(e.nativeEvent)) return;
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, results.length - 1)); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
             else if (e.key === 'Enter' && results[active]) { e.preventDefault(); open(results[active].id); }

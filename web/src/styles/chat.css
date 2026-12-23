@@ -231,7 +231,7 @@
 .composer-area { flex-shrink: 0; padding: 0 16px 16px; position: relative; }
 .composer {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
-  max-width: 960px; min-height: 44px; margin: 0 auto; padding: 0 8px;
+  position: relative; max-width: 960px; min-height: 44px; margin: 0 auto; padding: 0 8px;
   background: var(--color-bg-pane); border: 0.5px solid var(--color-border-secondary); border-radius: var(--radius-composer);
   box-shadow: var(--shadow-composer);
   transition: border-color 120ms;
@@ -267,5 +267,29 @@
 .md a.md-file-link.is-opening { opacity: 0.6; }
 .md-file-note { font-size: 12px; color: var(--color-text-tertiary); }
 .md-file-note.is-error { color: var(--color-danger-text, #d9534f); }
+
+/* Text added from the chat, and the button that adds it */
+.composer__quotes { display: flex; flex-wrap: wrap; gap: 6px; max-width: 960px; margin: 0 auto 8px; }
+.quote-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: min(320px, 100%); padding: 4px 4px 4px 10px; border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary); border-left: 2px solid var(--color-text-quaternary); font-size: 12px; line-height: 18px; color: var(--color-text-secondary);
+}
+.quote-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-chip button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; }
+.quote-chip button:hover { background: var(--color-bg-secondary-hover); }
+.add-to-chat {
+  position: fixed; z-index: 40; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--radius-full);
+  background: var(--color-bg-pane); border: 0.5px solid var(--color-border-secondary); box-shadow: var(--shadow-popover);
+  color: var(--color-text-primary); font-size: 12px; line-height: 16px; white-space: nowrap; animation: rise 100ms var(--ease-out);
+}
+.add-to-chat:hover { background: var(--color-bg-elevated-hover); }
+
+/* Apps offered for an @ in the message box */
+.app-mentions { width: 320px; max-width: 100%; }
+.app-mentions__item { justify-content: flex-start; gap: 8px; }
+.app-mentions__item:hover { background: none; }
+.app-mentions__item.is-active { background: var(--color-bg-hover); }
+.app-mentions__name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.app-mentions__connect { font-size: 12px; font-weight: var(--font-weight-medium); color: var(--color-text-primary); }
 
 .composer.is-dragging { outline: 2px dashed var(--color-text-tertiary); outline-offset: 2px; }

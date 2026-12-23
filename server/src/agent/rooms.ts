@@ -241,7 +241,8 @@ export function dispatchRoomMessage(teamId: string, text: string, enqueue: (botI
     return;
   }
 
-  const lower = text.toLowerCase();
+  // A name inside a quote ("> …") was said before: quoting it does not call that bot or person again.
+  const lower = text.replace(/^ {0,3}>.*$/gm, '').toLowerCase();
   const mention = (m: TeamMember) => lower.includes(`@${m.name.toLowerCase()}`);
   const mentionedBots = bots.filter(mention);
   const mentionedHumans = roster.filter((m) => m.kind !== 'bot' && mention(m));
