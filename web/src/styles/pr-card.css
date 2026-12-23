@@ -1,0 +1,21 @@
+/* ---------- pull request cards under a message ---------- */
+.pr-message { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.pr-message.is-left { align-items: flex-start; }
+.pr-message.is-right { align-items: flex-end; }
+.pr-cards { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+/* A fixed height, so the chat does not move when the answer arrives. */
+.pr-card { box-sizing: border-box; height: 84px; padding: 10px 14px; gap: 2px; border-radius: var(--radius-bubble); color: var(--color-ink); text-decoration: none; }
+.pr-card:hover { background: var(--color-bg-elevated-hover); }
+.pr-card:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.pr-card__top, .pr-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.pr-card__title, .pr-card__line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-card__title { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; }
+.pr-card__line, .pr-card__lines { font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
+.pr-card__lines { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.pr-card__lines .is-added { color: var(--color-success-text); }
+.pr-card__lines .is-removed { color: var(--color-danger-text); }
+.pr-card__status { flex-shrink: 0; padding: 0 8px; border-radius: var(--radius-full); font-size: 12px; font-weight: 500; line-height: 20px; }
+.pr-card__status.is-open { color: var(--color-success-text); background: var(--color-success-bg); }
+.pr-card__status.is-draft { color: var(--color-text-secondary); background: var(--color-bg-tertiary); }
+.pr-card__status.is-merged { color: color-mix(in srgb, var(--color-bot-purple) 75%, var(--color-ink)); background: color-mix(in srgb, var(--color-bot-purple) 12%, transparent); }
+.pr-card__status.is-closed { color: var(--color-danger-text); background: var(--color-danger-bg); }
