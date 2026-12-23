@@ -7,9 +7,9 @@ import { clientBoxError } from '../boxes.js';
 import { env } from '../env.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
 import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
-import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
+import { clearFailures, scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
-import { setCheckins } from '../proactive.js';
+import { MAX_CHECKIN_INSTRUCTIONS, setCheckins } from '../proactive.js';
 import { createRoom, outsiders, postToRoom, teamSpace } from './rooms.js';
 import { canReach } from '../spaces.js';
 import type { ActivityKind } from '../types.js';
@@ -761,13 +761,13 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'set_checkins',
-    description: "Turn proactive check-ins on or off and set when they happen (only the primary Bot does check-ins). times are local 24h 'HH:MM' strings; timezone is IANA (e.g. America/Los_Angeles). Ask the user for their timezone if you don't know it.",
-    parameters: obj({ enabled: { type: 'boolean' }, times: { type: 'array', items: { type: 'string' } }, timezone: { type: 'string' } }, ['enabled']),
+    description: "Turn proactive check-ins on or off and set when they happen (only the primary Bot does check-ins). times are local 24h 'HH:MM' strings; timezone is IANA (e.g. America/Los_Angeles). Ask the user for their timezone if you don't know it. `instructions` are the user's standing instructions for the messages you start yourself: what to raise, what to skip, tone. They replace the ones already set (\"\" clears them). Anything you leave out stays as it is; the result shows the current settings.",
+    parameters: obj({ enabled: { type: 'boolean' }, times: { type: 'array', items: { type: 'string' } }, timezone: { type: 'string' }, instructions: { type: 'string', description: `At most ${MAX_CHECKIN_INSTRUCTIONS} characters` } }),
     activity: 'working',
     label: 'Updating check-ins',
     impl: async (a, ctx) => {
       try {
-        const r = setCheckins(ctx.userId, { enabled: !!a.enabled, times: a.times, timezone: a.timezone });
+        const r = setCheckins(ctx.userId, { enabled: a.enabled === undefined ? undefined : !!a.enabled, times: a.times, timezone: a.timezone, instructions: a.instructions });
         return { output: JSON.stringify({ ok: true, ...r }), summary: r.enabled ? `Check-ins at ${r.times.join(', ')} ${r.timezone}` : 'Check-ins off' };
       } catch (e: any) {
         return { output: `Could not update check-ins: ${e?.message ?? e}` };
@@ -776,7 +776,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'list_routines',
-    description: 'List your routines.',
+    description: 'List your routines, with how the last run of each ended.',
     parameters: obj({}),
     activity: 'working',
     label: 'Checking routines',
@@ -784,7 +784,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_routine',
-    description: 'Change or pause one of your routines.',
+    description: 'Change, pause or resume one of your routines (enabled: false pauses it, true resumes it). A routine that keeps failing pauses itself; fix the cause, then resume it.',
     parameters: obj({ routine_id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' }, schedule: { type: 'string' }, timezone: { type: 'string' }, enabled: { type: 'boolean' } }, ['routine_id']),
     activity: 'working',
     label: 'Updating a routine',
@@ -794,6 +794,7 @@ export const TOOLS: ToolDef[] = [
       const next = { ...cur, name: a.name ?? cur.name, prompt: a.prompt ?? cur.prompt, schedule: a.schedule ?? cur.schedule, timezone: a.timezone ?? cur.timezone, enabled: a.enabled === undefined ? cur.enabled : a.enabled ? 1 : 0 };
       try { new Cron(next.schedule, { paused: true, timezone: next.timezone }); } catch (e: any) { return { output: `Invalid schedule: ${e.message}` }; }
       db.prepare('UPDATE routines SET name=?,prompt=?,schedule=?,timezone=?,enabled=? WHERE id=?').run(next.name, next.prompt, next.schedule, next.timezone, next.enabled, cur.id);
+      if (next.enabled && !cur.enabled) clearFailures(cur.id);
       const r = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(cur.id));
       r.enabled ? scheduleRoutine(r) : unscheduleRoutine(r.id);
       appendRow(ctx.botId, 'event', { type: 'event', event: 'routine-updated', text: `Routine updated: ${r.name} · ${r.enabled ? r.description : 'Paused'}`, ref: r.id });

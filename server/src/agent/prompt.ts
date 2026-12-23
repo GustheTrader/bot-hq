@@ -42,7 +42,7 @@ export async function instructionsFor(userId: string, botId: string): Promise<st
   // Library skills turned on in Settings → Skills: named here, loaded with skill_read when the work calls for it.
   let library = '';
   try { library = activeSkillsPrompt(activeSkillsFor(botId)); } catch (e: any) { console.warn(`[skills] could not list the skills on for ${botId}: ${e?.message ?? e}`); }
-  const routines = listRoutines(botId).map((r) => `- ${r.name} (${r.id}): ${r.enabled ? r.description : 'paused'}; ${r.prompt.slice(0, 120)}`).join('\n');
+  const routines = listRoutines(botId).map((r) => `- ${r.name} (${r.id}): ${r.enabled ? r.description : r.pausedByFailures ? 'paused itself after repeated failures' : 'paused'}; ${r.prompt.slice(0, 120)}`).join('\n');
   let apps = '';
   if (!composioEnabled()) apps = 'not set up on this server';
   else try { if (!testFlag('GROK_TEST_NO_SCREEN')) apps = [...(await connectedToolkits(userId))].sort().join(', '); } catch { apps = '(could not check right now)'; }

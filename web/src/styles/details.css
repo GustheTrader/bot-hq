@@ -33,7 +33,10 @@
 
 .panel-card { display: flex; flex-direction: column; padding: 4px; border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
 .panel-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; width: 100%; text-align: left; }
-.panel-row--routine { height: 48px; }
+.panel-row--routine { min-height: 48px; }
+/* How a routine's latest run ended (RoutineResult.tsx), wherever routines are listed. */
+.routine-result { display: block; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routine-result.is-failed { color: var(--color-danger-text); }
 .panel-row--link, .panel-row--action { cursor: pointer; }
 .panel-row--link { height: 36px; gap: 6px; }
 .panel-row--link:hover, .panel-row--action:hover:not(:disabled) { background: var(--color-bg-hover); }

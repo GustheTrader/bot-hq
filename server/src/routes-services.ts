@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { db } from './db.js';
 import { hub } from './lib/hub.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
+import { markStopping } from './lib/stopping.js';
 import { ownsComputer } from './computer-owner.js';
 import { profile } from './profile.js';
 import { parseServicesIn, shutdownBackstopMs, Supervisor, SupervisorBusyError } from './supervisor.js';
@@ -47,6 +48,7 @@ export function startServices(e: Record<string, string | undefined> = process.en
   const shutdown = (sig: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
+    markStopping();
     console.log(`[services] ${sig}: stopping supervised services`);
     const s = sup;
     // Never hang a deploy: every child gets SIGKILL after its grace period, so this always finishes. The backstop

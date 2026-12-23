@@ -250,6 +250,11 @@ export function backupParts(prompt: unknown): BackupParts {
   return { memory: v?.memory !== false, skills: v?.skills !== false, trace: v?.trace !== false };
 }
 
+/** Failed runs in a row after which a routine pauses itself, once they also span ROUTINE_FAILING_MS. */
+export const MAX_ROUTINE_FAILURES = 5;
+/** So a short outage, or a burst of events during one, does not switch off a routine that runs often. */
+export const ROUTINE_FAILING_MS = 6 * 3600_000;
+
 export function toRoutine(r: any): Routine {
   let nextRunAt: number | null = null;
   try {
@@ -260,6 +265,8 @@ export function toRoutine(r: any): Routine {
     enabled: !!r.enabled, nextRunAt, lastRunAt: r.last_run_at, description: r.schedule.startsWith('event:') ? describeEventSlug(r.schedule) : describeCron(r.schedule),
     action: r.action === 'github-backup' ? 'github-backup' : null,
     backup: r.action === 'github-backup' ? backupParts(r.prompt) : null,
+    lastStatus: r.last_status ?? null, lastError: r.last_error ?? null, failureCount: r.failure_count,
+    pausedByFailures: !r.enabled && r.failure_count >= MAX_ROUTINE_FAILURES && r.failing_since == null,
   };
 }
 
