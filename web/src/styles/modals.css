@@ -103,8 +103,12 @@
 
 /* ---------- sign-in ---------- */
 .signin { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; background: var(--color-bg-sidebar); }
+/* Every preset avatar; baked by scripts/make-splash-collage.mts. */
+.signin__wall { position: absolute; inset: 0; background: #10131F url('/portraits/splash-wide.webp') center / cover no-repeat; }
+@media (max-aspect-ratio: 1/1) { .signin__wall { background-image: url('/portraits/splash-tall.webp'); } }
+.signin__wall::after { content: ''; position: absolute; inset: 0; background: radial-gradient(closest-side, #0A0C1499, #0A0C1440); }
 .signin__chrome { position: absolute; inset: 0 auto auto 0; }
-.signin__card { display: flex; flex-direction: column; align-items: center; width: 360px; max-width: calc(100% - 32px); padding: 40px 32px 28px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary); border-radius: 24px; box-shadow: var(--shadow-modal); }
+.signin__card { position: relative; display: flex; flex-direction: column; align-items: center; width: 360px; max-width: calc(100% - 32px); padding: 40px 32px 28px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary); border-radius: 24px; box-shadow: var(--shadow-modal); }
 .signin__hero { margin-bottom: 20px; animation: bob 2.4s ease-in-out infinite; }
 .signin__title { margin: 0; font-size: 22px; font-weight: 600; line-height: 28px; letter-spacing: -0.2px; }
 .signin__sub { margin: 6px 0 24px; text-align: center; font-size: 14px; line-height: 20px; color: var(--color-text-secondary); }
