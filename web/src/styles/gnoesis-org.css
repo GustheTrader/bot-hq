@@ -108,7 +108,9 @@ button.org-person:hover { background: var(--color-bg-hover); }
 .pil-item:last-child { border-bottom: 0; padding-bottom: 0; }
 .pil-item__top { display: flex; align-items: flex-start; gap: 10px; }
 .pil-item__text { flex: 1 1 0; font-size: 13px; font-weight: 500; line-height: 18px; }
-.pil-item__how { margin-top: 3px; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+.pil-item__how { margin-top: 3px; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }.pil-item__use { position: relative; margin-top: 5px; padding-left: 10px; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
+.pil-item__use::before { content: ''; position: absolute; left: 0; top: 6px; width: 4px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--color-success) 70%, transparent); }
+.pil-note { margin: 14px 0 0; font-size: 11.5px; line-height: 17px; color: var(--color-text-tertiary); }
 .pil-status { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 500; }
 .pil-status--live { color: var(--color-text-primary); background: color-mix(in srgb, var(--color-success) 26%, transparent); }
 .pil-status--partial { color: var(--color-text-primary); background: color-mix(in srgb, var(--color-warn) 26%, transparent); }
