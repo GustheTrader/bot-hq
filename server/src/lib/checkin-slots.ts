@@ -65,3 +65,14 @@ export function firedSlot(lastFired: unknown, date: string): string | undefined 
   if (typeof lastFired !== 'string' || !lastFired.startsWith(`${date} `)) return undefined;
   return lastFired.slice(date.length + 1);
 }
+
+/**
+ * How far back a user's tick may look: whatever the tick itself covers, and at least everything after the slot
+ * already delivered today. Without the second half a catch-up loses the rest of the day — a restart that catches
+ * up 09:00 at 10:15 shrinks the window back to minutes on the next tick, so the 10:00 check-in is never reached.
+ */
+export function userWindow(elapsedMinutes: number | null, fired: string | undefined, hm: string): number {
+  const base = windowFor(elapsedMinutes);
+  if (!fired) return base;
+  return Math.max(base, windowFor(minutesBetween(fired, hm)));
+}

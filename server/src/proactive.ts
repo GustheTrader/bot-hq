@@ -1,5 +1,5 @@
 import { db, now } from './db.js';
-import { dueSlot, firedSlot, windowFor } from './lib/checkin-slots.js';
+import { dueSlot, firedSlot, userWindow } from './lib/checkin-slots.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -63,7 +63,7 @@ let lastTickAt: number | null = null;
 function tick() {
   if (!enqueueFn) return;
   const startedAt = Date.now();
-  const window = windowFor(lastTickAt === null ? null : (startedAt - lastTickAt) / 60_000);
+  const elapsed = lastTickAt === null ? null : (startedAt - lastTickAt) / 60_000;
   lastTickAt = startedAt;
   const rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
   for (const r of rows) {
@@ -71,6 +71,7 @@ function tick() {
       const { date, hm } = localParts(r.timezone);
       const times: string[] = JSON.parse(r.times);
       const fired = firedSlot(r.last_fired, date);
+      const window = userWindow(elapsed, fired, hm);
       const slot = dueSlot(times, hm, window, fired);
       if (!slot) continue;
       const key = `${date} ${slot}`;

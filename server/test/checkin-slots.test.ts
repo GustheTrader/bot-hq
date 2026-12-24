@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { dueSlot, firedSlot, minutesBetween, windowFor } from '../src/lib/checkin-slots.js';
+import { dueSlot, firedSlot, minutesBetween, userWindow, windowFor } from '../src/lib/checkin-slots.js';
 
 /** A check-in is a message the user expects at a time they chose, so "which slot is due" has to be exact. */
 
@@ -69,6 +69,23 @@ test('a stored time that is not HH:MM is ignored, never fired', () => {
 test('an empty list of times is due never', () => {
   assert.equal(dueSlot([], '09:00'), undefined);
   assert.equal(dueSlot([], '09:00', 120), undefined);
+});
+
+test('the window keeps reaching back to the slot already sent, so the rest of the day is not lost', () => {
+  // A restart at 10:15 catches up 09:00. On the next tick the tick's own window is back to minutes, so without
+  // this the 10:00 check-in (15 minutes late by then) would never be reached.
+  const w = userWindow(1, '09:00', '10:16');
+  assert.equal(w, 81);
+  assert.equal(dueSlot(['09:00', '10:00'], '10:16', w, '09:00'), '10:00', 'the second slot still fires');
+  assert.equal(dueSlot(['09:00', '10:00'], '10:16', 6, '09:00'), undefined, 'which is what a six-minute window does');
+});
+
+test('the widened window still stops at two hours and never reaches yesterday', () => {
+  assert.equal(userWindow(0, '09:00', '11:00'), 120, 'an hour and a half after 09:00 is inside two hours');
+  assert.equal(userWindow(0, '09:00', '18:00'), 120, 'a slot eight hours late is not delivered');
+  assert.equal(userWindow(0, '09:00', '08:00'), 5, 'a clock that went backwards gets only the grace');
+  assert.equal(userWindow(null, undefined, '09:20'), 120, 'nothing fired yet: the first tick keeps the full window');
+  assert.equal(userWindow(1, undefined, '09:20'), 6, 'and later ticks are back to normal');
 });
 
 test('minutesBetween counts forward inside a day and goes negative backwards', () => {
