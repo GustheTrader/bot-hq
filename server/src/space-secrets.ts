@@ -72,7 +72,7 @@ export function listSpaceApps(userId: string, spaceId: string): string[] {
 export function setSpaceApp(userId: string, spaceId: string, slug: unknown, on: boolean): string[] {
   ownSpace(userId, spaceId);
   const app = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
-  if (!/^[a-z0-9][a-z0-9_-]{1,40}$/.test(app)) throw new BoundaryError('Unknown app.');
+  if (!/^[a-z0-9][a-z0-9_-]{1,40}$/.test(app)) throw new BoundaryError('Unknown app.', 400);
   if (on) db.prepare('INSERT OR IGNORE INTO space_apps(space_id,app_slug,created_at) VALUES (?,?,?)').run(spaceId, app, now());
   else db.prepare('DELETE FROM space_apps WHERE space_id=? AND app_slug=?').run(spaceId, app);
   return listSpaceApps(userId, spaceId);
@@ -105,11 +105,11 @@ export function listSpaceSecrets(userId: string, spaceId: string): SpaceSecret[]
 
 export function setSpaceSecret(userId: string, spaceId: string, input: { name?: unknown; value?: unknown; note?: unknown }): SpaceSecret {
   ownSpace(userId, spaceId);
-  const name = typeof input.name === 'string' ? input.name.trim().slice(0, 80) : '';
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
   const value = typeof input.value === 'string' ? input.value : '';
-  if (!/^[A-Za-z][A-Za-z0-9_.-]{1,79}$/.test(name)) throw new BoundaryError('Name it like a variable: letters, digits, dot, dash or underscore.');
-  if (!value) throw new BoundaryError('A secret needs a value.');
-  if (value.length > 8_000) throw new BoundaryError('That value is too long for a secret.');
+  if (!/^[A-Za-z][A-Za-z0-9_.-]{1,79}$/.test(name)) throw new BoundaryError('Name it like a variable: letters, digits, dot, dash or underscore.', 400);
+  if (!value) throw new BoundaryError('A secret needs a value.', 400);
+  if (value.length > 8_000) throw new BoundaryError('That value is too long for a secret.', 400);
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 300) : '';
   const { cipher, iv, tag } = encrypt(value);
   const existing = db.prepare('SELECT id FROM space_secrets WHERE space_id=? AND name=?').get(spaceId, name) as any;

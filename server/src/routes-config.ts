@@ -14,6 +14,7 @@ import { box, boxFor } from './box.js';
 import { clientBoxError, perAccountBoxes } from './boxes.js';
 import { activeSkillIds, MAX_ACTIVE_SKILLS, setSkillActive } from './bot-skills.js';
 import { SkillError } from './skill-library.js';
+import { snapshotSkill } from './skill-versions.js';
 import { orgo } from './orgo.js';
 import { agent37 } from './agent37.js';
 import { LibraryWriteError, libraryName, saveToLibrary } from './library-files.js';
@@ -120,6 +121,7 @@ configApi.post('/bots/:id/skills', async (c) => {
   if (typeof s === 'string') return c.json({ error: s }, 400);
   const id = newId('skl');
   db.prepare('INSERT INTO skills(id,bot_id,name,body,description,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, b.id, s.name, s.body, s.description ?? '', now(), now());
+  snapshotSkill(c.get('user').id, 'bot', { id, name: String(s.name), body: String(s.body) }, 'created');
   return c.json({ skill: toSkill(db.prepare('SELECT * FROM skills WHERE id=?').get(id)) });
 });
 
@@ -132,7 +134,9 @@ configApi.patch('/skills/:id', async (c) => {
   const s = cleanSkill(await c.req.json().catch(() => ({})), true);
   if (typeof s === 'string') return c.json({ error: s }, 400);
   db.prepare('UPDATE skills SET name=?, body=?, description=?, updated_at=? WHERE id=?').run(s.name ?? cur.name, s.body ?? cur.body, s.description ?? cur.description ?? '', now(), cur.id);
-  return c.json({ skill: toSkill(db.prepare('SELECT * FROM skills WHERE id=?').get(cur.id)) });
+  const saved = db.prepare('SELECT * FROM skills WHERE id=?').get(cur.id) as any;
+  snapshotSkill(c.get('user').id, 'bot', { id: saved.id, name: saved.name, body: saved.body }, 'saved');
+  return c.json({ skill: toSkill(saved) });
 });
 
 configApi.delete('/skills/:id', (c) => {

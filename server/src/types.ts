@@ -361,7 +361,26 @@ export interface BoardCard {
   updatedAt: number;
 }
 
-/** A bot's performance review, worked out from the board's history over a period. Times are in ms; null = no data. */
+/** A bot's performance review, worked out from the board's history over a period. Times are in ms; null = no data. *//**
+ * Proof attached to a board card: a diff, a screenshot, test output, a link or a note. What the person needs to
+ * check the work without hunting for it. A bot attaches these as it hands the card back to Review.
+ */
+export type EvidenceKind = 'diff' | 'screenshot' | 'test' | 'link' | 'note';
+export interface BoardEvidence {
+  id: string;
+  cardId: string;
+  kind: EvidenceKind;
+  label: string;
+  /** Test output, a diff, a note; empty for a link or a screenshot. */
+  body: string;
+  /** Where to look (a URL, a file path); empty for test output and notes. */
+  url: string;
+  /** 'user', or 'bot:<id>'. */
+  createdBy: string;
+  createdAt: number;
+}
+
+
 export interface BotReview {
   botId: string;
   name: string;

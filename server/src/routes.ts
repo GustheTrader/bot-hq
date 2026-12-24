@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { isPortraitPreset } from './portraits.js';
 import { Cron } from 'croner';
+import { policyCatalog, toolMap } from './agent/tools.js';
+import { audit } from './lib/telemetry.js';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
@@ -977,6 +979,33 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
+
+/**
+ * Every tool a bot can call and what it is set to, for Settings → Permissions (tools.ts policyCatalog). Registered
+ * before /policies/:tool so the literal path wins.
+ */
+api.get('/policies/catalog', (c) => c.json({ tools: policyCatalog(c.get('user').id) }));
+
+const POLICY_MODES = new Set(['always_allow', 'needs_approval', 'blocked']);
+
+/** Set one tool's mode. `reset` deletes the row, so the tool goes back to what it does by default. */
+api.put('/policies/:tool', async (c) => {
+  const userId = c.get('user').id;
+  const tool = c.req.param('tool');
+  const body = await c.req.json().catch(() => ({} as any));
+  if (body?.mode === 'reset') {
+    db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(userId, tool);
+    return c.json({ ok: true, mode: null });
+  }
+  const mode = String(body?.mode ?? '');
+  if (!POLICY_MODES.has(mode)) return c.json({ error: 'mode is always_allow, needs_approval, blocked or reset.' }, 400);
+  const known = toolMap.has(tool) || /^COMPOSIO_REMOTE_(WORKBENCH|BASH_TOOL)$/.test(tool);
+  if (!known) return c.json({ error: 'Unknown tool.' }, 404);
+  db.prepare('INSERT INTO policies(user_id,tool,mode) VALUES (?,?,?) ON CONFLICT(user_id,tool) DO UPDATE SET mode=excluded.mode').run(userId, tool, mode);
+  audit({ userId, actor: 'user', action: 'policy.set', target: tool, outcome: mode, span: null });
+  return c.json({ ok: true, mode });
+});
+
 api.delete('/policies/:tool', (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });

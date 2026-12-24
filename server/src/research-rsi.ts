@@ -310,6 +310,9 @@ async function evaluate(expId: string, label: string, p: RsiProfile, tasks: RsiT
       const { task, trial } = todo[i++]!;
       const e = getExp(expId)!;
       if (e.status !== 'running') throw new Stop();
+      // A call still in flight when the last run stopped can save its trial a moment later, after this run built its
+      // todo list. Check once more here so that trial is not paid for twice.
+      if (have.get(expId, label, task.id, trial)) continue;
       if (e.used_tokens >= e.max_tokens) throw new RsiError(`Out of model budget (${e.used_tokens.toLocaleString('en-US')} tokens). Give it more to go on; finished trials are kept.`);
       let r: TrialResult | null = null;
       for (let attempt = 1; !r; attempt++) {

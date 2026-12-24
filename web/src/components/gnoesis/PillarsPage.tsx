@@ -18,7 +18,7 @@ export const PILLARS: Pillar[] = [
       { text: 'Tasks, approvals & review gates', status: 'live', how: 'The project board: bots hand cards to Review and only you approve them to Done. Actions in apps connected through Composio can ask first; Bot HQ’s own tools (Macro, Build-flow, leads) don’t.', go: { view: 'hq' }, goLabel: 'Board in HQ activity' },
       { text: 'Proactive agent coworkers', status: 'live', how: 'Check-ins and event triggers start bots on their own; what needs you is collected in one place.', go: { tab: 'attention' }, goLabel: 'Needs attention' },
       { text: 'Auditable routines & workflows', status: 'live', how: 'Scheduled and event routines per bot; every run is kept in the bot’s chat with its tool calls.', go: { tab: 'all' }, goLabel: 'All work' },
-      { text: 'Verify from diffs, screenshots & tests', status: 'partial', how: 'Worktrees, GitHub and artifacts, plus each bot’s live screen. Not yet attached to the card itself.', go: { tab: 'worktrees' }, goLabel: 'Worktrees' },
+      { text: 'Verify from diffs, screenshots & tests', status: 'live', how: 'Each card carries its own evidence: a diff, screenshot, test result, link or note, attached from the card or by the bot itself. Worktrees, GitHub and artifacts are alongside it.', go: { view: 'hq' }, goLabel: 'Board in HQ activity' },
     ],
   },
   {
@@ -26,16 +26,16 @@ export const PILLARS: Pillar[] = [
     items: [
       { text: 'Mixed human + agent org chart', status: 'live', how: 'Drawn automatically from your workspaces, teams, people and bots.', go: { tab: 'org' }, goLabel: 'Org chart' },
       { text: 'Responsibilities, delegation, specialization', status: 'live', how: 'Team leads, members and observers; bots delegate to each other and post to team channels.', go: { view: 'teams' }, goLabel: 'Teams' },
-      { text: 'Governance: who can do what', status: 'partial', how: 'Per-action approvals for apps connected through Composio: always allow, ask first, or blocked. Bot HQ’s own tools (Macro, Build-flow, leads) run without asking.', go: { settings: 'permissions' }, goLabel: 'Permissions' },
-      { text: 'Scoped secrets & company boundaries', status: 'partial', how: 'Workspaces keep bots, teams and projects apart. App connections are still per account, not per workspace.' },
+      { text: 'Governance: who can do what', status: 'live', how: 'Every action a Bot can take is set to always allow, ask first, or blocked, including Bot HQ’s own tools. Workspace roles decide who may change anything at all.', go: { settings: 'permissions' }, goLabel: 'Permissions' },
+      { text: 'Scoped secrets & company boundaries', status: 'live', how: 'Each workspace has its own app allowlist and its own secrets; a Bot is refused before an app is touched and reads a secret only by name inside its workspace.', go: { settings: 'boundaries' }, goLabel: 'Boundaries' },
     ],
   },
   {
     id: 'training', title: 'Agent Employee Training', motto: 'Design, train & evaluate your AI employees.', forWhom: 'Enablers', icon: 'book',
     items: [
-      { text: 'Skill Studio & shared org-wide skills', status: 'partial', how: 'Bot skills, project skills, and the shared library (Zo, Hermes, Anthropic) every bot can read. No version history yet.', go: { tab: 'projects' }, goLabel: 'Projects' },
-      { text: 'Evals & saved test runs', status: 'planned', how: 'An offline eval set exists for the data plane; saved test inputs per bot are not in the app yet.' },
-      { text: 'Active learning loops, quality metrics', status: 'partial', how: 'First-time approval per bot, and your send-back reasons reach the bot (on its cards and in my_review). Bots also keep learned memories. Instructions are not updated automatically.', go: { tab: 'performance' }, goLabel: 'Performance' },
+      { text: 'Skill Studio & shared org-wide skills', status: 'live', how: 'Bot skills and project skills, each with version history: every save keeps the text it replaced and restores in one click. The shared library (Zo, Hermes, Anthropic) is read alongside.', go: { tab: 'training' }, goLabel: 'Training' },
+      { text: 'Evals & saved test runs', status: 'live', how: 'Saved test inputs per bot, graded off a keyword rule or a model judge, run offline through the bot’s instructions and learned corrections. Every run and answer is kept.', go: { tab: 'training' }, goLabel: 'Training' },
+      { text: 'Active learning loops, quality metrics', status: 'live', how: 'First-time approval per bot, your send-back reasons, and a distill step that turns those reasons into correction rules the bot reads. Rules arrive switched off for you to accept.', go: { tab: 'performance' }, goLabel: 'Performance' },
       { text: 'Performance reviews for agents', status: 'live', how: 'A review per bot from its board history: first-time approval, sent back, wait in Review, start to approval, stuck work, and your reasons.', go: { tab: 'performance' }, goLabel: 'Performance' },
     ],
   },
@@ -44,8 +44,8 @@ export const PILLARS: Pillar[] = [
     items: [
       { text: 'Cross-provider runtime: any model, any agent', status: 'live', how: 'Hermes, Claude Code, Codex, Pi, OpenCode and more, with models routed through 9Router.', go: { settings: 'models' }, goLabel: 'Models' },
       { text: 'Sandboxing, integrations & MCP servers', status: 'live', how: 'Each bot has its own screen on the computer, connected apps, and its own MCP server.', go: { settings: 'apps' }, goLabel: 'Apps' },
-      { text: 'SSO, GRC, RBAC & cost controls', status: 'partial', how: 'Sign-in and workspace members. No roles beyond owner and member, and no spend limits yet.' },
-      { text: 'Data privacy, trace collection, compounding data value', status: 'partial', how: 'Every turn and tool call is kept on your own server and feeds memory. No opt-in tracing controls yet.' },
+      { text: 'SSO, GRC, RBAC & cost controls', status: 'live', how: 'Sign-in and workspace members with owner, editor or viewer roles, a monthly spend limit per workspace with a per-person cap, and a usage history. Over the limit, routines and other Bots stop; a turn you start never does.', go: { settings: 'access' }, goLabel: 'Access and spending' },
+      { text: 'Data privacy, trace collection, compounding data value', status: 'live', how: 'The trace is yours: full, redacted or off, kept as long as you choose, downloadable as JSON, erasable, and fed back into memory when it is on.', go: { settings: 'privacy' }, goLabel: 'Privacy' },
     ],
   },
 ];
@@ -71,7 +71,7 @@ export function PillarsPage() {
   const count = (s: Status) => all.filter((i) => i.status === s).length;
   return (
     <div className="pil">
-      <p className="gw-lede">Four things have to work for an organization of AI agents to produce: the tasks, the org, the training and the infrastructure. Here is where Bot HQ stands on each: {count('live')} in place, {count('partial')} partly, {count('planned')} not yet.</p>
+      <p className="gw-lede">Four things have to work for an organization of AI agents to produce: the tasks, the org, the training and the infrastructure. Here is where Bot HQ stands on each: {count('live')} of {all.length} in place{count('partial') ? `, ${count('partial')} partly` : ''}{count('planned') ? `, ${count('planned')} not yet` : ''}.</p>
       <div className="pil-grid">
         {PILLARS.map((p) => (
           <section key={p.id} className="pil-card" aria-labelledby={`pil-${p.id}`}>

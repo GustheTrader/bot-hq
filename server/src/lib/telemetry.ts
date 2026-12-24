@@ -5,6 +5,7 @@ import { BatchSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { db, now } from '../db.js';
+import { auditPolicy, pruneByRetention } from '../privacy.js';
 import { markStopping } from './stopping.js';
 
 /**
@@ -184,11 +185,16 @@ export interface AuditEntry {
 
 const insertAudit = db.prepare('INSERT INTO audit_log(at,user_id,bot_id,actor,action,target,outcome,detail,trace_id,span_id) VALUES (?,?,?,?,?,?,?,?,?,?)');
 
-/** Never throws: an audit write that fails is logged, and the work it describes goes on. */
+/**
+ * Never throws: an audit write that fails is logged, and the work it describes goes on.
+ * The workspace's trace mode decides whether the row is written at all and whether `detail` survives (privacy.ts).
+ */
 export function audit(e: AuditEntry) {
   try {
+    const mode = auditPolicy(e.userId);
+    if (mode === 'off') return;
     const { traceId, spanId } = ids(e.span);
-    const detail = e.detail === undefined ? null : clip(JSON.stringify(redact(e.detail)), 16_000);
+    const detail = e.detail === undefined || mode === 'redacted' ? null : clip(JSON.stringify(redact(e.detail)), 16_000);
     insertAudit.run(now(), e.userId ?? null, e.botId ?? null, e.actor, e.action, e.target ?? null, e.outcome ?? null, detail, traceId, spanId);
   } catch (err: any) {
     console.warn('[audit] write failed:', err?.message ?? err);
@@ -213,12 +219,17 @@ export function listAudit(userId: string, opts: { botId?: string; action?: strin
 
 const safeParse = (s: string) => { try { return JSON.parse(s); } catch { return s; } };
 
-/** Daily prune of rows older than AUDIT_RETENTION_DAYS (0 keeps everything). */
+/**
+ * Daily prune: the workspace-wide AUDIT_RETENTION_DAYS (0 keeps everything) plus each workspace's own setting.
+ * With both, the shorter retention wins for a workspace that set one.
+ */
 export function startAuditPrune() {
-  if (!(AUDIT_DAYS > 0)) return;
   const prune = () => {
-    try { db.prepare('DELETE FROM audit_log WHERE at<?').run(now() - AUDIT_DAYS * 86_400_000); } catch { /* next time */ }
+    if (AUDIT_DAYS > 0) {
+      try { db.prepare('DELETE FROM audit_log WHERE at<?').run(now() - AUDIT_DAYS * 86_400_000); } catch { /* next time */ }
+    }
   };
   prune();
-  setInterval(prune, 86_400_000).unref();
+  pruneByRetention();
+  setInterval(() => { prune(); pruneByRetention(); }, 86_400_000).unref();
 }

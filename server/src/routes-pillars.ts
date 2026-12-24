@@ -9,7 +9,7 @@ import { deleteEvidence, listEvidence, addEvidence, EVIDENCE_KINDS, EVIDENCE_LIM
 import { ProjectError } from './projects.js';
 import { addEvalCase, createEvalSet, deleteEvalCase, deleteEvalSet, EvalError, getEvalSet, listEvalSets, startEvalRun, updateEvalSet } from './evals.js';
 import { listSkillVersions, restoreSkillVersion, type SkillScope } from './skill-versions.js';
-import { deleteSpaceSecret, listSpaceApps, listSpaceSecrets, setSpaceApp, setSpaceSecret } from './space-secrets.js';
+import { BoundaryError, deleteSpaceSecret, listSpaceApps, listSpaceSecrets, setSpaceApp, setSpaceSecret } from './space-secrets.js';
 import { getSpace } from './spaces.js';
 import { deleteLesson, distillLessons, listLessons, setLessonActive } from './learnings.js';
 import { AccessError, budgetState, getLimit, listUsageHistory, memberCap, monthUsage, roleOf, setLimit, setMemberCap, setRole, type Role } from './access.js';
@@ -35,6 +35,7 @@ async function run(c: Context<AuthVars>, fn: () => Response | Promise<Response>)
     if (e instanceof EvalError) return c.json({ error: e.message }, e.status);
     if (e instanceof ProjectError) return c.json({ error: e.message }, e.status);
     if (e instanceof PrivacyError) return c.json({ error: e.message }, 400);
+    if (e instanceof BoundaryError) return c.json({ error: e.message }, e.status);
     if (e instanceof Error && /not found|gone/i.test(e.message)) return c.json({ error: e.message }, 404);
     throw e;
   }

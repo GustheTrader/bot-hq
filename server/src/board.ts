@@ -2,7 +2,8 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { getProject, ProjectError } from './projects.js';
-import type { BoardCard, BoardStage } from './types.js';
+import { recordLesson } from './learnings.js';
+import type { BoardCard, BoardEvidence, BoardStage, EvidenceKind } from './types.js';
 
 /**
  * The project board: a kanban of cards (Backlog → To do → In progress → Review → Done) that people and
@@ -52,6 +53,25 @@ CREATE TABLE IF NOT EXISTS board_moves (
 );
 CREATE INDEX IF NOT EXISTS board_moves_bot ON board_moves(user_id, bot_id, at);
 CREATE INDEX IF NOT EXISTS board_moves_card ON board_moves(card_id, at);
+`);
+
+// How to check the work: a diff, a screenshot, test output, a link or a note, attached to the card. A bot adds
+// these as it hands the card to Review; they stay with the card's history even when it is deleted.
+db.exec(`
+CREATE TABLE IF NOT EXISTS board_evidence (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_id TEXT NOT NULL,
+  -- 'diff' | 'screenshot' | 'test' | 'link' | 'note'
+  kind TEXT NOT NULL DEFAULT 'note',
+  label TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  -- 'user', or 'bot:<id>'.
+  created_by TEXT NOT NULL DEFAULT 'user',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_evidence_card ON board_evidence(card_id, created_at);
 `);
 
 /** Who is changing a card: the signed-in person, or one of their bots (through its tools). */
@@ -164,18 +184,22 @@ export function updateCard(userId: string, id: string, input: CardInput, actor: 
     if (typeof input.position !== 'number' || !Number.isFinite(input.position)) throw new ProjectError('Bad position.');
     next.position = input.position;
   }
+  // A reason only counts when a person sends a card back out of Review; it becomes a lesson for the bot.
+  const sendBackReason = actor.kind === 'user' && r.stage === 'review' && next.stage !== 'done' ? clean(input.reason, BOARD_LIMITS.reason) : '';
   db.transaction(() => {
     db.prepare('UPDATE board_cards SET title=?, note=?, stage=?, project_id=?, bot_id=?, position=?, updated_at=? WHERE id=? AND user_id=?')
       .run(next.title, next.note, next.stage, next.project_id, next.bot_id, next.position, now(), id, userId);
     if (next.stage !== r.stage) {
-      // A reason only counts when a person sends a card back out of Review.
-      const sentBack = actor.kind === 'user' && r.stage === 'review' && next.stage !== 'done';
       // Leaving In progress or Review settles the work done so far: it belongs to the bot that had the card, even
       // if the same change reassigns it. Any other move (starting work, say) goes to the new assignee.
       const credited = r.stage === 'doing' || r.stage === 'review' ? r.bot_id : next.bot_id;
-      logMove(userId, { id, title: next.title, bot_id: credited }, r.stage, next.stage, actor, sentBack ? clean(input.reason, BOARD_LIMITS.reason) : '');
+      logMove(userId, { id, title: next.title, bot_id: credited }, r.stage, next.stage, actor, sendBackReason);
     }
   })();
+  // The reason the person typed is a correction: keep it against the bot so its next turn follows it.
+  if (sendBackReason && r.bot_id) {
+    try { recordLesson(userId, r.bot_id, sendBackReason, 'sendback', id); } catch (e: any) { console.warn('[learnings] could not keep a send-back reason:', e?.message ?? e); }
+  }
   changed(userId);
   return getCard(userId, id)!;
 }
@@ -186,12 +210,69 @@ export function deleteCard(userId: string, id: string): boolean {
   return ok;
 }
 
+// ---------- evidence: how to check the work ----------
+
+export const EVIDENCE_KINDS: readonly EvidenceKind[] = ['diff', 'screenshot', 'test', 'link', 'note'];
+export const EVIDENCE_LIMITS = { perCard: 20, label: 120, body: 20_000, url: 2_000 } as const;
+
+const toEvidence = (r: any): BoardEvidence => ({
+  id: r.id, cardId: r.card_id, kind: r.kind, label: r.label, body: r.body, url: r.url,
+  createdBy: r.created_by, createdAt: r.created_at,
+});
+
+/** Every piece of proof attached to a card, oldest first. */
+export function listEvidence(userId: string, cardId: string): BoardEvidence[] {
+  if (!row(userId, cardId)) throw new ProjectError('Card not found.', 404);
+  return (db.prepare('SELECT * FROM board_evidence WHERE user_id=? AND card_id=? ORDER BY created_at').all(userId, cardId) as any[]).map(toEvidence);
+}
+
+/** A URL is kept only if it is plainly one (a link, a file path on the bot's computer, a screenshot address). */
+const cleanUrl = (v: unknown) => {
+  const s = typeof v === 'string' ? v.trim().slice(0, EVIDENCE_LIMITS.url) : '';
+  if (!s) return '';
+  if (/^\s*javascript:/i.test(s)) return '';
+  return s;
+};
+
+export interface EvidenceInput { kind?: unknown; label?: unknown; body?: unknown; url?: unknown }
+
+/**
+ * Attach proof to a card. A person may attach to any of their cards; a bot only to a card assigned to it, which
+ * is how it answers "how do I check this?" as it hands the work over. A card holds at most 20 pieces.
+ */
+export function addEvidence(userId: string, cardId: string, input: EvidenceInput, actor: Actor = { kind: 'user' }): BoardEvidence {
+  const card = row(userId, cardId);
+  if (!card) throw new ProjectError('Card not found.', 404);
+  if (actor.kind === 'bot' && card.bot_id !== actor.botId) throw new ProjectError('That card is not assigned to you.', 409);
+  const kind = EVIDENCE_KINDS.includes(input.kind as EvidenceKind) ? (input.kind as EvidenceKind) : 'note';
+  const body = clean(input.body, EVIDENCE_LIMITS.body);
+  const url = cleanUrl(input.url);
+  if (!body && !url) throw new ProjectError('Attach something to check: text, test output, a diff, or an address.');
+  if (kind === 'link' && !url) throw new ProjectError('A link needs its address.');
+  const n = (db.prepare('SELECT COUNT(*) n FROM board_evidence WHERE user_id=? AND card_id=?').get(userId, cardId) as any).n;
+  if (n >= EVIDENCE_LIMITS.perCard) throw new ProjectError(`A card holds at most ${EVIDENCE_LIMITS.perCard} pieces of proof. Remove one first.`, 409);
+  const label = oneLine(input.label, EVIDENCE_LIMITS.label) || (kind === 'diff' ? 'Diff' : kind === 'screenshot' ? 'Screenshot' : kind === 'test' ? 'Test run' : kind === 'link' ? 'Link' : 'Note');
+  const id = newId('ev');
+  db.prepare('INSERT INTO board_evidence(id,user_id,card_id,kind,label,body,url,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(id, userId, cardId, kind, label, body, url, actorId(actor), now());
+  changed(userId);
+  return toEvidence(db.prepare('SELECT * FROM board_evidence WHERE id=?').get(id));
+}
+
+export function deleteEvidence(userId: string, evidenceId: string): boolean {
+  const r = db.prepare('SELECT card_id FROM board_evidence WHERE id=? AND user_id=?').get(evidenceId, userId) as any;
+  if (!r) return false;
+  const ok = db.prepare('DELETE FROM board_evidence WHERE id=? AND user_id=?').run(evidenceId, userId).changes > 0;
+  if (ok) changed(userId);
+  return ok;
+}
+
 /** What the bot is told when a person starts a card: the card itself and how to hand it back. */
 export function cardBrief(card: BoardCard): string {
   return [
     `Board card ${card.id}: ${card.title}`,
     card.note ? `\n${card.note}` : '',
-    `\nThis card is now In progress and assigned to you. When the work is finished, call board_move with card_id "${card.id}", stage "review" and a note saying what you did and how the person can check it (a link, a file, a diff or test results). If you get stuck or need something from the person, move it to "todo" with a note saying what you need. Only the person moves it to Done.`,
+    `\nThis card is now In progress and assigned to you. When the work is finished, call board_move with card_id "${card.id}", stage "review" and a note saying what you did, and call board_evidence to attach how the person can check it (a diff, a screenshot, test output, a link). If you get stuck or need something from the person, move it to "todo" with a note saying what you need. Only the person moves it to Done.`,
   ].join('');
 }
 

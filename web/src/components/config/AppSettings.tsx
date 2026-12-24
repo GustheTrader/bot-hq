@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Subscription, Toolkit } from '@shared/types';
+import type { Space, Subscription, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
-import { configApi, type ComputerDetails, type KeyList } from '../../lib/configApi';
+import { configApi, type AccessState, type ComputerDetails, type KeyList, type PolicyItem, type PolicyMode, type Privacy, type SpaceSecret, type TraceMode } from '../../lib/configApi';
+import { api } from '../../lib/api';
 import { relativeShort } from '../../lib/time';
 import type { CSSProperties } from 'react';
 import { PALETTES, useConfigUI, type AppSection, type Palette, type Theme } from '../../configStore';
@@ -33,6 +34,9 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'personas', label: 'Personas' },
   { id: 'wiki', label: 'Wiki' },
   { id: 'permissions', label: 'Permissions' },
+  { id: 'access', label: 'Access and spending' },
+  { id: 'privacy', label: 'Privacy' },
+  { id: 'boundaries', label: 'Boundaries' },
   { id: 'apps', label: 'Connected apps' },
   { id: 'backups', label: 'Backups' },
   { id: 'audit', label: 'Activity log' },
@@ -75,6 +79,9 @@ export function AppSettings() {
           {section === 'personas' && <PersonasSection />}
           {section === 'wiki' && <WikiSection />}
           {section === 'permissions' && <PermissionsSection />}
+          {section === 'access' && <AccessSection />}
+          {section === 'privacy' && <PrivacySection />}
+          {section === 'boundaries' && <BoundariesSection />}
           {section === 'apps' && <AppsSection />}
           {section === 'backups' && <><PageHead title="Backups" sub="Your bots’ memory, Hindsight banks, threads and skills, saved to a private GitHub repo in your own account." /><BackupsSection /></>}
           {section === 'audit' && <><PageHead title="Activity log" sub="Everything your bots did: each run, tool call, approval, message between bots, subagent and Grok Bot job." /><AuditSection /></>}
@@ -337,36 +344,366 @@ function SubscriptionsSection() {
 
 // ---------------------------------------------------------------------------
 
-function humanizeTool(slug: string): { app: string; action: string } {
-  const parts = slug.split(/[_:]/).filter(Boolean);
-  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  if (parts.length < 2) return { app: cap(slug), action: '' };
-  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')) };
+/**
+ * A workspace's boundaries (server/src/space-secrets.ts): which apps its bots may touch, and the secrets only
+ * its bots can read. An empty app list means everything is allowed, so the list is a deny-based chooser.
+ */
+function BoundariesSection() {
+  const [spaces, setSpaces] = useState<Space[] | null>(null);
+  const [spaceId, setSpaceId] = useState('');
+  const [apps, setApps] = useState<Toolkit[]>([]);
+  const [allowed, setAllowed] = useState<string[] | null>(null);
+  const [secrets, setSecrets] = useState<SpaceSecret[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
+
+  useEffect(() => {
+    api.spaces().then((r) => { setSpaces(r.spaces); setSpaceId(r.spaces[0]?.id ?? ''); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([]));
+  }, []);
+
+  const load = useCallback(() => {
+    if (!spaceId) { setAllowed(null); setSecrets(null); return; }
+    Promise.all([configApi.spaceApps(spaceId), configApi.spaceSecrets(spaceId)])
+      .then(([a, s]) => { setAllowed(a.apps); setSecrets(s.secrets); setError(null); })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [spaceId]);
+  useEffect(() => { load(); }, [load]);
+
+  if (error) return <><PageHead title="Boundaries" /><div className="cfg-empty cfg-empty--flat" role="alert">{error}</div></>;
+  if (!spaces) return <><PageHead title="Boundaries" /><div className="cfg-empty cfg-empty--flat">Loading…</div></>;
+  if (!spaces.length) return <><PageHead title="Boundaries" /><div className="cfg-empty cfg-empty--flat">No workspaces yet. Bots with no workspace are unrestricted.</div></>;
+
+  const open = allowed !== null && allowed.length === 0;
+  const isOn = (slug: string) => open || (allowed ?? []).includes(slug);
+  const list = allowed === null ? [] : open ? apps.map((a) => a.slug) : allowed;
+
+  const toggle = async (slug: string, on: boolean) => {
+    setError(null);
+    try {
+      if (!on && open) {
+        const others = apps.map((a) => a.slug).filter((x) => x !== slug);
+        if (!others.length) { setError('This is the only connected app, so it cannot be denied on its own.'); return; }
+        let cur: string[] = [];
+        for (const x of others) cur = (await configApi.setSpaceApp(spaceId, x, true)).apps;
+        setAllowed(cur);
+        return;
+      }
+      setAllowed((await configApi.setSpaceApp(spaceId, slug, on)).apps);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const add = async () => {
+    if (!name.trim() || !value) return;
+    try {
+      await configApi.addSpaceSecret(spaceId, { name: name.trim(), value, note: note.trim() });
+      setName(''); setValue(''); setNote('');
+      load();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  return (
+    <>
+      <PageHead title="Boundaries" sub="Which apps a workspace’s Bots may touch, and secrets only its Bots can read." />
+      <section className="cfg-section">
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">Workspace</div>
+              <div className="cfg-row__sub">Bots in another workspace never see this one’s apps or secrets.</div>
+            </div>
+            <select className="text-input" value={spaceId} onChange={(e) => setSpaceId(e.target.value)} aria-label="Workspace" style={{ maxWidth: 220 }}>
+              {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+        </div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">Apps this workspace may use</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">{open ? 'Every app is allowed' : `${list.length} app${list.length === 1 ? '' : 's'} allowed`}</div>
+              <div className="cfg-row__sub">Turn an app off and the Bots here are refused before the app is touched.</div>
+            </div>
+          </div>
+          {apps.length === 0 ? <div className="cfg-row"><div className="cfg-row__text"><div className="cfg-row__sub">No apps are connected yet, so there is nothing to bound.</div></div></div> : apps.map((a) => (
+            <div key={a.slug} className="cfg-row">
+              <ToolkitLogo name={a.name} logo={a.logo} size={24} radius={6} />
+              <div className="cfg-row__text"><div className="cfg-row__title">{a.name} <code className="cfg-code">{a.slug}</code></div></div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <input type="checkbox" checked={isOn(a.slug)} onChange={(e) => void toggle(a.slug, e.target.checked)} aria-label={`Allow ${a.name}`} />
+                {isOn(a.slug) ? 'Allowed' : 'Denied'}
+              </label>
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">Secrets for this workspace</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">{secrets === null ? 'Loading…' : secrets.length ? `${secrets.length} secret${secrets.length === 1 ? '' : 's'}` : 'No secrets yet'}</div>
+              <div className="cfg-row__sub">A Bot reads one by name with its space_secret tool. The value is never sent back to this page.</div>
+            </div>
+          </div>
+          {(secrets ?? []).map((s) => (
+            <div key={s.id} className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title"><code className="cfg-code">{s.name}</code></div>
+                <div className="cfg-row__sub">{s.note || 'No note'} · set {relativeShort(s.updatedAt)}</div>
+              </div>
+              <ConfirmButton confirmLabel="Delete" onConfirm={async () => { await configApi.deleteSpaceSecret(spaceId, s.id); load(); }}>Delete</ConfirmButton>
+            </div>
+          ))}
+          <div className="cfg-row">
+            <div className="cfg-row__text" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input className="text-input" placeholder="NAME" value={name} onChange={(e) => setName(e.target.value)} aria-label="Secret name" style={{ maxWidth: 160 }} />
+              <input className="text-input" placeholder="value" type="password" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Secret value" style={{ maxWidth: 220 }} />
+              <input className="text-input" placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Secret note" style={{ maxWidth: 200 }} />
+            </div>
+            <button type="button" className="cfg-btn cfg-btn--secondary" disabled={!name.trim() || !value} onClick={() => void add()}>Add secret</button>
+          </div>
+        </div>
+      </section>
+    </>
+  );
 }
 
 function PermissionsSection() {
-  const [policies, setPolicies] = useState<{ tool: string; mode: string }[] | null>(null);
-  const load = useCallback(() => { configApi.policies().then((r) => setPolicies(r.policies)).catch(() => setPolicies([])); }, []);
+  const [tools, setTools] = useState<PolicyItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const load = useCallback(() => {
+    configApi.policyCatalog().then((r) => setTools(r.tools)).catch((e) => { setError(e instanceof Error ? e.message : String(e)); setTools([]); });
+  }, []);
   useEffect(() => { load(); }, [load]);
+
+  const set = (tool: string, mode: PolicyMode) => {
+    setTools((cur) => cur?.map((t) => (t.tool === tool ? { ...t, mode: mode === 'reset' ? (t.defaultDecision === 'allow' ? 'always_allow' : t.defaultDecision === 'ask' ? 'needs_approval' : 'blocked') : mode } : t)) ?? cur);
+    configApi.setPolicy(tool, mode).then(load).catch((e) => { setError(e instanceof Error ? e.message : String(e)); load(); });
+  };
+
+  const q = query.trim().toLowerCase();
+  const shown = (tools ?? []).filter((t) => !q || t.title.toLowerCase().includes(q) || t.tool.includes(q) || t.group.toLowerCase().includes(q));
+  const groups = new Map<string, PolicyItem[]>();
+  for (const t of shown) groups.set(t.group, [...(groups.get(t.group) ?? []), t]);
+  const counts = (tools ?? []).reduce((acc, t) => { acc[t.mode] = (acc[t.mode] ?? 0) + 1; return acc; }, {} as Record<string, number>);
+
   return (
     <>
-      <PageHead title="Permissions" sub="Actions your Bots can take without asking first. Remove one and they’ll ask again next time." />
+      <PageHead title="Permissions" sub="Every action a Bot can take, and whether it does it, asks you first, or never does it. Anything that changes records asks first by default." />
+      {error && <div className="cfg-empty cfg-empty--flat" role="alert">{error}</div>}
       <section className="cfg-section">
         <div className="cfg-card">
-          {policies === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : policies.length === 0 ? (
-            <div className="cfg-empty cfg-empty--flat">Nothing here yet. When you choose “Always allow” on an approval, it shows up here.</div>
-          ) : policies.map((p) => {
-            const h = humanizeTool(p.tool);
-            return (
-              <div key={p.tool} className="cfg-row">
-                <div className="cfg-row__text">
-                  <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}</div>
-                  <div className="cfg-row__sub">{p.mode === 'always_allow' ? 'Always allowed' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'} · <code className="cfg-code">{p.tool}</code></div>
-                </div>
-                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch(() => {})}>Ask again</button>
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">
+                {tools === null ? 'Loading…' : `${tools.length} actions · ${counts.always_allow ?? 0} allowed · ${counts.needs_approval ?? 0} ask first · ${counts.blocked ?? 0} blocked`}
               </div>
-            );
-          })}
+              <div className="cfg-row__sub">Pick “Default” to go back to what an action does out of the box.</div>
+            </div>
+            <input className="text-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search actions" aria-label="Search actions" style={{ maxWidth: 220 }} />
+          </div>
+        </div>
+      </section>
+      {[...groups.entries()].map(([group, items]) => (
+        <section className="cfg-section" key={group}>
+          <div className="cfg-section__label">{group}</div>
+          <div className="cfg-card">
+            {items.map((t) => (
+              <div key={t.tool} className="cfg-row">
+                <div className="cfg-row__text">
+                  <div className="cfg-row__title">{t.title} <code className="cfg-code">{t.tool}</code></div>
+                  <div className="cfg-row__sub">{t.description.length > 150 ? `${t.description.slice(0, 147)}…` : t.description}</div>
+                </div>
+                <select
+                  className="text-input"
+                  value={t.mode}
+                  aria-label={`Permission for ${t.title}`}
+                  onChange={(e) => set(t.tool, e.target.value as PolicyMode)}
+                >
+                  <option value="always_allow">Always do it</option>
+                  <option value="needs_approval">Ask me first</option>
+                  <option value="blocked">Never</option>
+                  <option value="reset">Default ({t.defaultDecision === 'allow' ? 'always do it' : t.defaultDecision === 'ask' ? 'ask first' : 'never'})</option>
+                </select>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+      {tools !== null && shown.length === 0 && <div className="cfg-empty cfg-empty--flat">No action matches “{query}”.</div>}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+const money = (n: number) => (n >= 0.01 || n === 0 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+
+/** Who may do what, and what the workspace may spend in a month (server/src/access.ts). */
+function AccessSection() {
+  const [state, setState] = useState<AccessState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState('');
+  const load = useCallback(() => {
+    configApi.access().then((r) => { setState(r); setLimit(String(r.limit.monthlyUsd || '')); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (error) return <><PageHead title="Access and spending" /><div className="cfg-empty cfg-empty--flat" role="alert">{error}</div></>;
+  if (!state) return <><PageHead title="Access and spending" /><div className="cfg-empty cfg-empty--flat">Loading…</div></>;
+
+  const isOwner = state.role === 'owner';
+  const b = state.budget;
+  const save = () => configApi.setSpendLimit(Number(limit || 0)).then(load).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  return (
+    <>
+      <PageHead title="Access and spending" sub="Who can change things in this workspace, and what its Bots may spend on models in a month." />
+      <section className="cfg-section">
+        <div className="cfg-section__label">This month</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">{money(b.spent)} of {b.limit > 0 ? money(b.limit) : 'no limit'}</div>
+              <div className="cfg-row__sub">
+                {state.usage.events} turns · {(state.usage.inputTokens + state.usage.outputTokens).toLocaleString()} tokens
+                {b.over ? ' · the limit is reached: routines and other Bots stop until the month turns over or you raise it' : b.alert ? ' · close to the limit' : ''}
+              </div>
+            </div>
+            {isOwner && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input className="text-input" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="0 = no limit" aria-label="Monthly limit in dollars" style={{ maxWidth: 130 }} />
+                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={save}>Set limit</button>
+              </div>
+            )}
+          </div>
+          {state.usage.byBot.slice(0, 5).map((u) => (
+            <div key={u.botId ?? 'none'} className="cfg-row">
+              <div className="cfg-row__text"><div className="cfg-row__sub">{u.botId ? <code className="cfg-code">{u.botId}</code> : 'Unattributed'} · {u.events} turns</div></div>
+              <span className="cfg-chip">{money(u.usd)}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">People</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">You</div>
+              <div className="cfg-row__sub">Owner: everything, including roles, limits and privacy.</div>
+            </div>
+            <span className="cfg-chip">Owner</span>
+          </div>
+          {state.members.map((m) => (
+            <div key={m.id} className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">{m.name} <span style={{ opacity: 0.6 }}>{m.email}</span></div>
+                <div className="cfg-row__sub">{m.role === 'viewer' ? 'Can look, cannot change anything' : 'Can do everything except roles, limits and privacy'}</div>
+              </div>
+              {isOwner ? (
+                <select className="text-input" value={m.role} aria-label={`Role for ${m.name}`} onChange={(e) => configApi.setMemberRole(m.id, e.target.value as 'editor' | 'viewer').then(load).catch((err) => setError(err instanceof Error ? err.message : String(err)))}>
+                  <option value="editor">Editor</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+              ) : <span className="cfg-chip">{m.role === 'viewer' ? 'Viewer' : 'Editor'}</span>}
+            </div>
+          ))}
+          {state.members.length === 0 && <div className="cfg-row"><div className="cfg-row__text"><div className="cfg-row__sub">Nobody else is in this workspace yet. Add people under Account → Team members.</div></div></div>}
+        </div>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+const TRACE_MODES: { value: TraceMode; label: string; hint: string }[] = [
+  { value: 'full', label: 'Everything', hint: 'Who did what, with the arguments and payloads. Best for debugging.' },
+  { value: 'redacted', label: 'Who and what only', hint: 'Keeps the action and outcome, drops prompts, file contents and tool arguments.' },
+  { value: 'off', label: 'Nothing', hint: 'The activity log stops recording new rows. Nothing is deleted.' },
+];
+
+/** What trace data Bot HQ keeps, for how long, and how to take it or erase it (server/src/privacy.ts). */
+function PrivacySection() {
+  const [privacy, setPrivacy] = useState<Privacy | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [days, setDays] = useState('');
+  const [role, setRole] = useState<string>('owner');
+  const load = useCallback(() => {
+    Promise.all([configApi.privacy(), configApi.access()])
+      .then(([p, a]) => { setPrivacy(p.privacy); setRole(a.role); setDays(String(p.privacy.retentionDays)); })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (error) return <><PageHead title="Privacy" /><div className="cfg-empty cfg-empty--flat" role="alert">{error}</div></>;
+  if (!privacy) return <><PageHead title="Privacy" /><div className="cfg-empty cfg-empty--flat">Loading…</div></>;
+  const canEdit = role === 'owner';
+  const put = (patch: { traceMode?: TraceMode; retentionDays?: number }) => {
+    setNote(null);
+    configApi.setPrivacy(patch).then((r) => setPrivacy(r.privacy)).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  };
+  return (
+    <>
+      <PageHead title="Privacy" sub="What Bot HQ records about your Bots’ work, for how long, and how to take a copy or erase it." />
+      {note && <div className="cfg-empty cfg-empty--flat">{note}</div>}
+      <section className="cfg-section">
+        <div className="cfg-section__label">Activity trace</div>
+        <div className="cfg-card">
+          {TRACE_MODES.map((m) => (
+            <div key={m.value} className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">{m.label}</div>
+                <div className="cfg-row__sub">{m.hint}</div>
+              </div>
+              {canEdit
+                ? <button type="button" className={`cfg-btn ${privacy.traceMode === m.value ? 'cfg-btn--primary' : 'cfg-btn--secondary'}`} onClick={() => put({ traceMode: m.value })}>{privacy.traceMode === m.value ? 'On' : 'Use this'}</button>
+                : <span className="cfg-chip">{privacy.traceMode === m.value ? 'On' : '—'}</span>}
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">How long</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">{privacy.retentionDays === 0 ? 'Kept until you erase it' : `Erased after ${privacy.retentionDays} days`}</div>
+              <div className="cfg-row__sub">0 keeps everything. Conversations, tasks and cards are never pruned by this.</div>
+            </div>
+            {canEdit && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input className="text-input" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} aria-label="Retention in days" style={{ maxWidth: 100 }} />
+                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => put({ retentionDays: Number(days || 0) })}>Set</button>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">Your data</div>
+        <div className="cfg-card">
+          <div className="cfg-row">
+            <div className="cfg-row__text">
+              <div className="cfg-row__title">Download the activity trace</div>
+              <div className="cfg-row__sub">One JSON file with every recorded action for this workspace.</div>
+            </div>
+            <a className="cfg-btn cfg-btn--secondary" href="/api/pillars/privacy/export" download>Download</a>
+          </div>
+          {canEdit && (
+            <div className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">Erase the activity trace</div>
+                <div className="cfg-row__sub">Deletes the recorded actions only. Bots, conversations, tasks and cards stay. This cannot be undone.</div>
+              </div>
+              <ConfirmButton confirmLabel="Erase it" onConfirm={() => configApi.eraseTrace('erase').then((r) => { setNote(`Erased ${r.deleted} recorded actions.`); }).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>Erase</ConfirmButton>
+            </div>
+          )}
         </div>
       </section>
     </>

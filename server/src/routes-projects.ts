@@ -8,6 +8,7 @@ import {
 } from './projects.js';
 import { guard, startWork, type StartInput } from './routes-launch.js';
 import { addToCode, listWorktrees, resolveProjectFolder } from './code-workspace.js';
+import { snapshotSkill } from './skill-versions.js';
 
 /**
  * Projects: standing notes, skills and a default engine for a piece of ongoing work.
@@ -55,9 +56,19 @@ projectsApi.delete('/:id', (c) => {
 
 // ---------- skills ----------
 
-projectsApi.post('/:id/skills', (c) => guard(c, async () => c.json({ skill: addProjectSkill(c.get('user').id, c.req.param('id'), await body(c)) }, 201)));
+projectsApi.post('/:id/skills', (c) => guard(c, async () => {
+  const userId = c.get('user').id;
+  const skill = addProjectSkill(userId, c.req.param('id'), await body(c));
+  snapshotSkill(userId, 'project', { id: skill.id, name: skill.name, body: skill.body }, 'created');
+  return c.json({ skill }, 201);
+}));
 
-projectsApi.patch('/skills/:skillId', (c) => guard(c, async () => c.json({ skill: updateProjectSkill(c.get('user').id, c.req.param('skillId'), await body(c)) })));
+projectsApi.patch('/skills/:skillId', (c) => guard(c, async () => {
+  const userId = c.get('user').id;
+  const skill = updateProjectSkill(userId, c.req.param('skillId'), await body(c));
+  snapshotSkill(userId, 'project', { id: skill.id, name: skill.name, body: skill.body }, 'saved');
+  return c.json({ skill });
+}));
 
 projectsApi.delete('/skills/:skillId', (c) => (deleteProjectSkill(c.get('user').id, c.req.param('skillId')) ? c.json({ ok: true }) : c.json({ error: 'Skill not found.' }, 404)));
 

@@ -49,6 +49,7 @@ import { workspaceApi } from './routes-workspace.js';
 import { startScreenSleeper } from './screen-sleep.js';
 import { mcpApi } from './mcp.js';
 import { auditApi } from './routes-audit.js';
+import { pillarsApi } from './routes-pillars.js';
 import { initEngines } from './engine.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
@@ -131,6 +132,7 @@ app.route('/api/grok-panel', grokPanelApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api/audit', auditApi);
+app.route('/api/pillars', pillarsApi);
 app.route('/api', api);
 app.route('/api', configApi);
 

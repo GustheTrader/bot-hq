@@ -20,6 +20,7 @@ import { PopOutIcon } from '../PopOutIcon';
 import { OrgChart } from './OrgChart';
 import { PillarsPage } from './PillarsPage';
 import { PerformancePage } from './PerformancePage';
+import { TrainingPage } from './TrainingPage';
 
 /** Small stroke icons for the GnoesisWork sidebar (same 24px grid and 1.8 stroke throughout). */
 const PATHS: Record<string, ReactNode> = {
@@ -48,7 +49,7 @@ export function GwIcon({ name, size = 16 }: { name: keyof typeof PATHS; size?: n
 }
 
 const TITLES: Record<WorkTab, string> = {
-  launch: '', attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance reviews', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
+  launch: '', attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance reviews', training: 'Training', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
 };
 
 /** History: bots' conversations, most recent first, the way Claude lists recent chats. */
@@ -128,7 +129,7 @@ function ComputerEntry() {
 
 /**
  * GnoesisWork: the full-page Work view, laid out like the Claude desktop app. A sidebar (new work, search,
- * what needs you, all work, the org chart, performance, the four pillars, projects, worktrees, artifacts, and the history of conversations) and one main area:
+ * what needs you, all work, the org chart, performance, training, the four pillars, projects, worktrees, artifacts, and the history of conversations) and one main area:
  * the centred composer, a section, or a bot's chat opened in place. "Bot HQ" in the corner goes back.
  */
 export function GnoesisWork() {
@@ -150,6 +151,7 @@ export function GnoesisWork() {
     { id: 'all', label: 'All work', icon: 'list' },
     { id: 'org', label: 'Org chart', icon: 'org' },
     { id: 'performance', label: 'Performance', icon: 'chart' },
+    { id: 'training', label: 'Training', icon: 'spark' },
     { id: 'pillars', label: 'Four pillars', icon: 'pillars' },
     { id: 'projects', label: 'Projects', icon: 'folder' },
     { id: 'worktrees', label: 'Worktrees', icon: 'branch' },
@@ -198,9 +200,9 @@ export function GnoesisWork() {
       <main className={`gw-main${tab === 'chat' ? ' gw-main--chat' : ''}${tab === 'launch' ? ' gw-main--home' : ''}`}>
         {tab === 'chat' ? <ChatView /> : (
           <div className="gw-scroll">
-            <div className={`gw-page${tab === 'org' || tab === 'performance' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
+            <div className={`gw-page${tab === 'org' || tab === 'performance' || tab === 'training' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
               {TITLES[tab] && <h1 className="gw-title">{TITLES[tab]}</h1>}
-              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <AllWork /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
+              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <AllWork /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'training' ? <TrainingPage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
             </div>
           </div>
         )}

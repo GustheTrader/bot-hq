@@ -6,6 +6,7 @@ import { testFlag } from '../grok-guard.js';
 import { macroEnabled } from '../macro.js';
 import { canReach } from '../spaces.js';
 import { activeSkillsFor, activeSkillsPrompt } from '../bot-skills.js';
+import { lessonsPrompt } from '../learnings.js';
 
 /**
  * The connected-apps entries of the tools list. Without COMPOSIO_API_KEY (allowed only with DATA_DIR set) the
@@ -42,6 +43,8 @@ export async function instructionsFor(userId: string, botId: string): Promise<st
   // Library skills turned on in Settings → Skills: named here, loaded with skill_read when the work calls for it.
   let library = '';
   try { library = activeSkillsPrompt(activeSkillsFor(botId)); } catch (e: any) { console.warn(`[skills] could not list the skills on for ${botId}: ${e?.message ?? e}`); }
+  let lessons = '';
+  try { lessons = lessonsPrompt(botId); } catch (e: any) { console.warn(`[learnings] could not read the lessons for ${botId}: ${e?.message ?? e}`); }
   const routines = listRoutines(botId).map((r) => `- ${r.name} (${r.id}): ${r.enabled ? r.description : r.pausedByFailures ? 'paused itself after repeated failures' : 'paused'}; ${r.prompt.slice(0, 120)}`).join('\n');
   let apps = '';
   if (!composioEnabled()) apps = 'not set up on this server';
@@ -81,5 +84,5 @@ You have your own screen on a Linux computer shared by the team: a desktop with 
 - User: ${owner}${user?.email ? ` <${user.email}>` : ''}
 - Connected apps: ${apps || 'none yet'}
 ${team ? `- Other agents on the team:\n${team}` : '- You are the only agent on the team so far.'}${groups ? `\n- Group chats you are in: ${groups}` : ''}
-${routines ? `\n## Your routines in the app\n${routines}\n` : ''}${skills ? `\n## Skills ${owner} gave you\n${skills}\n` : ''}${library}${bot.instructions ? `\n## Instructions from ${owner}\n${bot.instructions}\n` : ''}`;
+${routines ? `\n## Your routines in the app\n${routines}\n` : ''}${skills ? `\n## Skills ${owner} gave you\n${skills}\n` : ''}${library}${bot.instructions ? `\n## Instructions from ${owner}\n${bot.instructions}\n` : ''}${lessons}`;
 }
