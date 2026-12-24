@@ -17,11 +17,11 @@ export class PrivacyError extends Error {}
 db.exec(`CREATE TABLE IF NOT EXISTS privacy_settings (
   user_id TEXT PRIMARY KEY,
   trace_mode TEXT NOT NULL DEFAULT 'full',
-  retention_days INTEGER NOT NULL DEFAULT 365,
+  retention_days INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 )`);
 
-const DEFAULT: Privacy = { traceMode: 'full', retentionDays: 365, updatedAt: null };
+const DEFAULT: Privacy = { traceMode: 'full', retentionDays: 0, updatedAt: null };
 const modes = new Set<TraceMode>(['full', 'redacted', 'off']);
 
 export function getPrivacy(workspaceId: string): Privacy {
@@ -29,7 +29,7 @@ export function getPrivacy(workspaceId: string): Privacy {
   if (!r) return { ...DEFAULT };
   return {
     traceMode: modes.has(r.trace_mode) ? r.trace_mode : 'full',
-    retentionDays: Number.isFinite(r.retention_days) ? r.retention_days : 365,
+    retentionDays: Number.isFinite(r.retention_days) ? r.retention_days : 0,
     updatedAt: r.updated_at ?? null,
   };
 }
