@@ -46,7 +46,10 @@ export function activityPhrase(live: LiveState, rows: Row[], tick: number): stri
   }
   if (kind === 'connecting_service') return nice(a.detail) ? `Working in ${a.detail}` : 'Working in a connected app';
   const list = PHRASES[kind] ?? PHRASES.working;
-  return list[tick % list.length];
+  // A negative tick (the activity started on a clock slightly ahead of this one) or a fractional one used to
+  // index outside the list, and the caption rendered as nothing at all. Wrap it into range instead.
+  const i = Number.isFinite(tick) ? ((Math.trunc(tick) % list.length) + list.length) % list.length : 0;
+  return list[i];
 }
 
 /** One or two words for the status pill under the bot's name. */

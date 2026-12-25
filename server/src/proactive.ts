@@ -1,4 +1,5 @@
 import { addColumn, db, now } from './db.js';
+import { dueSlot, firedSlot, userWindow } from './lib/checkin-slots.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -25,6 +26,7 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
   addColumn('proactivity', 'instructions', "TEXT NOT NULL DEFAULT ''");
   enqueueFn = enqueue;
   setInterval(tick, 60_000).unref();
+  tick(); // a check-in whose time passed while Bot HQ was stopped is due now, not in a minute
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
 }
 
@@ -33,9 +35,32 @@ export function getCheckins(userId: string) {
   return r ? { enabled: !!r.enabled, times: JSON.parse(r.times) as string[], timezone: r.timezone, instructions: (r.instructions ?? '') as string } : { enabled: false, times: ['09:00', '16:30'], timezone: 'UTC', instructions: '' };
 }
 
+/** 24-hour "HH:MM", the only form the tick compares against a local clock. */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MAX_TIMES = 6;
+
+/**
+ * Refuses what it cannot store rather than dropping it: a bot asking for "9:00" used to be told the change
+ * worked, while the filtered-out time left check-ins enabled with nothing to fire them (see MAX_TIMES too).
+ * The caller (the set_checkins tool) turns the thrown message into the bot's answer.
+ */
 export function setCheckins(userId: string, p: { enabled?: boolean; times?: string[]; timezone?: string; instructions?: string }) {
   const cur = getCheckins(userId);
-  const times = (p.times ?? cur.times).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).slice(0, 6);
+  const wanted = p.times ?? cur.times;
+  if (!Array.isArray(wanted)) throw new Error('Check-in times must be a list of "HH:MM" strings. Nothing was changed.');
+  const bad = wanted.filter((t) => typeof t !== 'string' || !TIME_RE.test(t));
+  if (bad.length) {
+    const shown = bad.slice(0, 3).map((t) => JSON.stringify(t)).join(', ');
+    throw new Error(`Check-in times are "HH:MM" on a 24-hour clock, e.g. 09:00 or 16:30 — not ${shown}. Nothing was changed.`);
+  }
+  // Count distinct times: seven copies of 09:00 is one check-in a day, not seven.
+  const times = [...new Set(wanted)];
+  if (times.length > MAX_TIMES) {
+    throw new Error(`At most ${MAX_TIMES} check-ins a day — that would be ${times.length}. Nothing was changed.`);
+  }
+  if (times.length === 0 && (p.enabled ?? cur.enabled)) {
+    throw new Error('Check-ins need at least one time. Set times, or turn check-ins off instead. Nothing was changed.');
+  }
   const tz = p.timezone ?? cur.timezone;
   new Intl.DateTimeFormat('en-US', { timeZone: tz }); // throws on a bad zone
   const instructions = p.instructions === undefined ? cur.instructions : p.instructions;
@@ -58,17 +83,29 @@ function localParts(tz: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
 }
 
+/**
+ * How late a tick may be and still fire: one minute of ticking plus a slow loop. The window widens with the time
+ * since the last tick (up to `MAX_CATCH_UP_MIN`), because the ticker only runs while the process does — a machine
+ * that slept straight through 09:00 comes back with a tick hours late, and the check-in would otherwise be lost
+ * for the day. A slot already fired today never fires twice, so a wide window cannot duplicate a check-in.
+ */
+let lastTickAt: number | null = null;
+
 function tick() {
   if (!enqueueFn) return;
+  const startedAt = Date.now();
+  const elapsed = lastTickAt === null ? null : (startedAt - lastTickAt) / 60_000;
+  lastTickAt = startedAt;
   const rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
   for (const r of rows) {
     try {
       const { date, hm } = localParts(r.timezone);
       const times: string[] = JSON.parse(r.times);
-      const slot = times.find((t) => minutesBetween(t, hm) >= 0 && minutesBetween(t, hm) < 5);
+      const fired = firedSlot(r.last_fired, date);
+      const window = userWindow(elapsed, fired, hm);
+      const slot = dueSlot(times, hm, window, fired);
       if (!slot) continue;
       const key = `${date} ${slot}`;
-      if (r.last_fired === key) continue;
       db.prepare('UPDATE proactivity SET last_fired=? WHERE user_id=?').run(key, r.user_id);
       fireCheckin(r.user_id, r.silent_streak);
     } catch (e) {
@@ -76,12 +113,6 @@ function tick() {
     }
   }
 }
-
-const minutesBetween = (from: string, to: string) => {
-  const [fh, fm] = from.split(':').map(Number);
-  const [th, tm] = to.split(':').map(Number);
-  return th * 60 + tm - (fh * 60 + fm);
-};
 
 export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
