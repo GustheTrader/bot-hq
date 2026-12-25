@@ -83,7 +83,7 @@ Paths stay the same as Zo on purpose. Change only the addresses (use the names f
 
 | Key | New value |
 |---|---|
-| `APP_URL` | unchanged (the Vercel site) |
+| `APP_URL` | `https://hq.<domain>` |
 | `SERVER_URL` | `https://hq.<domain>` |
 | `PUBLIC_WS_URL` | `wss://hq.<domain>` |
 | `MCP_BASE_URL` | leave `http://127.0.0.1:8797` (it is local) |
@@ -143,19 +143,16 @@ Things tied to the old address or to the machine itself:
   have tied them to the old machine. If one asks again, sign in once on the new server (`codex login`, `claude` then
   `/login`, `pi`). Thoth runs on Codex, so check it first.
 - [ ] **T3 pairing.** Make a fresh token on the new server (`t3-real pair --ttl 30m --label new-host`) and pair again.
-  Then set `VITE_T3_WORKSPACE_URL=https://code.<domain>` in Vercel's environment and redeploy the web app.
+  Then set `VITE_T3_WORKSPACE_URL=https://code.<domain>` in the new server's environment and build the web app again.
 - [ ] **Anything else on Zo that a bot calls** (for example the other local services Zo runs). Bot HQ's `.env` does not
   need them, but a bot's own tools or skills might. Test a few bots (below) and read their logs.
 
-## 8. Rehearse on a Vercel preview, before touching production
+## 8. Rehearse on a spare address, before touching production
 
-Make a branch that changes only the destination in `vercel.json`:
+If `hq.<domain>` already leads to Zo, give the new server's tunnel a spare name for now, such as `hq-new.<domain>`, and
+use that name for `APP_URL`, `SERVER_URL` and `PUBLIC_WS_URL` in step 3 until the cutover.
 
-```json
-{ "source": "/api/:path*", "destination": "https://hq.<domain>/api/:path*" }
-```
-
-Open the preview URL and check, signed in:
+Open the spare address and check, signed in:
 - [ ] The roster loads and every bot shows its right engine.
 - [ ] Work > Launch lists skills; a harmless "reply with just OK" request on Sam gets an answer.
 - [ ] A bot's screen opens (this uses WebSockets, so it proves `PUBLIC_WS_URL`).
@@ -167,12 +164,13 @@ Open the preview URL and check, signed in:
 1. Stop work: let running turns finish, or tell people.
 2. On Zo, stop the `bot-hq` service. Re-run the step 2 `sqlite3 .backup` and `rsync` commands (only changes move).
 3. On the new server: `systemctl restart bot-hq`, re-check step 6.
-4. Merge the `vercel.json` branch. Vercel redeploys on its own.
+4. In Cloudflare, move the public hostname `hq.<domain>` from Zo's tunnel to the new server's tunnel. If you rehearsed
+   on a spare name, put `hq.<domain>` back in the new server's `.env` and restart `bot-hq`.
 5. Check the live site against the step 8 list.
 
 ## 10. Rollback (about 2 minutes)
 
-Revert the `vercel.json` change (the site points back at Zo) and start the `bot-hq` service on Zo. Because Zo was left
+Move the public hostname `hq.<domain>` back to Zo's tunnel and start the `bot-hq` service on Zo. Because Zo was left
 as it was, nothing else is needed. If work happened on the new server in the meantime, that chat history is on the new
 server only, so decide before reverting.
 

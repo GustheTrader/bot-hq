@@ -369,7 +369,7 @@ const sameSite = (a: string, b: string) => a.split('.').slice(-2).join('.') === 
 /**
  * The team's Zulip channel, shown in the page. Bot HQ's /api/zulip/open signs the person in to Zulip and opens the
  * channel. Inside a frame that only works when Bot HQ and Zulip share a site (Zulip's cookies are SameSite=Lax), so
- * elsewhere (e.g. the vercel.app address) the chat opens in its own tab instead.
+ * elsewhere (e.g. the server's own address) the chat opens in its own tab instead.
  */
 function TeamChat({ teamId, chatUrl }: { teamId: string; chatUrl: string }) {
   const src = `/api/zulip/open?team=${encodeURIComponent(teamId)}`;

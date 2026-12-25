@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { cloudflareReady, workersAi } from './cloudflare-ai.js';
 import { db, now } from './db.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { badJson } from './lib/http-errors.js';
@@ -113,12 +114,6 @@ export function avatarPrompt(prompt: string, style: string | undefined): string 
   return `Square avatar, head and shoulders of one character, centred, facing the viewer: ${prompt}${hint}. Rich colour, dark background, no text, no watermark, no border.`;
 }
 
-const generator = () => {
-  const account = process.env.CLOUDFLARE_AI_ACCOUNT_ID ?? '';
-  const token = process.env.CLOUDFLARE_AI_TOKEN ?? '';
-  return account && token ? { account, token } : null;
-};
-
 /** At most this many drawings per workspace per hour, so a stuck button cannot run through the daily allowance. */
 const PER_HOUR = 30;
 const recent = new Map<string, number[]>();
@@ -134,11 +129,11 @@ function allowDrawing(userId: string): boolean {
 type Fetch = typeof fetch;
 /** Draws one image; returns a JPEG data URL. `fetchImpl` is for tests. */
 export async function drawAvatar(prompt: string, style: string | undefined, fetchImpl: Fetch = fetch): Promise<string> {
-  const g = generator();
+  const g = workersAi('@cf/black-forest-labs/flux-1-schnell');
   if (!g) throw new InputError('Image generation is not set up on this server.');
-  const res = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(g.account)}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+  const res = await fetchImpl(g.url, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${g.token}`, 'Content-Type': 'application/json' },
+    headers: g.headers,
     body: JSON.stringify({ prompt: avatarPrompt(prompt, style), steps: 6, seed: Math.floor(Math.random() * 2 ** 31) }),
     signal: AbortSignal.timeout(60_000),
   });
@@ -166,7 +161,7 @@ const guard = async (c: Context<AuthVars>, fn: () => Promise<Response> | Respons
 
 avatarsApi.get('/', (c) => {
   const rows = db.prepare('SELECT id, name, image FROM avatars WHERE user_id=? ORDER BY created_at DESC').all(c.get('user').id);
-  return c.json({ avatars: rows, generate: { available: !!generator(), styles: Object.keys(AVATAR_STYLES) } });
+  return c.json({ avatars: rows, generate: { available: cloudflareReady(), styles: Object.keys(AVATAR_STYLES) } });
 });
 
 avatarsApi.post('/', (c) => guard(c, async () => {
@@ -193,7 +188,7 @@ avatarsApi.post('/generate', (c) => guard(c, async () => {
   const prompt = text(b.prompt, 'description', 400);
   if (!prompt) throw new InputError('Describe the avatar you want.');
   const style = typeof b.style === 'string' && AVATAR_STYLES[b.style] ? b.style : undefined;
-  if (!generator()) return c.json({ error: 'Image generation is not set up on this server.' }, 503);
+  if (!cloudflareReady()) return c.json({ error: 'Image generation is not set up on this server.' }, 503);
   if (!allowDrawing(c.get('user').id)) return c.json({ error: `That is ${PER_HOUR} drawings this hour. Try again later.` }, 429);
   return c.json({ image: await drawAvatar(prompt, style) });
 }));

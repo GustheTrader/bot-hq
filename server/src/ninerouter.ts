@@ -32,7 +32,7 @@ export const ROUTER_PROVIDERS: RouterProviderDef[] = [
   { id: 'nvidia', name: 'NVIDIA NIM', group: 'free', note: 'DeepSeek V4, GLM 5.2, Kimi K2.6, MiniMax M3, Nemotron. Free developer credits.', keyUrl: 'https://build.nvidia.com/' },
   { id: 'cerebras', name: 'Cerebras', group: 'free', note: 'Qwen 3 235B / 32B, GLM 4.7. Free tier, very fast.', keyUrl: 'https://cloud.cerebras.ai/' },
   { id: 'groq', name: 'Groq', group: 'free', note: 'Qwen3 32B and Llama. Free tier, very fast.', keyUrl: 'https://console.groq.com/keys' },
-  { id: 'cloudflare-ai', name: 'Cloudflare Workers AI', group: 'free', note: 'Kimi K2.6, GLM 4.7 Flash, Qwen. Free daily allowance.', keyUrl: 'https://dash.cloudflare.com/profile/api-tokens', extra: { field: 'accountId', label: 'Account ID' } },
+  { id: 'cloudflare-ai', name: 'Cloudflare Workers AI', group: 'free', note: 'GLM 4.7 Flash, Gemma 4, Qwen. Free daily allowance.', keyUrl: 'https://dash.cloudflare.com/profile/api-tokens', extra: { field: 'accountId', label: 'Account ID' } },
   { id: 'openrouter', name: 'OpenRouter', group: 'free', note: 'Its free open models. The bots only ever ask for open models through it.', keyUrl: 'https://openrouter.ai/keys' },
   { id: 'deepseek', name: 'DeepSeek', group: 'paid', note: 'DeepSeek V4 on its own API. Cheap.', keyUrl: 'https://platform.deepseek.com/api_keys' },
   { id: 'glm', name: 'GLM (Z.ai)', group: 'paid', note: 'GLM 5.x coding models. About $0.6 per million tokens.', keyUrl: 'https://z.ai/manage-apikey/apikey-list' },

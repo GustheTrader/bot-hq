@@ -55,7 +55,7 @@ Harness loop ──tools/call run_code {code}──▶ Bot HQ /mcp/<botId>
 | Option | Isolation | Cost / risk | Verdict |
 |---|---|---|---|
 | A. `workerd` on Zo (process service, 127.0.0.1) running the codemode Worker | Real V8 isolates, network blocked | Free, no Cloudflare account; Worker Loader is supported locally | **Start here** |
-| B. Same Worker deployed to Cloudflare | Same, plus Cloudflare's edge | Beta/pricing unknown; each inner call goes Worker → Vercel → Zo | Switch by changing `CODEMODE_URL` once the GA terms are known |
+| B. Same Worker deployed to Cloudflare | Same, plus Cloudflare's edge | Beta/pricing unknown; each inner call goes Worker → Zo | Switch by changing `CODEMODE_URL` once the GA terms are known |
 | C. In-process Node sandbox (QuickJS/isolated-vm) | Weaker, runs in Bot HQ's process | No extra service | Fallback only |
 
 A and B run **the same Worker code**. Bot HQ only knows `CODEMODE_URL` + `CODEMODE_SECRET`.

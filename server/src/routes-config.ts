@@ -26,6 +26,7 @@ import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { HQ_FREE } from './free-llm.js';
+import { cloudflareStatus, testCloudflare } from './cloudflare-ai.js';
 import { sandboxUid } from './sandbox.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
@@ -527,6 +528,18 @@ configApi.post('/computer/models-router/test', async (c) => {
   const model = String(p.model ?? '');
   if (!(ROUTER_MODELS as readonly string[]).includes(model)) return c.json({ error: 'Unknown model group.' }, 400);
   return c.json(await testModel(model));
+});
+
+/** Settings → Models → Cloudflare AI: what is set up and how much was used, never the key. Owner only: it is the owner's account. */
+configApi.get('/computer/cloudflare', async (c) => {
+  if (!ownsComputer(c.get('user'))) return c.json({ status: null });
+  return c.json({ status: await cloudflareStatus() });
+});
+configApi.post('/computer/cloudflare/test', async (c) => {
+  if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer can test this.' }, 403);
+  const p = await c.req.json().catch(() => ({}));
+  if (p.what !== 'model' && p.what !== 'browser') return c.json({ error: 'Unknown test.' }, 400);
+  return c.json(await testCloudflare(p.what));
 });
 
 /** Keys reach every agent on the computer, so only the person who owns it (its primary bot) manages them. */

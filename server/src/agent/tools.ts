@@ -18,7 +18,8 @@ import { dataGrep, dataList, dataRead, dataSearch, DataError, defaultConfig, war
 import { bf, BuildflowError, buildflowEnabled } from '../buildflow.js';
 import { formatRecall, MemoryBankError, pickBanks, recall, retain } from '../memory-banks.js';
 import { crmConfig, listLeads, setupCrm, upsertLeads } from '../leads-crm.js';
-import { webRead, webSearch, webSearchEnabled } from '../websearch.js';
+import { webRead, webReadEnabled, webScreenshot, webScreenshotEnabled, webSearch, webSearchEnabled } from '../websearch.js';
+import { saveToLibrary } from '../library-files.js';
 import { listLibrarySkills, readLibrarySkill, skillFiles, SkillError } from '../skill-library.js';
 import { addEvidence, BOT_STAGES, createCard, listCards, listEvidence, updateCard } from '../board.js';
 import { readSecretForBot, secretNamesForBot } from '../space-secrets.js';
@@ -208,7 +209,7 @@ const scopeParam = (all: boolean) => ({
   description: `me = your own memory, team = the memory of a team you are on, everyone = memory shared by every bot in your workspace${all ? ', all = all of them (default)' : ' (default: me)'}.`,
 });
 
-/** Open-web search and reading through Firecrawl; offered only when FIRECRAWL_API_KEY is set. */
+/** The open web: search through Firecrawl, reading through Firecrawl or Cloudflare's browser, screenshots through that browser. Each is offered only when its key is set. */
 const WEB_TOOLS: ToolDef[] = [
   {
     name: 'web_search',
@@ -239,7 +240,24 @@ const WEB_TOOLS: ToolDef[] = [
       return { output: head + (p.text || '(The page had no readable text.)') + (p.cut ? '\n\n[Cut: the page is longer.]' : ''), summary: `Read ${p.title || new URL(p.url).hostname}`.slice(0, 80) };
     },
   },
+  {
+    name: 'web_screenshot',
+    description: 'Take a picture of a public web page, as a visitor who is not signed in sees it, and save it in your Library. Use it to check how a page looks or as proof on a board card (board_evidence, kind screenshot). To read a page, use web_read: it is quicker and there are few screenshots per hour. Pages on your own computer (localhost) can\'t be reached; use your browser for those.',
+    parameters: obj({
+      url: { type: 'string', description: 'Full http(s) link.' },
+      full_page: { type: 'boolean', description: 'The whole page instead of the first screen (default false).' },
+    }, ['url']),
+    activity: 'reading_web',
+    label: 'Taking a screenshot',
+    impl: async (a, ctx) => {
+      const { url, image } = await webScreenshot(ctx.userId, a.url, a.full_page === true);
+      const host = new URL(url).hostname;
+      const saved = await saveToLibrary({ id: ctx.botId, user_id: ctx.userId }, 'screenshots', `${host} ${new Date().toISOString().slice(0, 10)}.jpg`, image);
+      return { output: `Saved the screenshot of ${url} as ${LIBRARY_ROOT}/${ctx.botId}/${saved}`, summary: `Screenshot of ${host}`.slice(0, 80) };
+    },
+  },
 ];
+const webTools = () => WEB_TOOLS.filter((t) => (t.name === 'web_search' ? webSearchEnabled() : t.name === 'web_read' ? webReadEnabled() : webScreenshotEnabled()));
 
 /** The project board (kanban) shared with the person. A bot works its own cards and hands them to Review; only the person moves a card to Done. */
 const BOARD_SHOW = 60;
@@ -964,7 +982,7 @@ export const TOOLS: ToolDef[] = [
   ...DATA_TOOLS,
   ...MEMORY_TOOLS,
   ...(buildflowEnabled() ? BUILDFLOW_TOOLS : []),
-  ...(webSearchEnabled() ? WEB_TOOLS : []),
+  ...webTools(),
   ...RESEARCH_TOOLS,
 ];
 

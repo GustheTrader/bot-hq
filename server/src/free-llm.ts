@@ -6,6 +6,7 @@ import YAML from 'yaml';
 import type { Context } from 'hono';
 import { db } from './db.js';
 import { env } from './env.js';
+import { backupTarget } from './cloudflare-ai.js';
 import { savedKeys } from './provider-keys.js';
 
 /**
@@ -22,12 +23,12 @@ export const OLLAMA_CLOUD_URL = (process.env.OLLAMA_CLOUD_URL ?? 'https://ollama
 const ollamaKey = () => savedKeys()['ollama-cloud'] || process.env.OLLAMA_API_KEY || '';
 
 /**
- * The backup when Ollama Cloud fails (no answer, 429 or 5xx) or no Ollama key is saved: a provider from the computer's
+ * The first backup when Ollama Cloud fails or no Ollama key is saved (the second is Cloudflare): a provider from the computer's
  * own Hermes settings, FREE_FALLBACK (default modal-deepseek; "none" turns it off). Its key is fetched here, on the
  * server, by its own key_cmd (or api_key), and like the Ollama key it never reaches the bot.
  */
 export const FREE_FALLBACK = (process.env.FREE_FALLBACK ?? 'modal-deepseek').trim();
-type Target = { name: string; url: string; key: string; model: string };
+type Target = { name: string; url: string; key: string; model: string; headers?: Record<string, string> };
 /** Only a backup that was found is kept (10 minutes): one failed lookup is tried again on the next request. */
 let fallbackCache: { at: number; target: Target } | null = null;
 
@@ -71,36 +72,42 @@ export async function fallbackTarget(): Promise<Target | null> {
   return null;
 }
 
-/** Set when neither Ollama Cloud nor a backup is set up: a configuration problem (503), not a failed answer (502). */
+/** Set when neither Ollama Cloud nor any backup is set up: a configuration problem (503), not a failed answer (502). */
 export class NotSetUp extends Error {}
 
 const callModel = (t: Target, body: any, accept: string) => fetch(`${t.url}/chat/completions`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json', authorization: `Bearer ${t.key}`, accept },
+  headers: { ...t.headers, 'content-type': 'application/json', authorization: `Bearer ${t.key}`, accept },
   body: JSON.stringify({ ...body, model: t.model }), // held to the free model, whatever was asked
   signal: AbortSignal.timeout(15 * 60_000),
 }).catch((e) => e as Error);
 
-const failed = (up: Response | Error) => up instanceof Error || up.status === 429 || up.status >= 500;
+/** No answer, busy, broken, or this server's key refused or out of credit (401, 402, 403): the bot can't fix any of those. */
+const failed = (up: Response | Error) => up instanceof Error || [401, 402, 403, 429].includes(up.status) || up.status >= 500;
 
 /**
- * Ollama Cloud first; the backup is looked up only when Ollama fails (no answer, 429, 5xx) or has no key, so a healthy
- * request never waits on the backup's key_cmd.
+ * Ollama Cloud first, then FREE_FALLBACK, then an open model on Cloudflare (docs/CLOUDFLARE.md). A backup is looked up
+ * only once everything before it has failed, so a healthy request never waits on a backup's key_cmd.
  */
 export async function complete(body: any, accept: string): Promise<Response | Error> {
   const key = ollamaKey();
-  let first: Response | Error | null = null;
-  if (key) {
-    first = await callModel({ name: 'ollama-cloud', url: OLLAMA_CLOUD_URL, key, model: env.freeModel }, body, accept);
-    if (!failed(first)) return first;
+  const targets: (() => Promise<Target | null> | Target | null)[] = [
+    () => (key ? { name: 'ollama-cloud', url: OLLAMA_CLOUD_URL, key, model: env.freeModel } : null),
+    fallbackTarget,
+    backupTarget,
+  ];
+  let last: { name: string; up: Response | Error } | null = null;
+  for (const find of targets) {
+    const t = await find();
+    if (!t) continue;
+    if (last) {
+      console.warn(`[free-llm] ${last.name} failed (${last.up instanceof Error ? last.up.message : last.up.status}); trying ${t.name}`);
+      if (!(last.up instanceof Error)) await last.up.body?.cancel().catch(() => {});
+    }
+    last = { name: t.name, up: await callModel(t, body, accept) };
+    if (!failed(last.up)) break;
   }
-  const fb = await fallbackTarget();
-  if (!fb) return first ?? new NotSetUp('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set up.');
-  if (first) {
-    console.warn(`[free-llm] ollama-cloud failed (${first instanceof Error ? first.message : first.status}); trying ${fb.name}`);
-    if (!(first instanceof Error)) await first.body?.cancel().catch(() => {});
-  }
-  return callModel(fb, body, accept);
+  return last?.up ?? new NotSetUp('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set up.');
 }
 
 /**

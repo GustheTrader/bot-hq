@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { configApi, type RouterConnection, type RouterFeature, type RouterInfo, type RouterProviderDef, type RouterTest } from '../../lib/configApi';
+import { CloudflareCard } from './CloudflareCard';
 import { ConfirmButton, Switch } from './ui';
 
 /**
@@ -50,6 +51,7 @@ export function ModelsSection() {
           <NotOffered info={info} />
         </>
       )}
+      <CloudflareCard />
     </>
   );
 }
