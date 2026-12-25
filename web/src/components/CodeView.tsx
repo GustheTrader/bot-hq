@@ -4,7 +4,7 @@ import { useConfigUI, type CodeAppId } from '../configStore';
 import { api, type CodeAppsResponse } from '../lib/api';
 
 /**
- * Code: T3 Code, OpenCode, herdr and Cloudroom, each running on the bots' computer and shown here edge to edge. Each tool
+ * Code: T3 Code, OpenCode, herdr, Cloudroom and Pi Roam, each running on the bots' computer and shown here edge to edge. Each tool
  * lives on its own subdomain; opening one asks the server for a one-time pass that signs this browser in there
  * (see server/src/code-apps.ts). A tool opened once stays loaded while you switch tabs, so its session keeps going.
  */
@@ -13,7 +13,11 @@ export const CODE_TABS: readonly { id: CodeAppId; name: string; about: string }[
   { id: 'opencode', name: 'OpenCode', about: 'OpenCode in the browser' },
   { id: 'herdr', name: 'herdr', about: 'Every coding agent in one terminal' },
   { id: 'cloudroom', name: 'Cloudroom', about: 'Cloud work on the bots’ computer, off this machine' },
+  { id: 'roam', name: 'Pi Roam', about: 'The Pi coding agent’s own workspace, built on Pi Durable' },
 ];
+
+/** Pi Roam refuses to be shown inside another page, so it opens in a tab of its own, signed in. */
+const OWN_TAB: ReadonlySet<CodeAppId> = new Set(['roam']);
 
 /**
  * Code tools on other sites, opened in a new tab. Google AI Studio refuses to be shown inside another page
@@ -37,7 +41,7 @@ export function CodeView() {
 
   // Sign in to the tool the first time its tab is shown (and again after Reload).
   useEffect(() => {
-    if (!app?.running || frames[active]) return;
+    if (!app?.running || frames[active] || OWN_TAB.has(active)) return;
     let gone = false;
     setError(null);
     api.codeEnter(active).then((r) => { if (!gone) setFrames((f) => ({ ...f, [active]: r.url })); }).catch((e) => { if (!gone) setError(e.message); });
@@ -61,10 +65,11 @@ export function CodeView() {
   let notice: string | null = null;
   if (!info && !error) notice = 'Loading…';
   else if (!info) notice = null;
-  else if (!info.domain) notice = 'The Code tools are not set up on this server yet: they need a domain (CODE_DOMAIN) with t3., opencode., herdr. and cloudroom. pointed at it.';
+  else if (!info.domain && !info.local) notice = 'The Code tools are not set up on this server yet: they need a domain (CODE_DOMAIN) with t3., opencode., herdr. and cloudroom. pointed at it.';
   else if (!info.owner) notice = 'Only the owner of the bots’ computer, and the accounts the owner allows, can open the Code tools, because they run commands on it.';
   else if (!app) notice = `${tab.name} is not set up on this server.`;
-  else if (!app.running) notice = `${tab.name} is not running on the computer right now. Try Reload in a moment.`;
+  else if (!app.running) notice = `${tab.name} is not running on ${info.local ? 'this' : 'the'} computer right now. ${info.local && active === 'roam' ? 'Run pi-roam in a terminal, then Reload.' : 'Try Reload in a moment.'}`;
+  const ownTab = !notice && !!app && OWN_TAB.has(active);
   // The tools keep their sign-in in browser storage, which browsers only allow inside a page on the same site.
   const home = info?.domain ? `https://hq.${info.domain}/` : null;
   const sameSite = !!info?.domain && (location.hostname === info.domain || location.hostname.endsWith(`.${info.domain}`));
@@ -95,6 +100,12 @@ export function CodeView() {
       )}
       {error && <div className="code-view__notice code-view__notice--error" role="alert">{error}</div>}
       {notice && !frames[active] && <div className="code-view__notice" role="status">{notice}</div>}
+      {ownTab && (
+        <div className="code-view__notice">
+          <p>{tab.name} is running. It opens in its own tab, because it can’t be shown inside another page.</p>
+          <button type="button" className="btn btn--primary" onClick={() => void newTab()}>Open {tab.name}</button>
+        </div>
+      )}
       {CODE_TABS.map((t) => frames[t.id] && (
         <iframe key={`${t.id}:${frames[t.id]}`} className="buildflow-view__frame" src={frames[t.id]} title={t.name}
           hidden={t.id !== active} allow="clipboard-read; clipboard-write; fullscreen" />

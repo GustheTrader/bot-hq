@@ -16,6 +16,10 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
+/** An access token as the list shows it (server/src/access-tokens.ts). Its value is returned once, when it is made. */
+export interface AccessToken { id: string; name: string; prefix: string; scope: 'read' | 'message'; createdAt: number; lastUsedAt: number | null; expiresAt: number | null }
+const inSpace = (spaceId: string) => (spaceId ? `?space=${encodeURIComponent(spaceId)}` : '');
+
 /** One row of Settings → Permissions: a tool a bot can call and what it is set to (server/src/agent/tools.ts). */
 export interface PolicyItem { tool: string; title: string; description: string; group: string; defaultDecision: 'allow' | 'ask' | 'block'; mode: string }
 export type PolicyMode = 'always_allow' | 'needs_approval' | 'blocked' | 'reset';
@@ -28,7 +32,7 @@ export interface EvalSetDetail extends EvalSet { caseList: EvalCase[]; runs: Eva
 
 export interface SkillVersion { id: string; scope: 'bot' | 'project'; skillId: string; name: string; body: string; note: string; createdAt: number }
 
-export interface SpaceSecret { id: string; spaceId: string; name: string; note: string; createdAt: number; updatedAt: number }
+export interface SpaceSecret { id: string; spaceId: string | null; name: string; note: string; createdAt: number; updatedAt: number }
 
 export interface Lesson { id: string; botId: string; text: string; source: string; cardId: string | null; timesSeen: number; active: boolean; createdAt: number; updatedAt: number }
 
@@ -344,9 +348,14 @@ policies: () => req<{ policies: { tool: string; mode: string }[] }>('GET', '/pol
 
   spaceApps: (spaceId: string) => req<{ apps: string[] }>('GET', `/pillars/spaces/${spaceId}/apps`),
   setSpaceApp: (spaceId: string, slug: string, enabled: boolean) => req<{ apps: string[] }>('PUT', `/pillars/spaces/${spaceId}/apps`, { slug, enabled }),
-  spaceSecrets: (spaceId: string) => req<{ secrets: SpaceSecret[] }>('GET', `/pillars/spaces/${spaceId}/secrets`),
-  addSpaceSecret: (spaceId: string, p: { name: string; value: string; note?: string }) => req<{ secret: SpaceSecret }>('POST', `/pillars/spaces/${spaceId}/secrets`, p),
-  deleteSpaceSecret: (spaceId: string, secretId: string) => req<{ ok: true }>('DELETE', `/pillars/spaces/${spaceId}/secrets/${secretId}`),
+  // An empty spaceId means the general secrets.
+  secrets: (spaceId: string) => req<{ secrets: SpaceSecret[] }>('GET', `/credentials/secrets${inSpace(spaceId)}`),
+  addSecret: (spaceId: string, p: { name: string; value: string }) => req<{ secret: SpaceSecret }>('POST', `/credentials/secrets${inSpace(spaceId)}`, p),
+  importSecrets: (spaceId: string, text: string) => req<{ saved: SpaceSecret[]; skipped: { line: number; name: string | null; reason: string }[] }>('POST', `/credentials/secrets/import${inSpace(spaceId)}`, { text }),
+  deleteSecret: (spaceId: string, id: string) => req<{ ok: true }>('DELETE', `/credentials/secrets/${id}${inSpace(spaceId)}`),
+  accessTokens: () => req<{ tokens: AccessToken[] }>('GET', '/credentials/tokens'),
+  createAccessToken: (p: { name: string; scope: AccessToken['scope']; expiresInDays: number | null }) => req<{ token: AccessToken; secret: string }>('POST', '/credentials/tokens', p),
+  deleteAccessToken: (id: string) => req<{ ok: true }>('DELETE', `/credentials/tokens/${id}`),
 
   lessons: (botId: string, onlyActive = false) => req<{ lessons: Lesson[] }>('GET', `/pillars/bots/${botId}/lessons${onlyActive ? '?active=on' : ''}`),
   setLesson: (id: string, active: boolean) => req<{ lesson: Lesson }>('PATCH', `/pillars/lessons/${id}`, { active }),

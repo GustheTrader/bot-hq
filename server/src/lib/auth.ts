@@ -4,6 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { env } from '../env.js';
 import { db, now } from '../db.js';
 import { token } from './ids.js';
+import { checkAccessToken, tokenFromHeader } from '../access-tokens.js';
 import type { User } from '../types.js';
 
 const COOKIE = 'grokbot_session';
@@ -61,6 +62,14 @@ export function sessionRefAlive(userId: string, ref: string): boolean {
 }
 
 export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
+  // An access token (access-tokens.ts) is judged on its own: a refused one never falls back to a cookie sent with it.
+  const access = tokenFromHeader(c.req.header('authorization'));
+  if (access) {
+    const v = checkAccessToken(access, c.req.method, c.req.path);
+    if ('error' in v) return c.json({ error: v.error }, v.status);
+    c.set('user', v.user);
+    return next();
+  }
   const u = userFromToken(getCookie(c, COOKIE));
   if (!u) return c.json({ error: 'unauthenticated' }, 401);
   c.set('user', u);
