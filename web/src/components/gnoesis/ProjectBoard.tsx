@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
-import type { BoardCard, BoardStage, Bot, Project } from '@shared/types';
+import type { BoardCard, BoardEvidence, BoardStage, Bot, Project } from '@shared/types';
 import { configApi } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useStore } from '../../store';
@@ -19,7 +19,7 @@ export const COLUMNS: { id: BoardStage; label: string; hint: string }[] = [
 
 type Filter = 'all' | 'none' | string;
 
-function CardEditor({ card, bots, projects, onClose, onSaved }: { card: BoardCard; bots: Bot[]; projects: Project[]; onClose: () => void; onSaved: () => void }) {
+function CardEditor({ card, bots, projects, onClose, onSaved, onChanged }: { card: BoardCard; bots: Bot[]; projects: Project[]; onClose: () => void; onSaved: () => void; onChanged: () => void }) {
   // The card as it was when the editor opened. Save sends only the fields changed here, so a bot moving the card
   // or rewriting its note meanwhile isn't undone by a title edit.
   const [start] = useState(() => ({ title: card.title, note: card.note, botId: card.botId ?? '', projectId: card.projectId ?? '', stage: card.stage }));
@@ -48,6 +48,7 @@ function CardEditor({ card, bots, projects, onClose, onSaved }: { card: BoardCar
           {COLUMNS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
       </div>
+      <EvidenceList cardId={card.id} onChanged={onChanged} />
       <div className="kb-edit__foot">
         <button type="button" className="btn btn--secondary btn--sm proj-danger" disabled={busy} onClick={() => run(() => configApi.deleteCard(card.id))}>Delete</button>
         <span className="proj-spacer" />
@@ -62,6 +63,70 @@ function CardEditor({ card, bots, projects, onClose, onSaved }: { card: BoardCar
           if (Object.keys(patch).length) await configApi.updateCard(card.id, patch);
         })}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
+      {error && <div className="card__error" role="alert">{error}</div>}
+    </div>
+  );
+}
+
+/** The five kinds of proof a card can carry (server/src/board.ts EVIDENCE_KINDS). */
+const EVIDENCE_KINDS = ['note', 'link', 'diff', 'test', 'screenshot'] as const;
+
+/**
+ * How to check the work, attached to the card: a note, a link, a diff, test output or a screenshot. Bots add these
+ * when they hand a card to Review; a person can add or remove them here.
+ */
+function EvidenceList({ cardId, onChanged }: { cardId: string; onChanged: () => void }) {
+  const [items, setItems] = useState<BoardEvidence[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [kind, setKind] = useState<string>('note');
+  const [label, setLabel] = useState('');
+  const [body, setBody] = useState('');
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    configApi.evidence(cardId).then((r) => setItems(r.evidence)).catch((e) => { setError(errText(e, 'Could not load evidence')); setItems([]); });
+  }, [cardId]);
+  useEffect(() => { load(); }, [load]);
+  const add = () => {
+    setError(null);
+    configApi.addEvidence(cardId, { kind, label, body, url })
+      .then(() => { setAdding(false); setLabel(''); setBody(''); setUrl(''); load(); onChanged(); })
+      .catch((e) => setError(errText(e, 'Could not attach it')));
+  };
+  const remove = (id: string) => {
+    configApi.deleteEvidence(id).then(() => { load(); onChanged(); }).catch((e) => setError(errText(e, 'Could not remove it')));
+  };
+  return (
+    <div className="kb-evidence">
+      <div className="kb-evidence__head">
+        <span>Evidence{items?.length ? ` · ${items.length}` : ''}</span>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAdding((v) => !v)}>{adding ? 'Close' : 'Attach'}</button>
+      </div>
+      {items === null ? <div className="kb-evidence__empty">Loading…</div> : items.length === 0 ? (
+        <div className="kb-evidence__empty">Nothing attached. A bot adds proof when it moves the card to Review.</div>
+      ) : items.map((e) => (
+        <div key={e.id} className="kb-evidence__item">
+          <div className="kb-evidence__text">
+            <div className="kb-evidence__title">{e.label || e.kind} <span className="kb-evidence__kind">{e.kind}</span></div>
+            {e.url && <a className="kb-evidence__link" href={e.url} target="_blank" rel="noreferrer noopener">{e.url.length > 80 ? `${e.url.slice(0, 77)}…` : e.url}</a>}
+            {e.body && <pre className="kb-evidence__body">{e.body.length > 600 ? `${e.body.slice(0, 600)}…` : e.body}</pre>}
+          </div>
+          <button type="button" className="btn btn--ghost btn--sm proj-danger" aria-label={`Remove ${e.label || e.kind}`} onClick={() => remove(e.id)}>Remove</button>
+        </div>
+      ))}
+      {adding && (
+        <div className="kb-evidence__form">
+          <div className="kb-edit__row">
+            <select className="text-input" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Evidence kind">
+              {EVIDENCE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+            <input className="text-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="What it shows" aria-label="Evidence label" />
+          </div>
+          <input className="text-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Link or file path (optional)" aria-label="Evidence link" />
+          <textarea className="text-input" rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Test output, a diff, or a note" aria-label="Evidence body" />
+          <button type="button" className="btn btn--primary btn--sm" onClick={add} disabled={!label.trim() && !body.trim() && !url.trim()}>Attach</button>
+        </div>
+      )}
       {error && <div className="card__error" role="alert">{error}</div>}
     </div>
   );
@@ -186,7 +251,7 @@ export function ProjectBoard() {
                         onDragEnd={() => { setDragging(null); setOver(null); }} onDragOver={(e) => e.preventDefault()} onDrop={drop(col.id, c)}
                         onClick={() => setEditing(editing === c.id ? null : c.id)}>
                         {editing === c.id ? (
-                          <CardEditor card={c} bots={bots} projects={projects} onClose={() => setEditing(null)} onSaved={load} />
+                          <CardEditor card={c} bots={bots} projects={projects} onClose={() => setEditing(null)} onSaved={load} onChanged={load} />
                         ) : (
                           <>
                             <div className="kb-card__title">{c.title}</div>

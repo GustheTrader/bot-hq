@@ -7,9 +7,9 @@ import { clientBoxError } from '../boxes.js';
 import { env } from '../env.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron, setPendingQuestion } from '../store.js';
 import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
-import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
+import { clearFailures, scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
-import { setCheckins } from '../proactive.js';
+import { MAX_CHECKIN_INSTRUCTIONS, setCheckins } from '../proactive.js';
 import { createRoom, outsiders, postToRoom, teamSpace } from './rooms.js';
 import { canReach } from '../spaces.js';
 import type { ActivityKind } from '../types.js';
@@ -20,7 +20,8 @@ import { formatRecall, MemoryBankError, pickBanks, recall, retain } from '../mem
 import { crmConfig, listLeads, setupCrm, upsertLeads } from '../leads-crm.js';
 import { webRead, webSearch, webSearchEnabled } from '../websearch.js';
 import { listLibrarySkills, readLibrarySkill, skillFiles, SkillError } from '../skill-library.js';
-import { BOT_STAGES, createCard, listCards, updateCard } from '../board.js';
+import { addEvidence, BOT_STAGES, createCard, listCards, listEvidence, updateCard } from '../board.js';
+import { readSecretForBot, secretNamesForBot } from '../space-secrets.js';
 import { lastSendBacks, listReviews, reviewText } from '../bot-reviews.js';
 import { listProjects, ProjectError } from '../projects.js';
 import { alexandriaFind, alexandriaInspect, alexandriaRun, indexRead, paperLine, papersSearch, researchAllowed, ResearchError } from '../research.js';
@@ -310,6 +311,29 @@ const BOARD_TOOLS: ToolDef[] = [
       try {
         const card = updateCard(ctx.userId, String(a.card_id), { stage: a.stage, ...(a.note !== undefined ? { note: a.note } : {}) }, { kind: 'bot', botId: ctx.botId });
         return { output: `Moved to ${card.stage}.`, summary: `Moved “${card.title}” to ${card.stage}`.slice(0, 80) };
+      } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
+    },
+  },
+  {
+    name: 'board_evidence',
+    description: 'Attach proof to one of your board cards so the person can check the work without hunting: kind is diff, screenshot, test, link or note. Put test output or a diff in body, an address (a URL or a file path on your computer) in url. Already attached proof is listed when you give card_id with no kind.',
+    parameters: obj({
+      card_id: { type: 'string' },
+      kind: { type: 'string', enum: ['diff', 'screenshot', 'test', 'link', 'note'] },
+      label: { type: 'string', description: 'One line: what this shows.' },
+      body: { type: 'string', description: 'Test output, a diff, or a note.' },
+      url: { type: 'string', description: 'A link or a file path.' },
+    }, ['card_id']),
+    activity: 'working',
+    label: 'Attaching proof',
+    impl: async (a, ctx) => {
+      try {
+        if (a.kind === undefined) {
+          const list = listEvidence(ctx.userId, String(a.card_id));
+          return { output: list.length ? list.map((e) => `- ${e.kind}: ${e.label}${e.url ? ` ${e.url}` : ''}`).join('\n') : 'Nothing attached yet.', summary: `Proof: ${list.length}` };
+        }
+        const e = addEvidence(ctx.userId, String(a.card_id), { kind: a.kind, label: a.label, body: a.body, url: a.url }, { kind: 'bot', botId: ctx.botId });
+        return { output: `Attached ${e.kind}: ${e.label}`, summary: `Attached ${e.kind}` };
       } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
     },
   },
@@ -761,13 +785,13 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'set_checkins',
-    description: "Turn proactive check-ins on or off and set when they happen (only the primary Bot does check-ins). times are local 24h 'HH:MM' strings; timezone is IANA (e.g. America/Los_Angeles). Ask the user for their timezone if you don't know it.",
-    parameters: obj({ enabled: { type: 'boolean' }, times: { type: 'array', items: { type: 'string' } }, timezone: { type: 'string' } }, ['enabled']),
+    description: "Turn proactive check-ins on or off and set when they happen (only the primary Bot does check-ins). times are local 24h 'HH:MM' strings; timezone is IANA (e.g. America/Los_Angeles). Ask the user for their timezone if you don't know it. `instructions` are the user's standing instructions for the messages you start yourself: what to raise, what to skip, tone. They replace the ones already set (\"\" clears them). Anything you leave out stays as it is; the result shows the current settings.",
+    parameters: obj({ enabled: { type: 'boolean' }, times: { type: 'array', items: { type: 'string' } }, timezone: { type: 'string' }, instructions: { type: 'string', description: `At most ${MAX_CHECKIN_INSTRUCTIONS} characters` } }),
     activity: 'working',
     label: 'Updating check-ins',
     impl: async (a, ctx) => {
       try {
-        const r = setCheckins(ctx.userId, { enabled: !!a.enabled, times: a.times, timezone: a.timezone });
+        const r = setCheckins(ctx.userId, { enabled: a.enabled === undefined ? undefined : !!a.enabled, times: a.times, timezone: a.timezone, instructions: a.instructions });
         return { output: JSON.stringify({ ok: true, ...r }), summary: r.enabled ? `Check-ins at ${r.times.join(', ')} ${r.timezone}` : 'Check-ins off' };
       } catch (e: any) {
         return { output: `Could not update check-ins: ${e?.message ?? e}` };
@@ -776,7 +800,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'list_routines',
-    description: 'List your routines.',
+    description: 'List your routines, with how the last run of each ended.',
     parameters: obj({}),
     activity: 'working',
     label: 'Checking routines',
@@ -784,7 +808,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_routine',
-    description: 'Change or pause one of your routines.',
+    description: 'Change, pause or resume one of your routines (enabled: false pauses it, true resumes it). A routine that keeps failing pauses itself; fix the cause, then resume it.',
     parameters: obj({ routine_id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' }, schedule: { type: 'string' }, timezone: { type: 'string' }, enabled: { type: 'boolean' } }, ['routine_id']),
     activity: 'working',
     label: 'Updating a routine',
@@ -794,6 +818,7 @@ export const TOOLS: ToolDef[] = [
       const next = { ...cur, name: a.name ?? cur.name, prompt: a.prompt ?? cur.prompt, schedule: a.schedule ?? cur.schedule, timezone: a.timezone ?? cur.timezone, enabled: a.enabled === undefined ? cur.enabled : a.enabled ? 1 : 0 };
       try { new Cron(next.schedule, { paused: true, timezone: next.timezone }); } catch (e: any) { return { output: `Invalid schedule: ${e.message}` }; }
       db.prepare('UPDATE routines SET name=?,prompt=?,schedule=?,timezone=?,enabled=? WHERE id=?').run(next.name, next.prompt, next.schedule, next.timezone, next.enabled, cur.id);
+      if (next.enabled && !cur.enabled) clearFailures(cur.id);
       const r = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(cur.id));
       r.enabled ? scheduleRoutine(r) : unscheduleRoutine(r.id);
       appendRow(ctx.botId, 'event', { type: 'event', event: 'routine-updated', text: `Routine updated: ${r.name} · ${r.enabled ? r.description : 'Paused'}`, ref: r.id });
@@ -917,6 +942,23 @@ export const TOOLS: ToolDef[] = [
       return { output: `Asked the user to connect ${info.name}. Stop here; you'll be told when it's connected.`, endTurn: true };
     },
   },
+  {
+    name: 'space_secret',
+    description: 'Read a secret kept with your workspace (an API key, a login, an account id) by name. With no name, lists the names you may ask for. Values live with the workspace, never in your instructions, and each read asks your owner first.',
+    parameters: obj({ name: { type: 'string', description: 'The secret\'s name, exactly as listed.' } }),
+    activity: 'working',
+    label: 'Reading a workspace secret',
+    impl: async (a, ctx) => {
+      try {
+        if (!a.name) {
+          const names = secretNamesForBot(ctx.botId);
+          return { output: names.length ? `Secrets in your workspace:\n${names.map((n) => `- ${n}`).join('\n')}` : 'No secrets are kept in your workspace.', summary: `Secrets: ${names.length}` };
+        }
+        const r = readSecretForBot(ctx.botId, a.name);
+        return { output: r.value, summary: `Read secret ${a.name}` };
+      } catch (e: any) { return { output: `Error: ${e?.message ?? e}` }; }
+    },
+  },
   ...SKILL_TOOLS,
   ...BOARD_TOOLS,
   ...DATA_TOOLS,
@@ -949,6 +991,9 @@ const OWN_TOOL_ASKS: Record<string, string> = {
   buildflow_draft_change_order: 'Build-flow: draft a change order',
   buildflow_update_lead: 'Build-flow: add or change a lead',
   leads_crm_setup: 'Leads CRM: change its setup',
+  space_secret: 'Read a workspace secret',
+  research_start: 'Research Lab: start a run (spends credits)',
+  rsi_start: 'Research Lab: start an RSI loop (spends credits)',
 };
 
 /** May need an approval card, so Code Mode keeps it callable as a normal tool too. */
@@ -985,6 +1030,53 @@ export function policyFor(userId: string, toolName: string, args: any): { decisi
     if (mode === 'needs_approval') { decision = 'ask'; key = slug; }
   }
   return { decision, key, toolkit: key.split('_')[0].toLowerCase(), title: humanizeSlug(key) };
+}
+
+/** How the Permissions screen groups the app's own tools. */
+const TOOL_GROUPS: [RegExp, string][] = [
+  [/^board_/, 'Board'],
+  [/^buildflow_/, 'Build-flow'],
+  [/^leads_/, 'Leads'],
+  [/^memory_/, 'Memory'],
+  [/^data_/, 'Files'],
+  [/^web_/, 'Web'],
+  [/^(papers_|paper_|alexandria_)/, 'Research'],
+  [/^(research_|rsi_)/, 'Research Lab'],
+  [/^skill/, 'Skills'],
+  [/^(create_|update_|delete_|list_)/, 'Routines and tasks'],
+  [/^space_secret$/, 'Boundaries'],
+];
+
+const groupOf = (name: string) => TOOL_GROUPS.find(([re]) => re.test(name))?.[1] ?? 'Chat and messages';
+
+/** One row of the Permissions screen: every tool a bot can call, what it does by default, and what it is set to now. */
+export interface PolicyItem { tool: string; title: string; description: string; group: string; defaultDecision: Decision; mode: string }
+
+/**
+ * Everything a person can allow, ask about or block, including Code Mode running app actions from code (which
+ * is a write to a connected app and asks by default). This is the whole surface: a tool missing here would be a
+ * tool nobody could turn off.
+ */
+export function policyCatalog(userId: string): PolicyItem[] {
+  const items: PolicyItem[] = TOOLS.map((t) => {
+    const title = OWN_TOOL_ASKS[t.name] ?? t.name;
+    // The default a reset returns to, whatever the workspace has stored now.
+    const fallback: Decision = t.name in OWN_TOOL_ASKS ? 'ask' : 'allow';
+    return { tool: t.name, title, description: t.description, group: groupOf(t.name), defaultDecision: fallback, mode: storedMode(userId, t.name) ?? (fallback === 'ask' ? 'needs_approval' : 'always_allow') };
+  });
+  items.push({
+    tool: 'COMPOSIO_REMOTE_WORKBENCH',
+    title: 'Run code that uses your connected apps',
+    description: 'Code Mode can reach connected app actions from a script. Allowed by default only if you say so.',
+    group: 'Boundaries',
+    defaultDecision: 'ask',
+    mode: storedMode(userId, 'COMPOSIO_REMOTE_WORKBENCH') ?? 'needs_approval',
+  });
+  return items.sort((a, b) => a.group.localeCompare(b.group) || a.title.localeCompare(b.title));
+}
+
+function storedMode(userId: string, tool: string): string | null {
+  return ((db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, tool) as any)?.mode as string) ?? null;
 }
 
 export function humanizeSlug(slug: string) {

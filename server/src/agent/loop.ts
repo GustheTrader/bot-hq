@@ -1,6 +1,7 @@
 import { db, now } from '../db.js';
 import { MAX_PROGRAM } from '../macro-guard.js';
 import { newId } from '../lib/ids.js';
+import { describeRunError } from '../lib/run-error.js';
 import { hub } from '../lib/hub.js';
 import { appendRow, emitBot, getBotRow, getLive, getRow, setLive, updateRow } from '../store.js';
 import type { ActivityKind, MessageBody, ToolCallBody, WaitingItem } from '../types.js';
@@ -12,6 +13,7 @@ import { harnessTurn, isHarnessId } from '../harness.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
 import { transitionJob } from '../grok-db.js';
 import { testFlag } from '../grok-guard.js';
+import { addUsage, budgetState, workspaceFor } from '../access.js';
 import type { Span } from '@opentelemetry/api';
 import { audit, content, contextFrom, ctxOf, endSpan, setAttrs, startSpan, traceparentOf } from '../lib/telemetry.js';
 
@@ -481,6 +483,17 @@ const TOOLBOX = new Set(['tool_search', 'tool_describe']);
 /** Runs one turn; undefined when it did not start. */
 async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, 'botId' | 'trigger'> | undefined> {
   const bot = getBotRow(botId);
+  // A workspace that set a monthly spending limit stops starting automatic turns once it is reached: routines, other
+  // bots, Grok jobs. A person talking to their bot is still let through and the overrun is audited, so a limit never
+  // locks anyone out of their own app.
+  if (bot && trigger.type !== 'user') {
+    const b = budgetState(workspaceFor(bot.user_id));
+    if (b.over) {
+      audit({ userId: bot.user_id, botId, actor: 'system', action: 'budget.over', target: trigger.type, outcome: 'skipped', detail: { spent: b.spent, limit: b.limit }, span: null });
+      appendRow(botId, 'notice', { type: 'notice', tone: 'warn', text: `Did not start: this workspace has reached its monthly spending limit ($${b.spent.toFixed(2)} of $${b.limit.toFixed(2)}). Raise or clear it in Settings, Access.` });
+      return;
+    }
+  }
   if (trigger.type === 'grok') {
     const job = db.prepare('SELECT * FROM grok_jobs WHERE id=?').get(trigger.jobId) as any;
     if (!job || job.status !== 'queued') return;
@@ -730,6 +743,8 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
             'gen_ai.usage.input_tokens': Number.isFinite(u?.input_tokens) ? u.input_tokens : undefined,
             'gen_ai.usage.output_tokens': Number.isFinite(u?.output_tokens) ? u.output_tokens : undefined,
           });
+          // Spend against the workspace's month, so a limit can stop automatic work (access.ts).
+          if (u) addUsage({ workspaceId: workspaceFor(userId), botId, inputTokens: u.input_tokens, outputTokens: u.output_tokens, kind: 'turn' });
           break;
         }
 
@@ -759,7 +774,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     const stopped = ctrl.signal.aborted;
     if (!stopped) turnError = e;
     closeMessage();
-    appendRow(botId, 'notice', { type: 'notice', text: stopped ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`, tone: stopped ? 'info' : 'error' });
+    appendRow(botId, 'notice', { type: 'notice', text: stopped ? 'Stopped.' : `Something went wrong: ${describeRunError(e)}`, tone: stopped ? 'info' : 'error' });
     if (!stopped) console.error('[agent]', botId, e);
   } finally {
     closeMessage();

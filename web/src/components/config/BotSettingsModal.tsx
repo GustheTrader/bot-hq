@@ -11,6 +11,8 @@ import { Modal } from '../modals/Modal';
 import { SpaceSelect } from '../Spaces';
 import { Glyph } from './glyphs';
 import { ConfirmButton, Field, Segmented, Switch, nextRunLabel, shortDate } from './ui';
+import { RoutineResult } from '../RoutineResult';
+import { CheckinInstructions } from './CheckinInstructions';
 import { SendToBots } from '../gnoesis/SendToBots';
 import { backupWhat } from '../gnoesis/BoardRoutines';
 
@@ -486,6 +488,7 @@ function RoutinesTab({ bot, routines }: { bot: Bot; routines: Routine[] | undefi
           {routines.map((r) => <RoutineItem key={r.id} r={r} onFlash={say} />)}
         </div>
       )}
+      {bot.isPrimary && <CheckinInstructions botName={bot.name} />}
     </div>
   );
 }
@@ -553,6 +556,7 @@ function RoutineItem({ r, onFlash }: { r: Routine; onFlash: (t: string) => void 
       <div className="cfg-item__text">
         <div className="cfg-item__title">{r.name}</div>
         <div className="cfg-item__sub">{enabled ? [r.description || r.schedule, nextRunLabel(r.nextRunAt, r.timezone)].filter(Boolean).join(' · ') : 'Paused'}</div>
+        <RoutineResult r={r} />
         <div className="cfg-item__prompt">{r.action === 'github-backup' ? `Bot HQ pushes ${backupWhat(r).replace(/^GitHub: /, '')} to your private GitHub backup repo (no model turn).` : r.prompt}</div>
       </div>
       <div className="cfg-item__actions">

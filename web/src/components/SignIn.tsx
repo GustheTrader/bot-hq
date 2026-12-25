@@ -15,7 +15,8 @@ export function SignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => {
     const login = new URLSearchParams(location.search).get('login');
-    return login === 'failed' ? 'Sign-in didn’t finish. Try again.' : login === 'unavailable' ? 'Google sign-in isn’t set up on this server.' : null;
+    return login === 'failed' ? 'Sign-in didn’t finish. Try again.' : login === 'unavailable' ? 'Google sign-in isn’t set up on this server.'
+      : login === 'error' ? 'Google sign-in isn’t working right now. The problem is on our side, not with your account.' : null;
   });
 
   const dev = async (e: React.FormEvent) => {

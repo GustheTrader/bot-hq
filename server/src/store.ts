@@ -6,14 +6,27 @@ import { Cron } from 'croner';
 // ---------- bots ----------
 
 export function toBot(r: any): Bot {
-  const last = db
-    .prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND generation=? AND kind IN ('message','card','event') ORDER BY seq DESC LIMIT 1")
-    .get(r.id, r.generation) as any;
   let lastPreview: string | null = null;
-  if (last) {
-    const b = JSON.parse(last.body) as RowBody;
+  // The newest row may be corrupt (a hand edit, a half-written migration): skip it rather than fail the bot list,
+  // which is what every screen loads first.
+  const recent = db
+    .prepare("SELECT body, created_at FROM rows WHERE bot_id=? AND generation=? AND kind IN ('message','card','event') ORDER BY seq DESC LIMIT 5")
+    .all(r.id, r.generation) as any[];
+  let lastAt: number | null = null;
+  for (const raw of recent) {
+    let body: RowBody;
+    try {
+      const v = JSON.parse(raw.body);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      body = v as RowBody;
+    } catch {
+      continue;
+    }
+    const b = body;
     lastPreview =
       b.type === 'message' ? b.text : b.type === 'card' ? (b.card === 'approval' ? `Waiting for you: ${b.title}` : b.card === 'question' ? b.question : b.card === 'connect' ? `Connect ${b.toolkitName}` : 'Draft') : b.type === 'event' ? b.text : null;
+    lastAt = raw.created_at ?? null;
+    break;
   }
   return {
     id: r.id,
@@ -42,7 +55,7 @@ export function toBot(r: any): Bot {
     generation: r.generation,
     unread: r.unread,
     lastPreview: lastPreview ? lastPreview.slice(0, 140) : null,
-    lastActivityAt: last?.created_at ?? r.updated_at,
+    lastActivityAt: lastAt ?? r.updated_at,
     createdAt: r.created_at,
   };
 }
@@ -62,8 +75,17 @@ export function emitBot(botId: string) {
 
 // ---------- rows ----------
 
-function toRow(r: any): Row {
-  return { botId: r.bot_id, generation: r.generation, seq: r.seq, updatedSeq: r.updated_seq, kind: r.kind, body: JSON.parse(r.body), createdAt: r.created_at };
+function toRow(r: any): Row | null {
+  // A row whose body is not JSON (a hand edit, a half-written migration) must not take the whole thread down:
+  // one bad row would make every read of the conversation throw, with no way to see the rest or delete it.
+  let body: unknown;
+  try {
+    body = JSON.parse(r.body);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  return { botId: r.bot_id, generation: r.generation, seq: r.seq, updatedSeq: r.updated_seq, kind: r.kind, body: body as Row['body'], createdAt: r.created_at };
 }
 
 function bumpRev(botId: string): number {
@@ -95,7 +117,7 @@ export function updateRow(botId: string, seq: number, body: RowBody): Row | null
     if (!existing) return null;
     const rev = bumpRev(botId);
     db.prepare('UPDATE rows SET body=?, updated_seq=? WHERE bot_id=? AND generation=? AND seq=?').run(JSON.stringify(body), rev, botId, b.generation, seq);
-    return { userId: b.user_id as string, row: { ...toRow(existing), body, updatedSeq: rev } as Row };
+    return { userId: b.user_id as string, row: { ...(toRow(existing) ?? { botId, generation: b.generation, seq, kind: existing.kind, body, updatedSeq: rev, createdAt: existing.created_at }), body, updatedSeq: rev } as Row };
   });
   const res = tx();
   if (!res) return null;
@@ -113,7 +135,7 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   const b = getBotRow(botId);
   if (!b) return [];
   if (opts.afterRev !== undefined) {
-    return (db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND updated_seq>? ORDER BY seq ASC').all(botId, b.generation, opts.afterRev) as any[]).map(toRow);
+    return (db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND updated_seq>? ORDER BY seq ASC').all(botId, b.generation, opts.afterRev) as any[]).map(toRow).filter((r): r is Row => r !== null);
   }
   // A query string is not a number: `limit=-5` used to reach SQLite as LIMIT -5, which means no limit
   // at all, and `limit=abc` reached it as NaN, which made better-sqlite3 throw. A missing, unusable or
@@ -124,10 +146,23 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   };
   const limit = pageSize(opts.limit);
   const cursor = typeof opts.beforeSeq === 'number' && Number.isFinite(opts.beforeSeq) && opts.beforeSeq > 0 ? Math.trunc(opts.beforeSeq) : undefined;
-  const rows = (cursor
-    ? db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, cursor, limit)
-    : db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?').all(botId, b.generation, limit)) as any[];
-  return rows.reverse().map(toRow);
+  // Ask for a page, and keep asking past corrupt rows until the page is full or the history runs out: filtering
+  // after LIMIT would otherwise answer an empty page while older good rows still exist, and the transcript reads
+  // an empty page as the end of the thread. Bounded, so a thread made only of corrupt rows cannot spin.
+  const descBefore = db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? AND seq<? ORDER BY seq DESC LIMIT ?');
+  const descNewest = db.prepare('SELECT * FROM rows WHERE bot_id=? AND generation=? ORDER BY seq DESC LIMIT ?');
+  const pages: Row[][] = [];
+  let at = cursor;
+  for (let batch = 0; batch < 10; batch++) {
+    const want = limit - pages.reduce((n, p) => n + p.length, 0);
+    if (want <= 0) break;
+    const rows = (at ? descBefore.all(botId, b.generation, at, want) : descNewest.all(botId, b.generation, want)) as any[];
+    if (!rows.length) break;
+    at = rows[rows.length - 1].seq;
+    const ok = rows.reverse().map(toRow).filter((r): r is Row => r !== null);
+    pages.unshift(ok);
+  }
+  return pages.flat();
 }
 
 export function clearConversation(botId: string) {
@@ -194,12 +229,13 @@ export function restorePendingQuestions() {
       `SELECT r.bot_id, r.seq, r.body, r.created_at FROM rows r
        JOIN bots b ON b.id = r.bot_id AND b.generation = r.generation
        WHERE r.kind = 'card'
+         AND json_valid(r.body)
          AND json_extract(r.body, '$.card') = 'question'
          AND json_extract(r.body, '$.status') = 'pending'
          AND NOT EXISTS (
            SELECT 1 FROM rows m
            WHERE m.bot_id = r.bot_id AND m.generation = r.generation AND m.seq > r.seq
-             AND m.kind = 'message' AND json_extract(m.body, '$.role') = 'user')
+             AND m.kind = 'message' AND json_valid(m.body) AND json_extract(m.body, '$.role') = 'user')
        ORDER BY r.seq ASC`,
     )
     .all() as any[];
@@ -250,6 +286,11 @@ export function backupParts(prompt: unknown): BackupParts {
   return { memory: v?.memory !== false, skills: v?.skills !== false, trace: v?.trace !== false };
 }
 
+/** Failed runs in a row after which a routine pauses itself, once they also span ROUTINE_FAILING_MS. */
+export const MAX_ROUTINE_FAILURES = 5;
+/** So a short outage, or a burst of events during one, does not switch off a routine that runs often. */
+export const ROUTINE_FAILING_MS = 6 * 3600_000;
+
 export function toRoutine(r: any): Routine {
   let nextRunAt: number | null = null;
   try {
@@ -260,6 +301,8 @@ export function toRoutine(r: any): Routine {
     enabled: !!r.enabled, nextRunAt, lastRunAt: r.last_run_at, description: r.schedule.startsWith('event:') ? describeEventSlug(r.schedule) : describeCron(r.schedule),
     action: r.action === 'github-backup' ? 'github-backup' : null,
     backup: r.action === 'github-backup' ? backupParts(r.prompt) : null,
+    lastStatus: r.last_status ?? null, lastError: r.last_error ?? null, failureCount: r.failure_count,
+    pausedByFailures: !r.enabled && r.failure_count >= MAX_ROUTINE_FAILURES && r.failing_since == null,
   };
 }
 

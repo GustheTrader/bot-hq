@@ -1,12 +1,15 @@
 import crypto from 'node:crypto';
 import { isPortraitPreset } from './portraits.js';
 import { Cron } from 'croner';
+import { policyCatalog, toolMap } from './agent/tools.js';
+import { audit } from './lib/telemetry.js';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
 import { env } from './env.js';
 import { newId } from './lib/ids.js';
 import { appLimit } from './lib/paging.js';
+import { jsonObject } from './lib/json.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
 import { freeLlm } from './free-llm.js';
@@ -32,7 +35,7 @@ import { accountKeyList, deepseekShown, isAccountKeyProvider, setAccountKey } fr
 import { KeyError } from './provider-keys.js';
 import { orgo } from './orgo.js';
 import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
-import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
+import { clearFailures, runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { mirrorUserPostSoon } from './zulip.js';
@@ -152,7 +155,17 @@ api.get('/auth/google/start', async (c) => {
   const attemptId = newId('login');
   const provisional = newId('usr');
   const cb = `${env.serverUrl}/api/auth/google/callback?attempt=${attemptId}`;
-  const { redirectUrl, connectedAccountId } = await startGoogleLogin(provisional, cb);
+  let started: Awaited<ReturnType<typeof startGoogleLogin>>;
+  try {
+    started = await startGoogleLogin(provisional, cb);
+    if (!started.redirectUrl) throw new Error('Composio returned no sign-in address');
+  } catch (e: any) {
+    // The browser is on this address itself, so a thrown error would leave the person on a blank "Internal Server Error".
+    const badKey = (e?.status ?? e?.statusCode ?? e?.cause?.status) === 401 || /invalid api key/i.test(String(e?.message));
+    console.error(`[auth] Google sign-in could not start${badKey ? ': Composio refused COMPOSIO_API_KEY; replace it in .env and restart' : ''}:`, e?.message ?? e);
+    return c.redirect(`${env.appUrl}/?login=error`);
+  }
+  const { redirectUrl, connectedAccountId } = started;
   db.prepare('INSERT INTO login_attempts(id,provisional_user_id,connected_account_id,created_at) VALUES (?,?,?,?)').run(attemptId, provisional, connectedAccountId ?? null, now());
   return c.redirect(redirectUrl);
 });
@@ -388,19 +401,6 @@ function createFromTemplate(user: { id: string; actorId?: string }, body: any) {
   appendRow(bot.id, 'event', { type: 'event', event: 'routine-created', text: `Routine created: ${r.name} · ${describeCron(r.schedule)}`, ref: id });
   hub.emit(userId, { type: 'routines', botId: bot.id });
   return getBot(bot.id)!;
-}
-
-/**
- * A JSON object body, or null when the request had none or it did not parse. Without this, an empty or
- * malformed body throws inside the handler and the client gets a 500 instead of being told what is wrong.
- */
-async function jsonObject(c: Context<AuthVars>): Promise<any> {
-  try {
-    const v = await c.req.json();
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
-  }
 }
 
 api.post('/bots', async (c) => {
@@ -778,6 +778,7 @@ api.patch('/routines/:id', async (c) => {
   if (!r) return c.json({ error: 'not found' }, 404);
   const { enabled } = await c.req.json<{ enabled: boolean }>();
   db.prepare('UPDATE routines SET enabled=? WHERE id=?').run(enabled ? 1 : 0, r.id);
+  if (enabled && !r.enabled) clearFailures(r.id);
   const next = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(r.id));
   enabled ? scheduleRoutine(next) : unscheduleRoutine(r.id);
   hub.emit(c.get('user').id, { type: 'routines', botId: r.bot_id });
@@ -966,6 +967,33 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
+
+/**
+ * Every tool a bot can call and what it is set to, for Settings → Permissions (tools.ts policyCatalog). Registered
+ * before /policies/:tool so the literal path wins.
+ */
+api.get('/policies/catalog', (c) => c.json({ tools: policyCatalog(c.get('user').id) }));
+
+const POLICY_MODES = new Set(['always_allow', 'needs_approval', 'blocked']);
+
+/** Set one tool's mode. `reset` deletes the row, so the tool goes back to what it does by default. */
+api.put('/policies/:tool', async (c) => {
+  const userId = c.get('user').id;
+  const tool = c.req.param('tool');
+  const body = await c.req.json().catch(() => ({} as any));
+  if (body?.mode === 'reset') {
+    db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(userId, tool);
+    return c.json({ ok: true, mode: null });
+  }
+  const mode = String(body?.mode ?? '');
+  if (!POLICY_MODES.has(mode)) return c.json({ error: 'mode is always_allow, needs_approval, blocked or reset.' }, 400);
+  const known = toolMap.has(tool) || /^COMPOSIO_REMOTE_(WORKBENCH|BASH_TOOL)$/.test(tool);
+  if (!known) return c.json({ error: 'Unknown tool.' }, 404);
+  db.prepare('INSERT INTO policies(user_id,tool,mode) VALUES (?,?,?) ON CONFLICT(user_id,tool) DO UPDATE SET mode=excluded.mode').run(userId, tool, mode);
+  audit({ userId, actor: 'user', action: 'policy.set', target: tool, outcome: mode, span: null });
+  return c.json({ ok: true, mode });
+});
+
 api.delete('/policies/:tool', (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });

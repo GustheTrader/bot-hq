@@ -294,6 +294,14 @@ export interface Routine {
   action: 'github-backup' | null;
   /** What a 'github-backup' routine includes. */
   backup: BackupParts | null;
+  /** How the latest run ended; null while it is queued or running, or when that is not known. 'skipped': it never ran. */
+  lastStatus: 'ok' | 'failed' | 'stopped' | 'skipped' | null;
+  /** Why the latest run failed, in one short line. */
+  lastError: string | null;
+  /** Failed runs in a row. */
+  failureCount: number;
+  /** It paused itself after failing too many times in a row. */
+  pausedByFailures: boolean;
 }
 
 /** The parts of a bot a backup routine pushes: its memories, its skills, and its trace (chats plus each tool step). */
@@ -353,7 +361,26 @@ export interface BoardCard {
   updatedAt: number;
 }
 
-/** A bot's performance review, worked out from the board's history over a period. Times are in ms; null = no data. */
+/** A bot's performance review, worked out from the board's history over a period. Times are in ms; null = no data. *//**
+ * Proof attached to a board card: a diff, a screenshot, test output, a link or a note. What the person needs to
+ * check the work without hunting for it. A bot attaches these as it hands the card back to Review.
+ */
+export type EvidenceKind = 'diff' | 'screenshot' | 'test' | 'link' | 'note';
+export interface BoardEvidence {
+  id: string;
+  cardId: string;
+  kind: EvidenceKind;
+  label: string;
+  /** Test output, a diff, a note; empty for a link or a screenshot. */
+  body: string;
+  /** Where to look (a URL, a file path); empty for test output and notes. */
+  url: string;
+  /** 'user', or 'bot:<id>'. */
+  createdBy: string;
+  createdAt: number;
+}
+
+
 export interface BotReview {
   botId: string;
   name: string;

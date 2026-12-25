@@ -1,4 +1,4 @@
-import type { BackupParts, BoardCard, BoardStage, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Persona, Project, ProjectSkill, Routine, SavedAvatar, Skill, Subscription, Task, Toolkit, WaitingItem } from '@shared/types';
+import type { BackupParts, BoardCard, BoardStage, BoardEvidence, Bot, BotReview, ComputerState, EngineInfo, LibraryFile, LibrarySkill, Memory, Persona, Project, ProjectSkill, Routine, SavedAvatar, Skill, Subscription, Task, Toolkit, WaitingItem } from '@shared/types';
 import { ApiError } from './api';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -15,6 +15,33 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   }
   return res.json() as Promise<T>;
 }
+
+/** One row of Settings → Permissions: a tool a bot can call and what it is set to (server/src/agent/tools.ts). */
+export interface PolicyItem { tool: string; title: string; description: string; group: string; defaultDecision: 'allow' | 'ask' | 'block'; mode: string }
+export type PolicyMode = 'always_allow' | 'needs_approval' | 'blocked' | 'reset';
+
+export interface EvalCase { id: string; setId: string; input: string; expect: string; createdAt: number }
+export interface EvalResult { caseId: string; input: string; expect: string; output: string; passed: boolean; why: string }
+export interface EvalRun { id: string; setId: string; status: 'running' | 'done' | 'error'; total: number; passed: number; detail: EvalResult[]; error: string | null; startedAt: number; endedAt: number | null }
+export interface EvalSet { id: string; botId: string; name: string; note: string; createdAt: number; updatedAt: number; cases: number; lastRun: EvalRun | null }
+export interface EvalSetDetail extends EvalSet { caseList: EvalCase[]; runs: EvalRun[] }
+
+export interface SkillVersion { id: string; scope: 'bot' | 'project'; skillId: string; name: string; body: string; note: string; createdAt: number }
+
+export interface SpaceSecret { id: string; spaceId: string; name: string; note: string; createdAt: number; updatedAt: number }
+
+export interface Lesson { id: string; botId: string; text: string; source: string; cardId: string | null; timesSeen: number; active: boolean; createdAt: number; updatedAt: number }
+
+export type Role = 'owner' | 'editor' | 'viewer';
+export interface AccessMember { id: string; email: string; name: string; addedAt: number; role: Role; capUsd: number }
+export interface Budget { limit: number; spent: number; remaining: number; pct: number; over: boolean; alert: boolean }
+export interface Usage { usd: number; inputTokens: number; outputTokens: number; events: number; byBot: { botId: string | null; usd: number; events: number }[] }
+export interface AccessState { role: Role; members: AccessMember[]; limit: { monthlyUsd: number; alertAt: number }; budget: Budget; usage: Usage }
+
+export type TraceMode = 'full' | 'redacted' | 'off';
+export interface Privacy { traceMode: TraceMode; retentionDays: number; updatedAt: number | null }
+
+export interface Checkins { enabled: boolean; times: string[]; timezone: string; instructions: string }
 
 export interface BotSettingsBundle {
   memories: Memory[];
@@ -174,6 +201,9 @@ export const configApi = {
   createBackupRoutine: (botId: string, b: { schedule: 'hourly' | 'daily' | 'weekly'; hour: number; weekday: number; timezone: string; include: BackupParts }) => req<{ routine: Routine }>('POST', `/bots/${botId}/routines/backup`, b),
   /** Copies a routine to other bots; `move` also removes it from this one. */
   sendRoutine: (id: string, botIds: string[], move: boolean) => req<{ ok: true }>('POST', `/routines/${id}/send`, { botIds, move }),
+  /** The main bot's check-ins, and the user's standing instructions for them. */
+  checkins: () => req<Checkins>('GET', '/checkins'),
+  saveCheckins: (p: Partial<Checkins>) => req<Checkins>('PUT', '/checkins', p),
   /** Work waiting behind each bot's current turn. */
   waiting: () => req<{ waiting: WaitingItem[] }>('GET', '/waiting'),
   deleteWaiting: (id: string) => req<{ ok: true }>('DELETE', `/waiting/${id}`),
@@ -286,8 +316,52 @@ export const configApi = {
   /** Stops the private screen the agent runs for itself, so its computer work shows on the screen in the app. */
   stopOwnScreen: (botId: string) => req<{ engine: EngineInfo }>('POST', `/bots/${botId}/engine/screen/stop`),
 
-  policies: () => req<{ policies: { tool: string; mode: string }[] }>('GET', '/policies'),
+policies: () => req<{ policies: { tool: string; mode: string }[] }>('GET', '/policies'),
   deletePolicy: (tool: string) => req<{ ok: true }>('DELETE', `/policies/${encodeURIComponent(tool)}`),
+
+  // ---- the Four Pillars routes (server/src/routes-pillars.ts) ----
+
+  /** Every tool a bot can call, with its default and current permission. */
+  policyCatalog: () => req<{ tools: PolicyItem[] }>('GET', '/pillars/policies/catalog'),
+  /** Set one tool's permission; 'reset' puts it back to what it does by default. */
+  setPolicy: (tool: string, mode: PolicyMode) => req<{ ok: true; mode: string | null }>('PUT', `/pillars/policies/${encodeURIComponent(tool)}`, { mode }),
+
+  evidence: (cardId: string) => req<{ evidence: BoardEvidence[] }>('GET', `/pillars/board/cards/${cardId}/evidence`),
+  addEvidence: (cardId: string, e: { kind: string; label?: string; body?: string; url?: string }) => req<{ evidence: BoardEvidence }>('POST', `/pillars/board/cards/${cardId}/evidence`, e),
+  deleteEvidence: (evidenceId: string) => req<{ ok: true }>('DELETE', `/pillars/board/evidence/${evidenceId}`),
+
+  evalSets: (botId?: string) => req<{ sets: EvalSet[] }>('GET', `/pillars/evals${botId ? `?bot=${encodeURIComponent(botId)}` : ''}`),
+  evalSet: (id: string) => req<EvalSetDetail>('GET', `/pillars/evals/${id}`),
+  createEvalSet: (p: { botId: string; name: string; note?: string }) => req<{ set: EvalSet }>('POST', '/pillars/evals', p),
+  updateEvalSet: (id: string, p: { name?: string; note?: string }) => req<{ set: EvalSet }>('PATCH', `/pillars/evals/${id}`, p),
+  deleteEvalSet: (id: string) => req<{ ok: true }>('DELETE', `/pillars/evals/${id}`),
+  addEvalCase: (setId: string, p: { input: string; expect: string }) => req<{ case: EvalCase }>('POST', `/pillars/evals/${setId}/cases`, p),
+  deleteEvalCase: (caseId: string) => req<{ ok: true }>('DELETE', `/pillars/evals/cases/${caseId}`),
+  runEvalSet: (id: string) => req<{ run: EvalRun }>('POST', `/pillars/evals/${id}/run`),
+
+  skillVersions: (scope: 'bot' | 'project', skillId: string) => req<{ versions: SkillVersion[] }>('GET', `/pillars/skills/${scope}/${skillId}/versions`),
+  restoreSkillVersion: (versionId: string) => req<{ skill: { scope: string; skillId: string; name: string; body: string } }>('POST', `/pillars/skills/versions/${versionId}/restore`),
+
+  spaceApps: (spaceId: string) => req<{ apps: string[] }>('GET', `/pillars/spaces/${spaceId}/apps`),
+  setSpaceApp: (spaceId: string, slug: string, enabled: boolean) => req<{ apps: string[] }>('PUT', `/pillars/spaces/${spaceId}/apps`, { slug, enabled }),
+  spaceSecrets: (spaceId: string) => req<{ secrets: SpaceSecret[] }>('GET', `/pillars/spaces/${spaceId}/secrets`),
+  addSpaceSecret: (spaceId: string, p: { name: string; value: string; note?: string }) => req<{ secret: SpaceSecret }>('POST', `/pillars/spaces/${spaceId}/secrets`, p),
+  deleteSpaceSecret: (spaceId: string, secretId: string) => req<{ ok: true }>('DELETE', `/pillars/spaces/${spaceId}/secrets/${secretId}`),
+
+  lessons: (botId: string, onlyActive = false) => req<{ lessons: Lesson[] }>('GET', `/pillars/bots/${botId}/lessons${onlyActive ? '?active=on' : ''}`),
+  setLesson: (id: string, active: boolean) => req<{ lesson: Lesson }>('PATCH', `/pillars/lessons/${id}`, { active }),
+  deleteLesson: (id: string) => req<{ ok: true }>('DELETE', `/pillars/lessons/${id}`),
+  distillLessons: (botId: string) => req<{ lessons: Lesson[]; note: string }>('POST', `/pillars/bots/${botId}/lessons/distill`),
+
+  access: () => req<AccessState>('GET', '/pillars/access'),
+  setMemberRole: (memberId: string, role: 'editor' | 'viewer') => req<{ ok: true }>('PUT', `/pillars/members/${memberId}/role`, { role }),
+  setMemberCap: (memberId: string, monthlyUsd: number | null) => req<{ ok: true }>('PUT', `/pillars/members/${memberId}/cap`, { monthlyUsd }),
+  setSpendLimit: (monthlyUsd: number, alertAt?: number) => req<{ limit: { monthlyUsd: number; alertAt: number }; budget: Budget }>('PUT', '/pillars/access/limit', { monthlyUsd, alertAt }),
+  usageHistory: (days = 30) => req<{ days: number; daily: { date: string; usd: number; tokens: number }[] }>('GET', `/pillars/access/usage?days=${days}`),
+
+  privacy: () => req<{ privacy: Privacy }>('GET', '/pillars/privacy'),
+  setPrivacy: (p: { traceMode?: TraceMode; retentionDays?: number }) => req<{ privacy: Privacy }>('PUT', '/pillars/privacy', p),
+  eraseTrace: (confirm: string, before = 0) => req<{ deleted: number }>('POST', '/pillars/privacy/erase', { confirm, before }),
 
   connectedApps: () => req<{ connectedApps?: Toolkit[]; connected: string[] }>('GET', '/apps?limit=1'),
   /** Read-only Grok Bot bridge transcript. The server answers 403 unless you own the bridge. */

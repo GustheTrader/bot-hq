@@ -24,6 +24,8 @@ interface State {
   selectedBotId: string | null;
   transcripts: Record<string, Transcript>;
   routines: Record<string, Routine[]>;
+  /** Text added from the chat, waiting above each bot's message box (part of its draft). */
+  quotes: Record<string, string[]>;
   computer: ComputerState | null;
   /** Bumped on every `connections` event so open views can refetch. */
   connectionsVersion: number;
@@ -75,6 +77,7 @@ export const useStore = create<State>((set, get) => ({
   selectedBotId: lsGet(LS_SELECTED),
   transcripts: {},
   routines: {},
+  quotes: {},
   computer: null,
   connectionsVersion: 0,
   sseConnected: false,

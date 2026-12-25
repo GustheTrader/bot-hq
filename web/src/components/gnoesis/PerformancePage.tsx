@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { BotReview } from '@shared/types';
-import { configApi } from '../../lib/configApi';
+import { configApi, type Lesson } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useStore } from '../../store';
 import { useConfigUI, useVersion } from '../../configStore';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { errText } from '../work/shared';
 import { openBotChat } from './openBot';
+import { ConfirmButton } from '../config/ui';
 
 const PERIODS = [7, 30, 90] as const;
 const VERDICT: Record<BotReview['verdict'], string> = { new: 'Not enough yet', strong: 'Strong', steady: 'Steady', coaching: 'Needs coaching' };
@@ -23,6 +24,81 @@ function Stat({ label, value, hint }: { label: string; value: string | number; h
     <div className="perf-stat" title={hint}>
       <div className="perf-stat__value">{value}</div>
       <div className="perf-stat__label">{label}</div>
+    </div>
+  );
+}
+
+/**
+ * The corrections a bot has learned: rules distilled from your send-back reasons. They are injected into the
+ * bot's prompt while switched on, and distillation only ever proposes ones that start switched off.
+ */
+function LessonsPanel({ botId }: { botId: string }) {
+  const [open, setOpen] = useState(false);
+  const [lessons, setLessons] = useState<Lesson[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => configApi.lessons(botId)
+    .then((r) => { setLessons(r.lessons); setError(null); })
+    .catch((e) => { setLessons([]); setError(errText(e, 'Could not load the corrections')); });
+
+  useEffect(() => {
+    if (!open || lessons !== null) return;
+    void load();
+  }, [open, lessons]);
+
+  const toggle = async (l: Lesson) => {
+    try {
+      const r = await configApi.setLesson(l.id, !l.active);
+      setLessons((list) => list ? list.map((x) => (x.id === l.id ? r.lesson : x)) : list);
+    } catch (e) { setError(errText(e, 'Could not change that rule')); }
+  };
+
+  const remove = async (l: Lesson) => {
+    try { await configApi.deleteLesson(l.id); setLessons((list) => list ? list.filter((x) => x.id !== l.id) : list); } catch (e) { setError(errText(e, 'Could not delete that rule')); }
+  };
+
+  const distill = async () => {
+    setBusy(true); setNote(null);
+    try { const r = await configApi.distillLessons(botId); setLessons(r.lessons); setNote(r.note); } catch (e) { setError(errText(e, 'Could not distill the corrections')); }
+    setBusy(false);
+  };
+
+  const active = lessons?.filter((l) => l.active).length ?? 0;
+
+  return (
+    <div className="perf-lessons">
+      <div className="perf-lessons__head">
+        <span className="cfg-section__label">Learned corrections{lessons ? ` · ${active} on of ${lessons.length}` : ''}</span>
+        <button type="button" className="link-btn link-btn--small" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button>
+      </div>
+      {open && (
+        <div className="perf-lessons__body">
+          {error && <div className="card__error" role="alert">{error}</div>}
+          {note && <div className="perf-now">{note}</div>}
+          {lessons === null ? <div className="perf-now">Loading…</div> : lessons.length === 0 ? (
+            <div className="perf-now">Nothing learned yet. Send work back with a reason, then distill.</div>
+          ) : (
+            <ul className="perf-lessons__list">
+              {lessons.map((l) => (
+                <li key={l.id} className={`perf-lesson${l.active ? '' : ' is-off'}`}>
+                  <label className="perf-lesson__check">
+                    <input type="checkbox" checked={l.active} onChange={() => void toggle(l)} aria-label={l.active ? 'Switch this correction off' : 'Switch this correction on'} />
+                  </label>
+                  <span className="perf-lesson__text">{l.text}</span>
+                  <span className="perf-lesson__meta">{l.source}{l.timesSeen > 1 ? ` · ×${l.timesSeen}` : ''}</span>
+                  <ConfirmButton confirmLabel="Remove" onConfirm={() => remove(l)}>Remove</ConfirmButton>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="perf-lessons__foot">
+            <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void distill()}>{busy ? 'Distilling…' : 'Distill from send-backs'}</button>
+            <span className="perf-now">Rules are proposed switched off; turn on the ones that read right.</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -101,6 +177,7 @@ export function PerformancePage() {
                   {r.research.unsupportedAxioms > 0 && ` · ${r.research.unsupportedAxioms} unsupported axioms`}
                 </div>
               )}
+              <LessonsPanel botId={r.botId} />
               {r.feedback.length > 0 && (
                 <div className="perf-feedback">
                   <div className="perf-feedback__title">Why work came back</div>

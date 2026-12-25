@@ -22,10 +22,10 @@ export type Palette = (typeof PALETTES)[number]['id'];
 export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
 /**
  * GnoesisWork's sections (the full-page Work view): where to start, what needs the person, every task, projects,
- * the org chart, performance reviews, the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
+ * the org chart, performance reviews, training (evals and skill versions), the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
-export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
-export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'avatars' | 'personas' | 'wiki' | 'permissions' | 'apps' | 'backups' | 'audit' | 'bridge' | 'account';
+export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'training' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
+export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'avatars' | 'personas' | 'wiki' | 'permissions' | 'access' | 'privacy' | 'boundaries' | 'apps' | 'backups' | 'audit' | 'bridge' | 'account';
 
 export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
 const LS_CODE_APP = 'grokbot.codeApp';

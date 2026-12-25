@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { COMPOSIO_OFF, composioEnabled, composioTools } from './composio.js';
 import { mcpToken, primaryBotId } from './engine.js';
+import { assertAppAllowed } from './space-secrets.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, spanForTool, turnDepth } from './agent/loop.js';
 import { audit, content } from './lib/telemetry.js';
 import { NEEDS_COMPOSIO, RESEARCH_TOOL_NAMES, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
@@ -138,6 +139,9 @@ async function runToolUnaudited(botId: string, userId: string, name: string, arg
       noteToolOutcome(botId, rowSeq, { status: 'done', summary: r.summary });
       return text(r.output);
     }
+    // A workspace may be closed to some apps (space-secrets.ts): refuse before the app is touched.
+    try { assertAppAllowed(botId, pol.toolkit ?? pol.key.split('_')[0]); }
+    catch (e: any) { return text(`Not allowed: ${e?.message ?? e}`, true); }
     const r = await runComposioTool(ctx, name, args);
     noteToolOutcome(botId, rowSeq, { status: r.summary === 'failed' ? 'error' : 'done', summary: r.summary === 'failed' ? 'Failed' : undefined });
     return text(r.output);
