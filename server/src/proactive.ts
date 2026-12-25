@@ -33,9 +33,32 @@ export function getCheckins(userId: string) {
   return r ? { enabled: !!r.enabled, times: JSON.parse(r.times) as string[], timezone: r.timezone, instructions: (r.instructions ?? '') as string } : { enabled: false, times: ['09:00', '16:30'], timezone: 'UTC', instructions: '' };
 }
 
+/** 24-hour "HH:MM", the only form the tick compares against a local clock. */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MAX_TIMES = 6;
+
+/**
+ * Refuses what it cannot store rather than dropping it: a bot asking for "9:00" used to be told the change
+ * worked, while the filtered-out time left check-ins enabled with nothing to fire them (see MAX_TIMES too).
+ * The caller (the set_checkins tool) turns the thrown message into the bot's answer.
+ */
 export function setCheckins(userId: string, p: { enabled?: boolean; times?: string[]; timezone?: string; instructions?: string }) {
   const cur = getCheckins(userId);
-  const times = (p.times ?? cur.times).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).slice(0, 6);
+  const wanted = p.times ?? cur.times;
+  if (!Array.isArray(wanted)) throw new Error('Check-in times must be a list of "HH:MM" strings. Nothing was changed.');
+  const bad = wanted.filter((t) => typeof t !== 'string' || !TIME_RE.test(t));
+  if (bad.length) {
+    const shown = bad.slice(0, 3).map((t) => JSON.stringify(t)).join(', ');
+    throw new Error(`Check-in times are "HH:MM" on a 24-hour clock, e.g. 09:00 or 16:30 — not ${shown}. Nothing was changed.`);
+  }
+  // Count distinct times: seven copies of 09:00 is one check-in a day, not seven.
+  const times = [...new Set(wanted)];
+  if (times.length > MAX_TIMES) {
+    throw new Error(`At most ${MAX_TIMES} check-ins a day — that would be ${times.length}. Nothing was changed.`);
+  }
+  if (times.length === 0 && (p.enabled ?? cur.enabled)) {
+    throw new Error('Check-ins need at least one time. Set times, or turn check-ins off instead. Nothing was changed.');
+  }
   const tz = p.timezone ?? cur.timezone;
   new Intl.DateTimeFormat('en-US', { timeZone: tz }); // throws on a bad zone
   const instructions = p.instructions === undefined ? cur.instructions : p.instructions;
