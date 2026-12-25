@@ -30,7 +30,7 @@ import { findT3Bin } from './code-workspace.js';
  *             with CODE_LOCAL also roam=http://127.0.0.1:8799)
  *   CODE_ALLOWED_EMAILS=a@example.com,b@example.com   (besides the owner; empty = the owner only)
  *   CODE_HOST_PREFIX=vv-   (optional: hosts become vv-t3.<domain>, vv-opencode.<domain>, …)
- *   CODE_LOCAL=1   (a laptop with no domain: the tools open at their own http://localhost:<port>. Only while Bot HQ
+ *   CODE_LOCAL=1   (a laptop with no domain: the tools open at their own loopback address, each in its own tab. Only while Bot HQ
  *                   listens on loopback alone, HOST=127.0.0.1, so nobody but this machine is handed such an address)
  */
 
@@ -83,8 +83,8 @@ export const codeHostPrefix = (): string | null => {
 };
 let warnedPrefix = false;
 
-/** On a laptop, `localhost` rather than 127.0.0.1: the same site as Bot HQ's own page, so the tool keeps its storage in the frame. Roam opens in its own tab, at the address its owner link names. */
-export const appUrl = (app: CodeApp) => codeLocal() ? (app.id === 'roam' ? app.target.href : `http://localhost:${app.target.port || 80}/`) : `https://${codeHostPrefix() ?? ''}${app.id}.${codeDomain()}/`;
+/** On a laptop, the tool's own address: nothing rewrites its headers there, so the Code tab opens it in its own tab. */
+export const appUrl = (app: CodeApp) => codeLocal() ? app.target.href : `https://${codeHostPrefix() ?? ''}${app.id}.${codeDomain()}/`;
 
 /** The tool a request is for, by its host (Zo's front proxy may pass it on as X-Forwarded-Host). */
 export function appForHost(forwarded: string | null | undefined, host: string | null | undefined): CodeApp | null {

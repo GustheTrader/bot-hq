@@ -13,6 +13,12 @@ export interface EnvEntry { name: string; value: string }
 /** A line that was not saved. Carries the line number and the reason, never the text, which may be a secret. */
 export interface EnvSkip { line: number; name: string | null; reason: string }
 
+/**
+ * Does a line inside an open quote look like the next key? Then the quote before it was left open by mistake. The `=`
+ * must have a value after it: the last line of a PEM key is base64 and may end in `=` or `==`.
+ */
+const NEXT_KEY = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=(?!=?["']?\s*$)/;
+
 export function parseDotenv(text: string): { entries: EnvEntry[]; skipped: EnvSkip[] } {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   const found = new Map<string, string>();
@@ -37,8 +43,8 @@ export function parseDotenv(text: string): { entries: EnvEntry[]; skipped: EnvSk
       let body = value.slice(1);
       let end = closing(body);
       let last = i;
-      while (end < 0 && last + 1 < lines.length) { body += `\n${lines[++last]}`; end = closing(body); }
-      // Never closed, or "closed" by the next line's opening quote: leave the lines after it alone, so one stray quote
+      while (end < 0 && last + 1 < lines.length && !NEXT_KEY.test(lines[last + 1])) { body += `\n${lines[++last]}`; end = closing(body); }
+      // Never closed, or text follows the closing quote: leave the lines after it alone, so one stray quote
       // cannot swallow another line's secret into this one.
       if (end < 0 || !/^\s*(#.*)?$/.test(body.slice(end + 1).split('\n')[0])) { skipped.push({ line, name: SECRET_NAME.test(name) ? name : null, reason: 'its quotes do not match up' }); continue; }
       i = last;

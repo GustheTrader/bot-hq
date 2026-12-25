@@ -125,7 +125,7 @@ export function listSpaceSecrets(userId: string, spaceId: string | null): SpaceS
   return (db.prepare(`SELECT * FROM ${p.table} WHERE ${p.col}=? ORDER BY name`).all(p.owner) as any[]).map(toSecret);
 }
 
-/** Save a secret. Saving a name again replaces its value, and keeps its note unless a new one is given. */
+/** Save a secret. Saving a name again replaces its value, and keeps its note unless one is given ('' clears it). */
 export function setSpaceSecret(userId: string, spaceId: string | null, input: { name?: unknown; value?: unknown; note?: unknown }): SpaceSecret {
   const p = placeOf(userId, spaceId);
   const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -138,7 +138,7 @@ export function setSpaceSecret(userId: string, spaceId: string | null, input: { 
   const t = now();
   db.prepare(`INSERT INTO ${p.table}(id,${p.col},name,note,cipher,iv,tag,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(${p.col},name) DO UPDATE SET cipher=excluded.cipher, iv=excluded.iv, tag=excluded.tag, updated_at=excluded.updated_at, note=coalesce(?,note)`)
-    .run(newId('sec'), p.owner, name, note ?? '', cipher, iv, tag, t, t, note || null);
+    .run(newId('sec'), p.owner, name, note ?? '', cipher, iv, tag, t, t, note);
   return toSecret(db.prepare(`SELECT * FROM ${p.table} WHERE ${p.col}=? AND name=?`).get(p.owner, name));
 }
 

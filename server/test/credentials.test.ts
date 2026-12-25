@@ -16,7 +16,7 @@ process.env.DEMO_EMAIL = 'demo@example.com';
 
 const { parseDotenv, isEnvFile } = await import('../src/lib/dotenv.js');
 const { db, now } = await import('../src/db.js');
-const { newId } = await import('../src/lib/ids.js');
+const { newId, sha256 } = await import('../src/lib/ids.js');
 const { createSession, requireUser } = await import('../src/lib/auth.js');
 const SS = await import('../src/space-secrets.js');
 const T = await import('../src/access-tokens.js');
@@ -72,6 +72,12 @@ test('.env text: what is left out names the line and never repeats its text', ()
   assert.deepEqual(r.entries, [{ name: 'NEXT', value: 'fine' }], 'a stray quote does not swallow the next line');
   assert.deepEqual(r.skipped.map((s) => [s.line, s.name]), [[1, 'EMPTY'], [2, null], [3, null], [4, 'OPEN'], [6, 'BLANK']]);
   assert.ok(!/sk_live|secretvalue|never closed\n/.test(JSON.stringify(r.skipped)));
+  const swallowed = parseDotenv('OPEN="never closed\nAPI_KEY=secret"\nexport OTHER=x');
+  assert.deepEqual(swallowed.entries, [{ name: 'API_KEY', value: 'secret"' }, { name: 'OTHER', value: 'x' }], 'a later line that closes the quote is still its own key');
+  assert.deepEqual(swallowed.skipped.map((s) => s.name), ['OPEN']);
+  const pem = '-----BEGIN KEY-----\nMIIab\nQk3z0==\n-----END KEY-----';
+  assert.equal(parseDotenv(`PEM="${pem}"\nRAW="abc\nQk3z0="`).entries[0].value, pem, 'base64 padding is not taken for a key');
+  assert.equal(parseDotenv('RAW="abc\nQk3z0="').entries[0].value, 'abc\nQk3z0=');
   assert.deepEqual(['.env', '.env.local', 'cloudflare-setup.env', '.env.example', 'environment.txt', 'a.envx'].map(isEnvFile), [true, true, true, false, false, false]);
 });
 
@@ -89,7 +95,9 @@ test('general secrets reach only bots with no workspace, and workspace secrets o
   assert.equal(SS.setSpaceSecret(owner, null, { name: 'SHARED', value: 'new' }).note, 'keep me', 'a new value keeps the note');
   const id = SS.listSpaceSecrets(owner, null).find((s) => s.name === 'SHARED')!.id;
   assert.equal(SS.deleteSpaceSecret(stranger, null, id), false);
-  assert.ok(!(db.prepare('SELECT cipher FROM account_secrets WHERE id=?').get(id) as any).cipher.includes('new'));
+  assert.equal(SS.readSecretForBot(general, 'SHARED').value, 'new', 'still there after a stranger tried to delete it');
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM account_secrets').all()).includes('general-value'));
+  assert.equal(SS.setSpaceSecret(owner, null, { name: 'SHARED', value: 'new', note: '' }).note, '', 'an empty note clears it');
 });
 
 test('import over HTTP: values never come back, all or none is saved, roles and the demo account are respected', async () => {
@@ -120,6 +128,7 @@ test('tokens: shown once, stored as a hash, listed only to their maker', async (
   assert.equal(made.status, 201);
   assert.match(made.body.secret, /^bothq_sk_.{43}$/);
   assert.ok(!JSON.stringify(db.prepare('SELECT * FROM access_tokens').all()).includes(made.body.secret));
+  assert.equal((db.prepare('SELECT hash FROM access_tokens WHERE id=?').get(made.body.token.id) as any).hash, sha256(made.body.secret));
   assert.ok(!JSON.stringify((await as(owner, 'GET', u)).body).includes(made.body.secret));
   assert.deepEqual((await as(editor, 'GET', u)).body.tokens, []);
   assert.equal((await as(editor, 'DELETE', `${u}/${made.body.token.id}`)).status, 404);

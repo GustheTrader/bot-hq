@@ -40,6 +40,8 @@ interface ConfigUI {
   skillsBotId: string | null;
   /** Text of a .env file dropped on a chat, for Settings → Secrets to show. Memory only, and cleared once read. */
   secretsDraft: string | null;
+  /** The workspace Settings → Secrets opens on ('' = General), when it was opened from that workspace's boundaries. */
+  secretsSpaceId: string;
   view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'trading' | 'hq' | 'research';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
@@ -59,6 +61,7 @@ interface ConfigUI {
   closeBotSettings(): void;
   openAppSettings(section?: AppSection): void;
   openSecretsWith(text: string): void;
+  openSecretsFor(spaceId: string): void;
   /** Settings → Skills with this agent picked (the agent's own settings close). */
   openSkillsFor(botId: string): void;
   closeAppSettings(): void;
@@ -99,6 +102,7 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   botSettings: null,
   skillsBotId: null,
   secretsDraft: null,
+  secretsSpaceId: '',
   appSettings: null,
   view: 'chat',
   workTab: 'launch',
@@ -110,7 +114,8 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   openBotSettings: (botId, tab = 'general') => set({ botSettings: { botId, tab } }),
   closeBotSettings: () => set({ botSettings: null }),
   openAppSettings: (section = 'general') => set({ appSettings: section, skillsBotId: null }),
-  openSecretsWith: (text) => set({ appSettings: 'secrets', skillsBotId: null, secretsDraft: text }),
+  openSecretsWith: (text) => set({ appSettings: 'secrets', skillsBotId: null, secretsDraft: text, secretsSpaceId: '' }),
+  openSecretsFor: (spaceId) => set({ appSettings: 'secrets', skillsBotId: null, secretsSpaceId: spaceId }),
   openSkillsFor: (botId) => set({ appSettings: 'skills', skillsBotId: botId, botSettings: null }),
   closeAppSettings: () => set({ appSettings: null }),
   setView: (view) => set({ view }),

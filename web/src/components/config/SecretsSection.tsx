@@ -15,7 +15,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  */
 export function SecretsSection() {
   const [spaces, setSpaces] = useState<Space[]>([]);
-  const [spaceId, setSpaceId] = useState('');
+  const [spaceId, setSpaceId] = useState(() => useConfigUI.getState().secretsSpaceId);
   const [secrets, setSecrets] = useState<SpaceSecret[] | null>(null);
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -27,15 +27,22 @@ export function SecretsSection() {
   const [done, setDone] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { useConfigUI.setState({ secretsDraft: null }); }, []);
+  useEffect(() => { useConfigUI.setState({ secretsDraft: null, secretsSpaceId: '' }); }, []);
   useEffect(() => { api.spaces().then((r) => setSpaces(r.spaces)).catch((e) => setError(message(e))); }, []);
-  const load = useCallback(async () => { setSecrets((await configApi.secrets(spaceId)).secrets); }, [spaceId]);
+  // Only the newest request may fill the list: an older answer arriving late would hide a secret just saved.
+  const newest = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++newest.current;
+    const r = await configApi.secrets(spaceId);
+    if (mine === newest.current) setSecrets(r.secrets);
+  }, [spaceId]);
   useEffect(() => {
     let live = true;
     setSecrets(null);
-    configApi.secrets(spaceId).then((r) => { if (live) setSecrets(r.secrets); }).catch((e) => { if (live) setError(message(e)); });
+    load().catch((e) => { if (live) setError(message(e)); });
     return () => { live = false; };
-  }, [spaceId]);
+  }, [load]);
+  const retry = () => { setError(null); load().catch((e) => setError(message(e))); };
 
   const parsed = text === null ? null : parseDotenv(text);
   const have = new Set((secrets ?? []).map((s) => s.name));
@@ -119,7 +126,7 @@ export function SecretsSection() {
 
       <section className="cfg-section">
         <div className="cfg-card">
-          {secrets === null ? <div className="cfg-empty cfg-empty--flat">{error ? 'Couldn’t load the list.' : 'Loading…'}</div>
+          {secrets === null ? <div className="cfg-empty cfg-empty--flat">{error ? <>Couldn’t load the list. <button type="button" className="link-btn" onClick={retry}>Try again</button></> : 'Loading…'}</div>
             : !secrets.length ? <div className="cfg-empty cfg-empty--flat">No secrets here yet.</div>
               : secrets.map((s) => (
                 <div key={s.id} className="cfg-row">

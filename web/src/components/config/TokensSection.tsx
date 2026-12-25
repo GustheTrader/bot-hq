@@ -16,7 +16,8 @@ export function TokensSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => { setTokens((await configApi.accessTokens()).tokens); }, []);
-  useEffect(() => { load().catch((e) => setError(message(e))); }, [load]);
+  const retry = useCallback(() => { setError(null); load().catch((e) => setError(message(e))); }, [load]);
+  useEffect(retry, [retry]);
 
   const create = async () => {
     setBusy(true); setError(null);
@@ -67,7 +68,7 @@ export function TokensSection() {
 
       <section className="cfg-section">
         <div className="cfg-card">
-          {tokens === null ? <div className="cfg-empty cfg-empty--flat">{error ? 'Couldn’t load the list.' : 'Loading…'}</div>
+          {tokens === null ? <div className="cfg-empty cfg-empty--flat">{error ? <>Couldn’t load the list. <button type="button" className="link-btn" onClick={retry}>Try again</button></> : 'Loading…'}</div>
             : !tokens.length ? <div className="cfg-empty cfg-empty--flat">No access tokens yet.</div>
               : tokens.map((t) => {
                 const expired = t.expiresAt !== null && t.expiresAt <= Date.now();

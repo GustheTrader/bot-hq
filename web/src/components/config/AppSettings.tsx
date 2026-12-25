@@ -360,7 +360,7 @@ function BoundariesSection() {
   const [apps, setApps] = useState<Toolkit[]>([]);
   const [allowed, setAllowed] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const openSettings = useConfigUI((s) => s.openAppSettings);
+  const openSecretsFor = useConfigUI((s) => s.openSecretsFor);
 
   useEffect(() => {
     api.spaces().then((r) => { setSpaces(r.spaces); setSpaceId(r.spaces[0]?.id ?? ''); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -439,7 +439,7 @@ function BoundariesSection() {
         <div className="cfg-card">
           <div className="cfg-row">
             <div className="cfg-row__text"><div className="cfg-row__title">Secrets</div><div className="cfg-row__sub">Keys only this workspace’s Bots can read.</div></div>
-            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => openSettings('secrets')}>Open Secrets</button>
+            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => openSecretsFor(spaceId)}>Open Secrets</button>
           </div>
         </div>
       </section>

@@ -145,6 +145,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
       if (fileRef.current) fileRef.current.value = '';
       if (all.length > 1) { setError('A .env file holds keys, so it can’t be uploaded to a chat. Drop it on its own to save it in Secrets.'); return; }
       if (keys[0].size > MAX_ENV_TEXT) { setError('That .env file is too large for a list of keys.'); return; }
+      setError(null);
       try { useConfigUI.getState().openSecretsWith(await keys[0].text()); } catch { setError('Couldn’t read that file.'); }
       return;
     }
