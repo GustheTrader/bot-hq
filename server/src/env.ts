@@ -135,7 +135,12 @@ export const env = {
   hermesHome,
   hermesUrl: (process.env.HERMES_URL ?? 'http://127.0.0.1:8642').replace(/\/+$/, ''),
   hermesKey: process.env.HERMES_KEY ?? '',
-  /** Where each extra bot's own Hermes home lives. Must be outside ~/.hermes so it is a separate tenant. */
+  /**
+   * Where each extra bot's own Hermes home lives. Must be outside ~/.hermes so it is a separate tenant.
+   * Hermes installs its packages once per root. End this in <root>/profiles, with a .env file in <root>, and all
+   * extra bots share one install; otherwise each bot installs its own (slow, and close to 1 GB each). Not for
+   * sandboxed bots, which only see their own home.
+   */
   enginesDir: process.env.ENGINES_DIR ?? profile.paths.engines,
   /** Macro (macro.com) MCP server every bot gets, e.g. https://mcp-server.macro.com/mcp. Empty = off. */
   macroMcpUrl: process.env.MACRO_MCP_URL ?? '',

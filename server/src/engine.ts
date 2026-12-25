@@ -130,6 +130,7 @@ export function assignEngine(botId: string): EngineKind {
 const SHARED_ENV = [
   'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
   'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENROUTER_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'NOUS_API_KEY',
+  'OLLAMA_API_KEY', 'KILOCODE_API_KEY', 'OPENCODE_ZEN_API_KEY',
   'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'PARALLEL_API_KEY',
 ];
 
@@ -220,6 +221,8 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   if (engineSandboxed(botId)) cfg.approvals = { ...(cfg.approvals ?? {}), mode: 'off' };
   else if (outside && cfg.approvals?.mode === 'off') delete cfg.approvals.mode;
   if (cdp) cfg.browser = { ...(cfg.browser ?? {}), cdp_url: cdp };
+  // Beside other profiles, Hermes expects one gateway for them all and refuses to run another unless told so here.
+  if (hermesRoot(home) !== path.resolve(home)) cfg.gateway = { ...(cfg.gateway ?? {}), standalone: true };
   cfg.mcp_servers = {
     ...(cfg.mcp_servers ?? {}),
     ...extraMcpServers(),
@@ -453,6 +456,38 @@ function gatewayPid(botId: string): number | null {
   return pid;
 }
 
+/** How long a gateway may take to answer once Hermes is done installing, and how long that install may take. */
+const START_LIMIT_MS = 90_000;
+const INSTALL_LIMIT_MS = 30 * 60_000;
+const INSTALL_TOO_SLOW = 'Hermes did not finish installing within 30 minutes.';
+
+/**
+ * Hermes installs its Python packages once per root, on the first start there (minutes, not seconds) and again after
+ * an update. A home at <root>/profiles/<name> shares its root's install; any other home is a root of its own.
+ */
+export function hermesRoot(home: string): string {
+  const parent = path.dirname(path.resolve(home));
+  return path.basename(parent) === 'profiles' ? path.dirname(parent) : path.resolve(home);
+}
+
+/** Is Hermes installing in this home's root? It keeps a file there meanwhile, whose first line is the installer's pid. */
+export function isInstalling(home: string): boolean {
+  const marker = path.join(hermesRoot(home), '.hermes-update-in-progress');
+  try {
+    const pid = Number(fs.readFileSync(marker, 'utf8').split('\n')[0].trim());
+    // No pid yet: it is just being written. An old file without one, or one whose installer is gone, is a leftover.
+    if (!Number.isInteger(pid) || pid <= 1) return Date.now() - fs.statSync(marker).mtimeMs < 60_000;
+    try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; }
+  } catch { return false; }
+}
+
+/** End a gateway we just spawned, with anything it started (on Windows the `hermes` launcher is only the parent). */
+function killSpawned(pid: number | undefined) {
+  if (!pid) return;
+  if (process.platform === 'win32') { execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {}); return; }
+  try { process.kill(-pid, 'SIGTERM'); } catch { /* gone */ }
+}
+
 async function stopGateway(botId: string) {
   const pid = gatewayPid(botId);
   if (!pid) return;
@@ -567,10 +602,35 @@ async function startGateway(botId: string): Promise<void> {
   } else if (SANDBOX === 'unavailable' && ownHome) {
     console.warn(`[engine] ${b.name}: no sandbox here (needs Linux and root); it runs as this server's user`);
   }
+  // Hermes exits at once when another bot is installing in the same root, so wait for that first. Two bots can still
+  // begin together; the one that loses goes round again. A sandboxed bot has its environment already (see
+  // ensureHermesEnvironment) and could write the marker itself, so it is not looked at there.
+  const installing = () => !sandboxed && isInstalling(home);
+  const giveUpAt = Date.now() + INSTALL_LIMIT_MS;
+  for (let attempt = 1; ; attempt++) {
+    if (installing()) console.log(`[engine] ${b.name}: waiting for Hermes to finish installing in ${hermesRoot(home)}`);
+    while (installing()) {
+      if (Date.now() > giveUpAt) throw new Error(INSTALL_TOO_SLOW);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    const { error, sawInstall } = await runGateway({ botId, name: b.name, home, url, command, args, display, ownHome, sandboxed, installing, giveUpAt });
+    if (!error) return;
+    if (!sawInstall || attempt >= 3) throw new Error(error);
+  }
+}
+
+interface GatewayRun {
+  botId: string; name: string; home: string; url: string; command: string; args: string[]; display: string | null;
+  ownHome: string | null; sandboxed: boolean; installing: () => boolean; giveUpAt: number;
+}
+
+/** Spawn the gateway once and wait until it answers. */
+async function runGateway({ botId, name, home, url, command, args, display, ownHome, sandboxed, installing, giveUpAt }: GatewayRun): Promise<{ error: string | null; sawInstall: boolean }> {
   const log = fs.openSync(path.join(home, 'logs', 'gateway.out.log'), 'a');
   const child = spawn(command, args, {
     cwd: home,
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', log, log],
     // Only what the agent needs. None of this server's secrets, and nothing of the primary agent's messaging.
     env: {
@@ -593,15 +653,26 @@ async function startGateway(botId: string): Promise<void> {
   child.once('exit', (code) => { exited = `the agent stopped while starting (exit ${code}). See ${path.join(home, 'logs', 'gateway.out.log')}`; });
   child.unref();
 
-  for (let i = 0; i < 90; i++) {
+  // The clock for the start itself stands still while Hermes installs.
+  let since = Date.now();
+  let sawInstall = false;
+  while (Date.now() - since < START_LIMIT_MS && Date.now() < giveUpAt) {
     await new Promise((r) => setTimeout(r, 1000));
-    if (exited) throw new Error(exited);
+    if (installing()) {
+      since = Date.now();
+      if (!sawInstall) console.log(`[engine] ${name}: Hermes is installing itself in ${hermesRoot(home)}; the first start takes several minutes`);
+      sawInstall = true;
+    }
+    if (exited) return { error: exited, sawInstall };
+    if (installing()) continue;
     if (await healthy(url, 1500)) {
-      console.log(`[engine] ${b.name}: gateway up on ${url}`);
-      return;
+      console.log(`[engine] ${name}: gateway up on ${url}`);
+      return { error: null, sawInstall };
     }
   }
-  throw new Error('The agent did not come up within 90 seconds.');
+  // Without a pid on file the next try could not find this one, and would start a second beside it.
+  if (!gatewayPid(botId)) killSpawned(child.pid);
+  return { error: installing() ? INSTALL_TOO_SLOW : 'The agent did not come up within 90 seconds.', sawInstall: false };
 }
 
 /** Start (or adopt) the bot's gateway. Safe to call often; concurrent calls share one start. */
