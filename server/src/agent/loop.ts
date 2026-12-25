@@ -1,6 +1,7 @@
 import { db, now } from '../db.js';
 import { MAX_PROGRAM } from '../macro-guard.js';
 import { newId } from '../lib/ids.js';
+import { describeRunError } from '../lib/run-error.js';
 import { hub } from '../lib/hub.js';
 import { appendRow, emitBot, getBotRow, getLive, getRow, setLive, updateRow } from '../store.js';
 import type { ActivityKind, MessageBody, ToolCallBody, WaitingItem } from '../types.js';
@@ -773,7 +774,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     const stopped = ctrl.signal.aborted;
     if (!stopped) turnError = e;
     closeMessage();
-    appendRow(botId, 'notice', { type: 'notice', text: stopped ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`, tone: stopped ? 'info' : 'error' });
+    appendRow(botId, 'notice', { type: 'notice', text: stopped ? 'Stopped.' : `Something went wrong: ${describeRunError(e)}`, tone: stopped ? 'info' : 'error' });
     if (!stopped) console.error('[agent]', botId, e);
   } finally {
     closeMessage();
