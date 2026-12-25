@@ -167,11 +167,14 @@ Open the spare address and check, signed in:
 4. In Cloudflare, move the public hostname `hq.<domain>` from Zo's tunnel to the new server's tunnel. If you rehearsed
    on a spare name, put `hq.<domain>` back in the new server's `.env` and restart `bot-hq`.
 5. Check the live site against the step 8 list.
+6. If an old Vercel project is still connected to the repository, disconnect or delete it in Vercel's dashboard, so no
+   second copy of the site is left behind.
 
 ## 10. Rollback (about 2 minutes)
 
-Move the public hostname `hq.<domain>` back to Zo's tunnel and start the `bot-hq` service on Zo. Because Zo was left
-as it was, nothing else is needed. If work happened on the new server in the meantime, that chat history is on the new
+On Zo, make sure `APP_URL` and `SERVER_URL` in `.env` are both `https://hq.<domain>` (an older setup may still name another
+address, and sign-in would go there) and start the `bot-hq` service. Then move the public hostname `hq.<domain>` back to
+Zo's tunnel. If work happened on the new server in the meantime, that chat history is on the new
 server only, so decide before reverting.
 
 ## 11. After the move

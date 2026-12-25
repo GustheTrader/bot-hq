@@ -138,7 +138,9 @@ const shots = new Map<string, number[]>();
 export async function webScreenshot(userId: string, rawUrl: unknown, fullPage: boolean): Promise<{ url: string; image: Buffer }> {
   const u = pageUrl(rawUrl);
   if (onHost(u, UNREADABLE)) throw new Error('Reddit and Facebook pages can\'t be opened from here.');
-  const recent = (shots.get(userId) ?? []).filter((t) => t > Date.now() - 3_600_000);
+  const hourAgo = Date.now() - 3_600_000;
+  for (const [id, times] of shots) if (times[times.length - 1] <= hourAgo) shots.delete(id); // nothing left to count
+  const recent = (shots.get(userId) ?? []).filter((t) => t > hourAgo);
   if (recent.length >= SHOTS_PER_HOUR) throw new Error(`That is ${SHOTS_PER_HOUR} screenshots this hour. Try again later.`);
   shots.set(userId, [...recent, Date.now()]);
   return { url: u.toString(), image: await browserScreenshot(u, fullPage) };

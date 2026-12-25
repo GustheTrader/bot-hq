@@ -26,7 +26,7 @@ import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { HQ_FREE } from './free-llm.js';
-import { cloudflareStatus, testCloudflare } from './cloudflare-ai.js';
+import { cloudflareStatus, isCloudflareTest, testCloudflare } from './cloudflare-ai.js';
 import { sandboxUid } from './sandbox.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
@@ -537,8 +537,8 @@ configApi.get('/computer/cloudflare', async (c) => {
 });
 configApi.post('/computer/cloudflare/test', async (c) => {
   if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer can test this.' }, 403);
-  const p = await c.req.json().catch(() => ({}));
-  if (p.what !== 'model' && p.what !== 'browser') return c.json({ error: 'Unknown test.' }, 400);
+  const p = await c.req.json().catch(() => null);
+  if (!isCloudflareTest(p?.what)) return c.json({ error: 'Unknown test.' }, 400);
   return c.json(await testCloudflare(p.what));
 });
 

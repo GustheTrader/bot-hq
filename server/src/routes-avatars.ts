@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { cloudflareReady, workersAi } from './cloudflare-ai.js';
+import { AVATAR_MODEL, cloudflareReady, workersAi } from './cloudflare-ai.js';
 import { db, now } from './db.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { badJson } from './lib/http-errors.js';
@@ -129,7 +129,7 @@ function allowDrawing(userId: string): boolean {
 type Fetch = typeof fetch;
 /** Draws one image; returns a JPEG data URL. `fetchImpl` is for tests. */
 export async function drawAvatar(prompt: string, style: string | undefined, fetchImpl: Fetch = fetch): Promise<string> {
-  const g = workersAi('@cf/black-forest-labs/flux-1-schnell');
+  const g = workersAi(AVATAR_MODEL);
   if (!g) throw new InputError('Image generation is not set up on this server.');
   const res = await fetchImpl(g.url, {
     method: 'POST',

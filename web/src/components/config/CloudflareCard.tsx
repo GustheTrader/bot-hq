@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { configApi, type CloudflareStatus, type RouterTest } from '../../lib/configApi';
+import { configApi, type CloudflareStatus, type CloudflareTest, type RouterTest } from '../../lib/configApi';
 
 /**
  * Settings > Models: Cloudflare's AI tools. Shows which are on, the last day's use, and a test for each.
@@ -19,7 +19,7 @@ export function CloudflareCard() {
     <Card>
       <Row on={!!s.model} title="Backup model" sub={s.model ? <>Answers when the free model and its first backup fail: <code className="cfg-code">{s.model}</code></> : 'Off'} test={s.model ? 'model' : undefined} />
       <Row on title="Page reader and screenshots" sub="Opens a page when Firecrawl can’t, and takes screenshots for Bots" test="browser" />
-      <Row on title="Drawn avatars" sub="Settings → Avatars → Describe it" />
+      <Row on title="Drawn avatars" sub="Settings → Avatars → Describe it" test="avatar" />
       <Row
         on={!!u} title="Last 24 hours"
         sub={u ? `${u.more ? 'At least ' : ''}${u.requests.toLocaleString()} model request${u.requests === 1 ? '' : 's'} · ${u.failed.toLocaleString()} failed · ${u.tokens.toLocaleString()} tokens · ${u.cost > 0 && u.cost < 0.01 ? 'under $0.01' : `about $${u.cost.toFixed(2)}`} at list price`
@@ -37,7 +37,7 @@ const Card = ({ children }: { children: React.ReactNode }) => (
   </section>
 );
 
-function Row({ on, title, sub, test }: { on: boolean; title: string; sub: React.ReactNode; test?: 'model' | 'browser' }) {
+function Row({ on, title, sub, test }: { on: boolean; title: string; sub: React.ReactNode; test?: CloudflareTest }) {
   const [t, setT] = useState<RouterTest | 'running' | null>(null);
   const run = async () => {
     setT('running');

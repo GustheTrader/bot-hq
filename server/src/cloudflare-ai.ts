@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { readCapped } from './lib/read-capped.js';
 
 /**
@@ -37,6 +38,9 @@ const gatewayHeaders = (): Record<string, string> => (gateway()
   ? { 'cf-aig-gateway-id': gateway(), 'cf-aig-collect-log-payload': 'false', 'cf-aig-skip-cache': 'true' }
   : {});
 
+/** The open model that draws avatars (routes-avatars.ts). */
+export const AVATAR_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+
 /** Where a Workers AI model is called, and with what headers. Null when Cloudflare is not set up. */
 export function workersAi(model: string): { url: string; headers: Record<string, string> } | null {
   const a = account();
@@ -61,12 +65,25 @@ export function backupTarget(): { name: string; url: string; key: string; model:
 const MAX_PAGE_JSON = 5 * 1024 * 1024;
 const MAX_SHOT = 10 * 1024 * 1024;
 
-/** A public http(s) address without a login in it. The page is opened from Cloudflare, so nothing private here is reachable. */
+const PRIVATE = new net.BlockList();
+for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(a, bits, 'ipv4');
+for (const [a, bits] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(a, bits, 'ipv6');
+
+/** This computer, a private network, or a name that only exists on one. URL has already turned 0x7f.1 and the like into 127.0.0.1. */
+function privateHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  const v = net.isIP(h);
+  if (v) return PRIVATE.check(h, v === 6 ? 'ipv6' : 'ipv4'); // an IPv4 address inside an IPv6 one is checked as IPv4
+  return !h.includes('.') || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h);
+}
+
+/** A public http(s) address without a login in it. The page is opened from Cloudflare, so a private name that slips through still reaches nothing here. */
 export function pageUrl(raw: unknown): URL {
   let u: URL;
   try { u = new URL(String(raw ?? '').trim()); } catch { throw new Error('Give a full http(s) link.'); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Give a full http(s) link.');
   if (u.username || u.password) throw new Error('Give the link without a user name or password in it.');
+  if (privateHost(u.hostname)) throw new Error('Give a public web address. Pages on this computer or a private network can\'t be opened from here.');
   return u;
 }
 
@@ -164,9 +181,25 @@ export async function cloudflareStatus(): Promise<CloudflareStatus> {
   return s;
 }
 
+const TESTS = ['model', 'browser', 'avatar'] as const;
+type CloudflareTest = (typeof TESTS)[number];
+export const isCloudflareTest = (v: unknown): v is CloudflareTest => TESTS.includes(v as CloudflareTest);
+
+const modelRefusal = (status: number, data: any) => (status === 401 || status === 403
+  ? 'Cloudflare refused the key: it needs the “Workers AI: Read” permission.'
+  : `Cloudflare answered ${status}: ${String(data?.errors?.[0]?.message ?? data?.error?.message ?? '').slice(0, 200)}`);
+
 /** One small real call, to show that the key works for that tool. */
-export async function testCloudflare(what: 'model' | 'browser'): Promise<{ ok: boolean; detail: string }> {
+export async function testCloudflare(what: CloudflareTest): Promise<{ ok: boolean; detail: string }> {
   try {
+    if (what === 'avatar') {
+      const w = workersAi(AVATAR_MODEL);
+      if (!w) return { ok: false, detail: 'Cloudflare is not set up on this server.' };
+      const res = await doFetch(w.url, { method: 'POST', headers: w.headers, body: JSON.stringify({ prompt: 'a plain blue circle', steps: 1 }), signal: AbortSignal.timeout(60_000) });
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok) return { ok: false, detail: modelRefusal(res.status, data) };
+      return data?.result?.image ? { ok: true, detail: 'drew a test picture' } : { ok: false, detail: 'Cloudflare returned no picture.' };
+    }
     if (what === 'browser') return { ok: true, detail: `opened “${(await browserRead(new URL('https://example.com/'))).title}”` };
     const t = backupTarget();
     if (!t) return { ok: false, detail: 'The backup model is off.' };
@@ -177,7 +210,7 @@ export async function testCloudflare(what: 'model' | 'browser'): Promise<{ ok: b
       signal: AbortSignal.timeout(60_000),
     });
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) return { ok: false, detail: res.status === 401 || res.status === 403 ? 'Cloudflare refused the key: it needs the “Workers AI: Read” permission.' : `Cloudflare answered ${res.status}: ${String(data?.errors?.[0]?.message ?? data?.error?.message ?? '').slice(0, 200)}` };
+    if (!res.ok) return { ok: false, detail: modelRefusal(res.status, data) };
     const text = String(data?.choices?.[0]?.message?.content ?? '').trim();
     return text ? { ok: true, detail: `answered “${text.slice(0, 60)}”` } : { ok: false, detail: 'The model returned an empty answer.' };
   } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }

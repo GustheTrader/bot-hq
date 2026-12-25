@@ -10,6 +10,9 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudflare-ai-test-'));
 process.env.HOME = tmp;
+process.env.DATA_DIR = tmp; // the Library is in here, not at the server's real path
+process.env.SANDBOX_OUTSIDE_BOTS = '0';
+process.env.ALLOWED_EMAILS = '';
 process.env.XAI_API_KEY = 'test'; process.env.COMPOSIO_API_KEY = 'test'; process.env.SESSION_SECRET = 'test'; process.env.COMPUTER_PROVIDER = 'local';
 process.env.DB_PATH = path.join(tmp, 'test.db');
 process.env.FIRECRAWL_API_KEY = 'fc-test';
@@ -20,6 +23,13 @@ process.env.CLOUDFLARE_AI_GATEWAY = 'bot-hq';
 const cf = await import('../src/cloudflare-ai.js');
 const web = await import('../src/websearch.js');
 const { toolMap } = await import('../src/agent/tools.js');
+const { readCapped } = await import('../src/lib/read-capped.js');
+const { env } = await import('../src/env.js');
+const { db, now } = await import('../src/db.js');
+(await import('../src/agent/subagents.js')).initSubagents();
+const { configApi } = await import('../src/routes-config.js');
+const { createSession } = await import('../src/lib/auth.js');
+const { Hono } = await import('hono');
 
 type Sent = { url: string; body: any; headers: Record<string, string> };
 let sent: Sent[] = [];
@@ -100,6 +110,7 @@ test('the bot’s screenshot is saved in its own Library', { skip: process.platf
   answers = [jpeg];
   const out = await toolMap.get('web_screenshot')!.impl({ url: 'https://site.example/' }, { userId: 'usr_lib', botId: 'bot_lib' } as any);
   const file = /as (.+\/bot_lib\/screenshots\/site\.example .+\.jpg)$/.exec(out.output)![1];
+  assert.ok(file.startsWith(`${env.onBox.files}/bot_lib/`));
   assert.equal(fs.readFileSync(file)[0], 0xff);
 });
 
@@ -110,6 +121,56 @@ test('model requests are counted in the gateway without what was said; no gatewa
   assert.deepEqual(t.headers, { 'cf-aig-gateway-id': 'bot-hq', 'cf-aig-collect-log-payload': 'false', 'cf-aig-skip-cache': 'true' });
   delete process.env.CLOUDFLARE_AI_GATEWAY;
   assert.deepEqual(cf.backupTarget()!.headers, {});
+});
+
+test('the requests really sent for a model and an avatar tell the gateway to keep only the counts', async () => {
+  answers = [json({ choices: [{ message: { content: 'ready' } }] })];
+  assert.deepEqual(await cf.testCloudflare('model'), { ok: true, detail: 'answered “ready”' });
+  answers = [json({ result: { image: '/9j/AA' } })];
+  assert.equal((await cf.testCloudflare('avatar')).ok, true);
+  assert.deepEqual(sent.map((x) => x.url), [
+    'https://api.cloudflare.com/client/v4/accounts/acc1/ai/v1/chat/completions',
+    'https://api.cloudflare.com/client/v4/accounts/acc1/ai/run/@cf/black-forest-labs/flux-1-schnell',
+  ]);
+  for (const x of sent) {
+    assert.equal(x.headers['cf-aig-gateway-id'], 'bot-hq');
+    assert.equal(x.headers['cf-aig-collect-log-payload'], 'false');
+    assert.equal(x.headers['cf-aig-skip-cache'], 'true');
+  }
+  assert.equal(sent[0].headers.authorization, 'Bearer CFTOKEN');
+  assert.equal(sent[0].body.model, '@cf/zai-org/glm-4.7-flash');
+  assert.equal(sent[0].body.messages.length, 1);
+  answers = [json({}, 403)];
+  assert.match((await cf.testCloudflare('avatar')).detail, /Workers AI: Read/);
+});
+
+test('only public web addresses are opened, however a private one is written', () => {
+  for (const u of ['http://localhost/', 'http://box/', 'http://app.localhost:5173/', 'http://nas.local/', 'http://db.internal./', 'http://127.0.0.1:8797/', 'http://2130706433/', 'http://0x7f.1/',
+    'http://10.0.0.5/', 'http://172.20.1.1/', 'http://192.168.1.1/', 'http://169.254.169.254/latest/', 'http://100.100.1.1/', 'http://[::1]/', 'http://[fd00::1]/', 'http://[fe80::1]/', 'http://[::ffff:127.0.0.1]/']) {
+    assert.throws(() => cf.pageUrl(u), /public web address/, u);
+  }
+  for (const u of ['https://example.com/', 'http://172.32.0.1/', 'http://8.8.8.8/', 'http://[2606:4700::1111]/', 'https://localhost.example.com/']) assert.ok(cf.pageUrl(u), u);
+});
+
+test('an answer is cut at the cap even when it comes in one piece', async () => {
+  assert.equal((await readCapped(new Response('x'.repeat(5000)), 100)).length, 100);
+  assert.equal((await readCapped(new Response('short'), 100)).toString(), 'short');
+});
+
+test('only the owner of the Bots’ computer sees the setup or runs a test, and a bad request is a 400', async () => {
+  for (const id of ['usr_owner', 'usr_other']) db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(id, `${id}@example.com`, id, now());
+  db.prepare("INSERT INTO bots(id,user_id,name,engine,created_at,updated_at) VALUES ('bot_p','usr_owner','P','primary',?,?)").run(now(), now());
+  const signIn = new Hono();
+  signIn.get('/:id', (c) => { createSession(c, c.req.param('id')); return c.text('ok'); });
+  const as = async (id: string, url: string, body?: string) => configApi.request(url, {
+    method: body === undefined ? 'GET' : 'POST', body,
+    headers: { cookie: (await signIn.request(`/${id}`)).headers.get('set-cookie')!.split(';')[0], 'content-type': 'application/json' },
+  });
+  answers = [json({ result: [] })];
+  assert.equal(((await (await as('usr_owner', '/computer/cloudflare')).json()) as any).status.ready, true);
+  assert.deepEqual(await (await as('usr_other', '/computer/cloudflare')).json(), { status: null });
+  assert.equal((await as('usr_other', '/computer/cloudflare/test', '{"what":"model"}')).status, 403);
+  for (const body of ['null', '', '[]', '{"what":"all"}']) assert.equal((await as('usr_owner', '/computer/cloudflare/test', body)).status, 400, body);
 });
 
 test('only models Cloudflare hosts itself can be the backup', () => {
