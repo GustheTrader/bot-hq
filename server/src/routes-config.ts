@@ -27,6 +27,7 @@ import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { HQ_FREE } from './free-llm.js';
 import { cloudflareStatus, isCloudflareTest, testCloudflare } from './cloudflare-ai.js';
+import { allowDrawing } from './routes-avatars.js';
 import { sandboxUid } from './sandbox.js';
 import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
@@ -539,6 +540,8 @@ configApi.post('/computer/cloudflare/test', async (c) => {
   if (!ownsComputer(c.get('user'))) return c.json({ error: 'Only the owner of the Bots’ computer can test this.' }, 403);
   const p = await c.req.json().catch(() => null);
   if (!isCloudflareTest(p?.what)) return c.json({ error: 'Unknown test.' }, 400);
+  // A test picture is a drawing like any other, so it counts toward the same hourly limit.
+  if (p.what === 'avatar' && !allowDrawing(c.get('user').id)) return c.json({ error: 'That is all the drawings for this hour. Try again later.' }, 429);
   return c.json(await testCloudflare(p.what));
 });
 

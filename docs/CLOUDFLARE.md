@@ -15,8 +15,8 @@ All off until `CLOUDFLARE_AI_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` are set (`ser
 | --- | --- | --- |
 | Drawn avatars | Settings → Avatars → Describe it (FLUX.1 schnell) | Workers AI: Read |
 | Backup model | Answers for the free model when Ollama Cloud and `FREE_FALLBACK` both fail, including when a key is refused. GLM 4.7 Flash unless `CLOUDFLARE_AI_MODEL` names another `@cf/…` model; `none` turns it off | Workers AI: Read |
-| Page reader | `web_read` opens the page in Cloudflare's browser when Firecrawl can't, or has no key. Never Reddit or Facebook | Browser Run: Edit |
-| Screenshots | `web_screenshot` saves a picture of a public page in the bot's Library, 20 an hour per account. Never Reddit or Facebook | Browser Run: Edit |
+| Page reader | `web_read` opens the page in Cloudflare's browser when Firecrawl can't, or has no key. Reddit and Facebook links are refused | Browser Run: Edit |
+| Screenshots | `web_screenshot` saves a picture of a public page in the bot's Library, 20 an hour per account. Reddit and Facebook links are refused | Browser Run: Edit |
 | Usage | Settings → Models → Cloudflare AI: the last 24 hours of model requests, failures, tokens and cost | AI Gateway: Read |
 
 Usage needs an AI Gateway. Create one in the dashboard (AI → AI Gateway) **before** naming it in `CLOUDFLARE_AI_GATEWAY`:

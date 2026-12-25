@@ -148,7 +148,8 @@ export async function webScreenshot(userId: string, rawUrl: unknown, fullPage: b
 
 // ---------- sites the reader can't open ----------
 
-const onHost = (u: URL, hosts: string[]) => hosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+/** On one of these sites. "reddit.com." with a final dot is the same site as "reddit.com". */
+const onHost = (u: URL, hosts: string[]) => { const name = u.hostname.replace(/\.$/, ''); return hosts.some((h) => name === h || name.endsWith(`.${h}`)); };
 
 /** Firecrawl refuses these, and they block this computer's own requests too (checked: Reddit answers 403). */
 const UNREADABLE = ['reddit.com', 'redd.it', 'facebook.com', 'fb.com', 'fb.me'];

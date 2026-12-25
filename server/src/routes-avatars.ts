@@ -117,7 +117,7 @@ export function avatarPrompt(prompt: string, style: string | undefined): string 
 /** At most this many drawings per workspace per hour, so a stuck button cannot run through the daily allowance. */
 const PER_HOUR = 30;
 const recent = new Map<string, number[]>();
-function allowDrawing(userId: string): boolean {
+export function allowDrawing(userId: string): boolean {
   const cutoff = Date.now() - 3_600_000;
   const times = (recent.get(userId) ?? []).filter((t) => t > cutoff);
   if (times.length >= PER_HOUR) { recent.set(userId, times); return false; }

@@ -152,6 +152,14 @@ test('only public web addresses are opened, however a private one is written', (
   for (const u of ['https://example.com/', 'http://172.32.0.1/', 'http://8.8.8.8/', 'http://[2606:4700::1111]/', 'https://localhost.example.com/']) assert.ok(cf.pageUrl(u), u);
 });
 
+test('Reddit and Facebook links are refused before any request, also with a final dot', async () => {
+  for (const u of ['https://reddit.com/r/x', 'https://www.reddit.com./r/x', 'https://facebook.com./x']) {
+    await assert.rejects(web.webRead(u), /can't be opened/, u);
+    await assert.rejects(web.webScreenshot('usr_dot', u, false), /can't be opened/, u);
+  }
+  assert.equal(sent.length, 0);
+});
+
 test('an answer is cut at the cap even when it comes in one piece', async () => {
   assert.equal((await readCapped(new Response('x'.repeat(5000)), 100)).length, 100);
   assert.equal((await readCapped(new Response('short'), 100)).toString(), 'short');
@@ -171,6 +179,11 @@ test('only the owner of the Bots’ computer sees the setup or runs a test, and 
   assert.deepEqual(await (await as('usr_other', '/computer/cloudflare')).json(), { status: null });
   assert.equal((await as('usr_other', '/computer/cloudflare/test', '{"what":"model"}')).status, 403);
   for (const body of ['null', '', '[]', '{"what":"all"}']) assert.equal((await as('usr_owner', '/computer/cloudflare/test', body)).status, 400, body);
+  // Test pictures share the hourly drawing limit.
+  answers = [json({ result: { image: '/9j/AA' } })]; sent = [];
+  for (let i = 0; i < 30; i++) assert.equal((await as('usr_owner', '/computer/cloudflare/test', '{"what":"avatar"}')).status, 200);
+  assert.equal((await as('usr_owner', '/computer/cloudflare/test', '{"what":"avatar"}')).status, 429);
+  assert.equal(sent.length, 30);
 });
 
 test('only models Cloudflare hosts itself can be the backup', () => {
