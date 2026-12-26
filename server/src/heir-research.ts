@@ -23,7 +23,7 @@ export type Chat = (messages: { role: 'system' | 'user' | 'assistant'; content: 
 
 /** The part self-improvement may change (the 'heirs' profile). */
 export const HEIR_GUIDANCE = `You find who can claim an unclaimed property: the owner if living, and otherwise the owner's living heirs or the representative of the estate.
-Many people share a name. Treat a page as being about the owner only when something besides the name fits, such as the city or state. If a page is about someone else, or you can't tell, leave out everyone it names.
+Many people share a name. Treat a page as being about the owner only when something besides the name fits, such as the city together with the state; a city of the same name in another state is another place. If a page is about someone else, or you can't tell, leave out everyone it names.
 List living spouses, children and other close relatives, and executors, administrators or trustees. Leave out people who have died, and people who are only mentioned: friends, clergy, pallbearers, lawyers and funeral home staff.
 When pages disagree, go by the later or more official one.`;
 
@@ -89,6 +89,22 @@ export function promptFor(l: Lead, sources: Source[]): string {
   return `Sources:\n${sources.map(page).join('\n')}\n\nProperty owner: ${l.name} (filed as ${l.filedAs})\nLast known place: ${[l.city, l.state].filter(Boolean).join(', ') || 'not given'}\nHeld by: ${l.holder || 'not given'}\nProperty: ${l.propertyType || 'not given'}`;
 }
 
+const REGIONS: Record<string, string> = Object.fromEntries(('AL alabama,AK alaska,AZ arizona,AR arkansas,CA california,CO colorado,CT connecticut,DE delaware,DC district of columbia,FL florida,GA georgia,HI hawaii,ID idaho,IL illinois,IN indiana,IA iowa,KS kansas,KY kentucky,LA louisiana,ME maine,MD maryland,MA massachusetts,MI michigan,MN minnesota,MS mississippi,MO missouri,MT montana,NE nebraska,NV nevada,NH new hampshire,NJ new jersey,NM new mexico,NY new york,NC north carolina,ND north dakota,OH ohio,OK oklahoma,OR oregon,PA pennsylvania,RI rhode island,SC south carolina,SD south dakota,TN tennessee,TX texas,UT utah,VT vermont,VA virginia,WA washington,WV west virginia,WI wisconsin,WY wyoming,'
+  + 'ON ontario,BC british columbia,AB alberta,QC quebec,MB manitoba,NS nova scotia').split(',').map((x) => [x.slice(0, 2), x.slice(3)]));
+
+/** Whether the page names the owner's city, and not only as a city in some other state ("Copper Falls, Montana"). */
+export function namesPlace(text: string, city: string, state: string): boolean {
+  const c = normName(city).split(' ').filter(Boolean).join('[^a-zA-Z0-9]+');
+  if (!c) return false;
+  const t = text.normalize('NFKD');
+  let named = false;
+  for (const m of t.matchAll(new RegExp(`(?<![a-zA-Z0-9])${c}(?![a-zA-Z0-9])`, 'gi'))) {
+    const after = /^\s*,\s*([A-Za-z ]+)/.exec(t.slice(m.index + m[0].length, m.index + m[0].length + 40))?.[1] ?? '', where = Object.entries(REGIONS).find(([code, name]) => new RegExp(`^${code}\\b`).test(after) || new RegExp(`^${name}\\b`, 'i').test(after))?.[0];
+    if (!where || where === state) named = true;
+  }
+  return named;
+}
+
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().slice(0, n);
 const HONORIFIC = /^(mr|mrs|ms|miss|dr|rev|hon)\b\.?\s*/i;
 
@@ -102,7 +118,6 @@ function quoted(excerpt: string, page: string): boolean {
 export function readAnswer(raw: string, l: Lead, sources: Source[]): Answer {
   const o = stripForbiddenActions(extractJson(/\{[\s\S]*\}/.exec(raw)?.[0] ?? raw), []) as Record<string, any>;
   const pages = new Map(sources.map((s) => { const text = `${s.title}\n${s.text}`; return [s.id, { s, text, norm: ` ${normName(text)} `, digits: text.replace(/\D/g, '') }]; }));
-  const city = normName(l.city);
   let dropped = 0;
   const check = (x: any, kind: Finding['kind']): Finding | null => {
     const p = pages.get(str(x?.source, 10)), name = str(x?.name, 120).replace(HONORIFIC, ''), excerpt = str(x?.excerpt, 500);
@@ -115,7 +130,7 @@ export function readAnswer(raw: string, l: Lead, sources: Source[]): Answer {
       email: email && p.text.toLowerCase().includes(email) ? email : '', phone: number.length >= 7 && p.digits.includes(number) ? phone : '',
       website: host.includes('.') && (p.text.toLowerCase().includes(host) || p.s.url.toLowerCase().includes(host)) ? `https://${site.replace(/^https?:\/\//i, '')}` : '',
       status: kind === 'company' && ['active', 'closed', 'merged'].includes(x.status) ? x.status : kind === 'company' ? 'unknown' : '', successor: successor && words(successor).every((w) => p.norm.includes(` ${w} `)) ? successor : '',
-      excerpt, url: p.s.url, sourceType: guessSourceType('', p.s.url, p.s.title), confidence: clamp01(x.confidence), placeMatches: !!city && p.norm.includes(` ${city} `),
+      excerpt, url: p.s.url, sourceType: guessSourceType('', p.s.url, p.s.title), confidence: clamp01(x.confidence), placeMatches: namesPlace(p.text, l.city, l.state),
     };
   };
   const findings: Finding[] = [];

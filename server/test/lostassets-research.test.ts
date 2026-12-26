@@ -26,7 +26,7 @@ process.env.LOSTASSETS_KEY = 'the-app-key';
 
 const { db, now } = await import('../src/db.js');
 const { pump, setLostassetsResearchForTests } = await import('../src/lostassets-research.js');
-const { around, plainText, promptFor, queriesFor, rankHits, readAnswer, HEIR_GUIDANCE } = await import('../src/heir-research.js');
+const { around, namesPlace, plainText, promptFor, queriesFor, rankHits, readAnswer, HEIR_GUIDANCE } = await import('../src/heir-research.js');
 const { gradeHeirs, HEIR_EVOLVE, HEIR_HELDOUT, runHeirTask, HEIR_PROFILE } = await import('../src/heir-research-suite.js');
 const rsi = await import('../src/research-rsi.js');
 
@@ -54,6 +54,13 @@ test('only what the cited page says is kept', () => {
   assert.deepEqual([extra.email, extra.phone, extra.location], ['', '', ''], 'details the page lacks are blanked');
   assert.equal(read([], { statusSource: 'S7' }).ownerStatus, 'unknown');
   assert.throws(() => readAnswer('I could not find anyone.', LEAD, SOURCES));
+});
+
+test('a city of the same name in another state is not the owner’s city', () => {
+  const at = (text: string) => namesPlace(text, 'Copper Falls', 'CA');
+  assert.deepEqual(['of Copper Falls, Montana, a rancher', 'of Copper Falls, MT.', 'of Copper Falls, Ontario'].map(at), [false, false, false]);
+  assert.deepEqual(['of Copper Falls, California', 'of Copper Falls, CA', 'of Copper Falls, a teacher', 'in COPPER FALLS or later', 'Copper Falls, Ohio and Copper Falls, CA'].map(at), [true, true, true, true, true]);
+  assert.deepEqual([at('of Fallston'), namesPlace('anything', '', 'CA')], [false, false]);
 });
 
 test('a business: the company and its contact, with the website and successor checked too', () => {
