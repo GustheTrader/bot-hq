@@ -962,15 +962,15 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'space_secret',
-    description: 'Read a secret kept with your workspace (an API key, a login, an account id) by name. With no name, lists the names you may ask for. Values live with the workspace, never in your instructions, and each read asks your owner first.',
+    description: 'Read a secret your owner saved for you (an API key, a login, an account id) by name. With no name, lists the names you may ask for. Values never go in your instructions, and each read asks your owner first.',
     parameters: obj({ name: { type: 'string', description: 'The secret\'s name, exactly as listed.' } }),
     activity: 'working',
-    label: 'Reading a workspace secret',
+    label: 'Reading a secret',
     impl: async (a, ctx) => {
       try {
         if (!a.name) {
           const names = secretNamesForBot(ctx.botId);
-          return { output: names.length ? `Secrets in your workspace:\n${names.map((n) => `- ${n}`).join('\n')}` : 'No secrets are kept in your workspace.', summary: `Secrets: ${names.length}` };
+          return { output: names.length ? `Secrets you may ask for:\n${names.map((n) => `- ${n}`).join('\n')}` : 'No secrets are saved for you. Your owner adds them in Settings → Secrets.', summary: `Secrets: ${names.length}` };
         }
         const r = readSecretForBot(ctx.botId, a.name);
         return { output: r.value, summary: `Read secret ${a.name}` };
@@ -1009,7 +1009,7 @@ const OWN_TOOL_ASKS: Record<string, string> = {
   buildflow_draft_change_order: 'Build-flow: draft a change order',
   buildflow_update_lead: 'Build-flow: add or change a lead',
   leads_crm_setup: 'Leads CRM: change its setup',
-  space_secret: 'Read a workspace secret',
+  space_secret: 'Read a saved secret',
   research_start: 'Research Lab: start a run (spends credits)',
   rsi_start: 'Research Lab: start an RSI loop (spends credits)',
 };

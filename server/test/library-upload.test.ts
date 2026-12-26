@@ -58,13 +58,20 @@ test('a link planted in the Library is never followed', async () => {
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'keep');
   // uploads/ itself as a link out of the Library: refused.
   fs.rmSync(path.join(lib, 'uploads'), { recursive: true, force: true });
-  fs.symlinkSync(outside, path.join(lib, 'uploads'));
+  fs.symlinkSync(outside, path.join(lib, 'uploads'), 'junction'); // a junction on Windows, a plain link elsewhere
   assert.equal((await upload('usr_a', [{ name: 'secret.txt', body: 'overwritten' }])).status, 409);
   assert.equal(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8'), 'keep');
-  // A file name inside uploads/ that is a link: a new name is chosen instead of writing through it.
-  fs.rmSync(path.join(lib, 'uploads'));
+  fs.unlinkSync(path.join(lib, 'uploads'));
   fs.mkdirSync(path.join(lib, 'uploads'));
-  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(lib, 'uploads', 'secret.txt'));
+});
+
+test('a file name that is a link gets a new name instead of being written through', async (t) => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'outside-'));
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'keep');
+  try { fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(lib, 'uploads', 'secret.txt')); } catch (e: any) {
+    if (process.platform === 'win32' && e?.code === 'EPERM') return t.skip('Windows lets only administrators link a file');
+    throw e;
+  }
   const r = await upload('usr_a', [{ name: 'secret.txt', body: 'overwritten' }]);
   assert.equal(r.status, 200);
   assert.deepEqual(((await r.json()) as any).saved, ['uploads/secret (2).txt']);

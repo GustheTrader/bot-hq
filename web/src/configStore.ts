@@ -25,12 +25,12 @@ export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
  * the org chart, performance reviews, training (evals and skill versions), the four pillars, their git worktrees, the files bots made, and a bot's chat opened in place.
  */
 export type WorkTab = 'launch' | 'attention' | 'all' | 'org' | 'performance' | 'training' | 'pillars' | 'projects' | 'worktrees' | 'github' | 'artifacts' | 'chat';
-export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'avatars' | 'personas' | 'wiki' | 'permissions' | 'access' | 'privacy' | 'boundaries' | 'apps' | 'backups' | 'audit' | 'bridge' | 'account';
+export type AppSection = 'general' | 'computer' | 'subscriptions' | 'models' | 'skills' | 'avatars' | 'personas' | 'wiki' | 'permissions' | 'access' | 'privacy' | 'boundaries' | 'secrets' | 'tokens' | 'apps' | 'backups' | 'audit' | 'bridge' | 'account';
 
-export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom';
+export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam';
 const LS_CODE_APP = 'grokbot.codeApp';
 const readCodeApp = (): CodeAppId => {
-  try { const v = localStorage.getItem(LS_CODE_APP); return v === 'opencode' || v === 'herdr' || v === 'cloudroom' ? v : 't3'; } catch { return 't3'; }
+  try { const v = localStorage.getItem(LS_CODE_APP); return v === 'opencode' || v === 'herdr' || v === 'cloudroom' || v === 'roam' ? v : 't3'; } catch { return 't3'; }
 };
 
 interface ConfigUI {
@@ -38,6 +38,10 @@ interface ConfigUI {
   appSettings: AppSection | null;
   /** The agent Settings → Skills opens on, when it was opened from that agent's settings. */
   skillsBotId: string | null;
+  /** Text of a .env file dropped on a chat, for Settings → Secrets to show. Memory only, and cleared once read. */
+  secretsDraft: string | null;
+  /** The workspace Settings → Secrets opens on ('' = General), when it was opened from that workspace's boundaries. */
+  secretsSpaceId: string;
   view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
@@ -56,6 +60,8 @@ interface ConfigUI {
   openBotSettings(botId: string, tab?: BotSettingsTab): void;
   closeBotSettings(): void;
   openAppSettings(section?: AppSection): void;
+  openSecretsWith(text: string): void;
+  openSecretsFor(spaceId: string): void;
   /** Settings → Skills with this agent picked (the agent's own settings close). */
   openSkillsFor(botId: string): void;
   closeAppSettings(): void;
@@ -95,6 +101,8 @@ export function applyTheme(t: Theme) {
 export const useConfigUI = create<ConfigUI>((set, get) => ({
   botSettings: null,
   skillsBotId: null,
+  secretsDraft: null,
+  secretsSpaceId: '',
   appSettings: null,
   view: 'chat',
   workTab: 'launch',
@@ -106,6 +114,8 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   openBotSettings: (botId, tab = 'general') => set({ botSettings: { botId, tab } }),
   closeBotSettings: () => set({ botSettings: null }),
   openAppSettings: (section = 'general') => set({ appSettings: section, skillsBotId: null }),
+  openSecretsWith: (text) => set({ appSettings: 'secrets', skillsBotId: null, secretsDraft: text, secretsSpaceId: '' }),
+  openSecretsFor: (spaceId) => set({ appSettings: 'secrets', skillsBotId: null, secretsSpaceId: spaceId }),
   openSkillsFor: (botId) => set({ appSettings: 'skills', skillsBotId: botId, botSettings: null }),
   closeAppSettings: () => set({ appSettings: null }),
   setView: (view) => set({ view }),

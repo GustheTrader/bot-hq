@@ -32,8 +32,8 @@ export interface TeamsResponse { teams: { id: string; name: string; label: strin
 
 export interface RevOptTeam { id: string; name: string; label: string; members: number; counts: Record<RevOptStatus, number>; total: number }
 export interface RevOptConfig { teams: RevOptTeam[]; kinds: RevOptKind[]; statuses: RevOptStatus[]; priorities: RevOptPriority[]; macroUrl: string | null }
-export interface CodeAppInfo { id: 't3' | 'opencode' | 'herdr' | 'cloudroom'; name: string; url: string; running: boolean }
-export interface CodeAppsResponse { domain: string | null; owner: boolean; apps: CodeAppInfo[] }
+export interface CodeAppInfo { id: 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam'; name: string; url: string; running: boolean }
+export interface CodeAppsResponse { domain: string | null; local?: boolean; owner: boolean; apps: CodeAppInfo[] }
 
 export const api = {
   codeApps: () => req<CodeAppsResponse>('GET', '/code/apps'),
