@@ -22,3 +22,12 @@ export function HomeServiceView() {
     </main>
   );
 }
+
+/** Lost Assets: the asset recovery dashboard, served under /lostassets/ to the owner and the accounts the owner allows. */
+export function LostAssetsView() {
+  return (
+    <main className="chat buildflow-view">
+      <iframe className="buildflow-view__frame" src="/lostassets/" title="Lost Assets" />
+    </main>
+  );
+}

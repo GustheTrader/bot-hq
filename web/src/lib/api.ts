@@ -105,6 +105,7 @@ export const api = {
   updateRevoptTask: (id: string, patch: { status?: RevOptStatus; priority?: RevOptPriority; title?: string; detail?: string; target?: string; payload?: Record<string, unknown> }) =>
     req<{ ok: true; task: RevOptTask }>('PATCH', `/revopt/tasks/${id}`, patch),
   deleteRevoptTask: (id: string) => req<{ ok: true }>('DELETE', `/revopt/tasks/${id}`),
+  lostAssetsAccess: () => req<{ allowed: boolean }>('GET', '/lostassets/access'),
   revoptBuildflowJob: (number: string) => req<BuildflowJobSummary>('GET', `/revopt/buildflow/jobs/${encodeURIComponent(number)}`),
   dispatchRevoptTask: (id: string) => req<{ ok: true; prompt: string; teamId: string }>('POST', `/revopt/tasks/${id}/dispatch`),
   /** RevOps dashboard numbers for the last `days`. */
