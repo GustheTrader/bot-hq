@@ -10,6 +10,7 @@ import { screenForWork, touchScreen } from '../computer.js';
 import { engineFor } from '../engine.js';
 import { instructionsFor } from './prompt.js';
 import { harnessTurn, isHarnessId } from '../harness.js';
+import { DEFAULT_OLLAMA_MODEL, OLLAMA_PROVIDER } from '../ollama-models.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
 import { transitionJob } from '../grok-db.js';
 import { testFlag } from '../grok-guard.js';
@@ -622,8 +623,8 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
         signal: ctrl.signal,
         headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(engine.key ? { authorization: `Bearer ${engine.key}` } : {}) },
         body: JSON.stringify({
-          model: bot.model || 'hermes-agent',
-          ...(bot.provider ? { provider: bot.provider } : {}),
+          model: bot.model || (bot.provider ? 'hermes-agent' : DEFAULT_OLLAMA_MODEL),
+          ...(bot.provider ? { provider: bot.provider } : { provider: OLLAMA_PROVIDER }),
           input,
           instructions: await instructionsFor(userId, botId),
           conversation,

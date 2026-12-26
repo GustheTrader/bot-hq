@@ -22,6 +22,9 @@ test('the first account owns the computer: its main bot is the primary agent, on
   const { id } = findOrCreateUser('owner@example.com', 'Owner');
   assert.equal(ownsComputer(id), true);
   assert.deepEqual(bots(id).map((b) => [b.engine, b.is_primary, b.code_mode]), [['primary', 1, 0]]);
+  const started = db.prepare('SELECT provider, model FROM bots WHERE user_id=?').get(id) as { provider: string; model: string };
+  assert.equal(started.provider, 'ollama-cloud');
+  assert.equal(started.model, 'deepseek-v4.1-flash:1214');
 });
 
 test('a new account that cannot get its main bot is not left half-made', () => {

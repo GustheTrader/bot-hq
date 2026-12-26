@@ -2,6 +2,7 @@ import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { engineFor } from './engine.js';
 import { HARNESSES, harnessTurn, isHarnessId } from './harness.js';
+import { DEFAULT_OLLAMA_MODEL, OLLAMA_PROVIDER, defaultHarnessModel } from './ollama-models.js';
 import { failureText, sseEvents, type StreamEvent } from './agent/loop.js';
 
 /**
@@ -46,8 +47,8 @@ async function runCheck(botId: string): Promise<CheckResult> {
   if (!bot) return done({ ok: false, status: 404, via: '', error: 'This Bot no longer exists.' });
   const harness = isHarnessId(bot.harness) ? bot.harness : 'hermes';
   const via = harness === 'hermes'
-    ? ['Hermes', bot.provider || 'default provider', bot.model || 'default model'].join(' · ')
-    : [HARNESSES.find((h) => h.id === harness)!.name, bot.harness_model || 'default model'].join(' · ');
+    ? ['Hermes', bot.provider || OLLAMA_PROVIDER, bot.model || DEFAULT_OLLAMA_MODEL].join(' · ')
+    : [HARNESSES.find((h) => h.id === harness)!.name, bot.harness_model || defaultHarnessModel(harness) || 'default model'].join(' · ');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LIMIT_MS);
   let reply = '';
@@ -60,8 +61,8 @@ async function runCheck(botId: string): Promise<CheckResult> {
         signal: ctrl.signal,
         headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(engine.key ? { authorization: `Bearer ${engine.key}` } : {}) },
         body: JSON.stringify({
-          model: bot.model || 'hermes-agent',
-          ...(bot.provider ? { provider: bot.provider } : {}),
+          model: bot.model || (bot.provider ? 'hermes-agent' : DEFAULT_OLLAMA_MODEL),
+          ...(bot.provider ? { provider: bot.provider } : { provider: OLLAMA_PROVIDER }),
           input: PROMPT,
           stream: true,
           store: false,
