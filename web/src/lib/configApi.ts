@@ -129,6 +129,12 @@ export interface RouterInfo {
   models: string[];
 }
 export interface RouterTest { ok: boolean; detail: string }
+/** Cloudflare's AI tools (server/src/cloudflare-ai.ts); null for anyone but the computer's owner. Never carries the key. */
+export type CloudflareTest = 'model' | 'browser' | 'avatar';
+export interface CloudflareStatus {
+  ready: boolean; model: string | null; gateway: string | null;
+  usage: { requests: number; failed: number; tokens: number; cost: number; more: boolean } | null; usageError: string | null;
+}
 
 /** An account's own model sign-in (server/src/user-models.ts). */
 export type ModelSignIn = {
@@ -286,6 +292,8 @@ export const configApi = {
   },
 
   computerDetails: () => req<ComputerDetails>('GET', '/computer/details'),
+  cloudflare: () => req<{ status: CloudflareStatus | null }>('GET', '/computer/cloudflare'),
+  testCloudflare: (what: CloudflareTest) => req<RouterTest>('POST', '/computer/cloudflare/test', { what }),
   modelsRouter: () => req<RouterInfo>('GET', '/computer/models-router'),
   addRouterKey: (provider: string, apiKey: string, accountId?: string) => req<{ connection: RouterConnection | null; test: RouterTest }>('POST', '/computer/models-router/keys', { provider, apiKey, accountId }),
   removeRouterKey: (id: string) => req<{ ok: true }>('DELETE', `/computer/models-router/keys/${encodeURIComponent(id)}`),

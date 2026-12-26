@@ -1,7 +1,10 @@
 import { env } from './env.js';
+import { browserRead, browserScreenshot, cloudflareReady, pageUrl } from './cloudflare-ai.js';
+import { readCapped } from './lib/read-capped.js';
 
 /**
  * Web search and page reading for every bot, through Firecrawl (FIRECRAWL_API_KEY).
+ * When Firecrawl can't read a page (or has no key), Cloudflare's browser opens it instead, if that is set up.
  * Harness bots (Pi, Codex, Claude Code) get no web search of their own, so these are their way to the open web.
  */
 
@@ -19,6 +22,8 @@ let sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export function setSleepForTests(f: ((ms: number) => Promise<void>) | null) { sleep = f ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))); }
 
 export const webSearchEnabled = () => !!env.firecrawlKey;
+export const webReadEnabled = () => webSearchEnabled() || cloudflareReady();
+export const webScreenshotEnabled = () => cloudflareReady();
 
 /** How long a rate-limited call waits before its one retry: Firecrawl's Retry-After, else 10 s, at most 20 s. */
 export function retryDelayMs(retryAfter: string | null): number {
@@ -103,20 +108,48 @@ export async function webRead(rawUrl: string): Promise<{ url: string; title: str
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Give a full http(s) link.');
   if (isCraigslist(u)) return readCraigslist(u);
   if (onHost(u, UNREADABLE)) throw new Error(UNREADABLE_WHY);
-  let data: any;
-  try {
-    data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true }, 90_000);
-  } catch (e) {
-    if (e instanceof WebError && e.status === 403) throw new Error(`This site can't be read from here (the reader refuses it). Judge the post from its search snippet instead.`);
-    throw e;
+  let why: Error | null = null;
+  if (webSearchEnabled() || !cloudflareReady()) {
+    try {
+      const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true }, 90_000);
+      const md = String(data?.data?.markdown ?? '');
+      if (md.trim() || !cloudflareReady()) return { url: u.toString(), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
+      why = new Error('The page had no readable text.');
+    } catch (e) {
+      why = e instanceof WebError && e.status === 403
+        ? new Error(`This site can't be read from here (the reader refuses it). Judge the post from its search snippet instead.`)
+        : e as Error;
+      if (!cloudflareReady()) throw why;
+    }
   }
-  const md = String(data?.data?.markdown ?? '');
-  return { url: u.toString(), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
+  try {
+    const p = await browserRead(pageUrl(u));
+    return { url: p.url, title: p.title, text: p.text.slice(0, MAX_PAGE), cut: p.text.length > MAX_PAGE };
+  } catch (e) {
+    throw why ? new Error(`${why.message} (Cloudflare’s browser was tried too: ${(e as Error).message})`) : e;
+  }
+}
+
+/** At most this many screenshots per account per hour: the free plan has 10 browser minutes a day for everyone. */
+const SHOTS_PER_HOUR = 20;
+const shots = new Map<string, number[]>();
+
+/** A picture of one page, for a bot to keep in its Library. */
+export async function webScreenshot(userId: string, rawUrl: unknown, fullPage: boolean): Promise<{ url: string; image: Buffer }> {
+  const u = pageUrl(rawUrl);
+  if (onHost(u, UNREADABLE)) throw new Error('Reddit and Facebook pages can\'t be opened from here.');
+  const hourAgo = Date.now() - 3_600_000;
+  for (const [id, times] of shots) if (times[times.length - 1] <= hourAgo) shots.delete(id); // nothing left to count
+  const recent = (shots.get(userId) ?? []).filter((t) => t > hourAgo);
+  if (recent.length >= SHOTS_PER_HOUR) throw new Error(`That is ${SHOTS_PER_HOUR} screenshots this hour. Try again later.`);
+  shots.set(userId, [...recent, Date.now()]);
+  return { url: u.toString(), image: await browserScreenshot(u, fullPage) };
 }
 
 // ---------- sites the reader can't open ----------
 
-const onHost = (u: URL, hosts: string[]) => hosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+/** On one of these sites. "reddit.com." with a final dot is the same site as "reddit.com". */
+const onHost = (u: URL, hosts: string[]) => { const name = u.hostname.replace(/\.$/, ''); return hosts.some((h) => name === h || name.endsWith(`.${h}`)); };
 
 /** Firecrawl refuses these, and they block this computer's own requests too (checked: Reddit answers 403). */
 const UNREADABLE = ['reddit.com', 'redd.it', 'facebook.com', 'fb.com', 'fb.me'];
@@ -134,23 +167,6 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 const MAX_HTML = 3 * 1024 * 1024;
 
 const MAX_HOPS = 5;
-
-/** The body as text, read no further than `max` bytes, so one huge page can't fill the server's memory. */
-async function readCapped(res: Response, max: number): Promise<string> {
-  if (!res.body) return '';
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (size < max) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      size += value.byteLength;
-    }
-  } finally { reader.cancel().catch(() => {}); }
-  return Buffer.concat(chunks).subarray(0, max).toString('utf8');
-}
 
 async function readCraigslist(u: URL): Promise<{ url: string; title: string; text: string; cut: boolean }> {
   // Redirects are followed by hand, one hop at a time, and each address is checked BEFORE it is
@@ -175,7 +191,7 @@ async function readCraigslist(u: URL): Promise<{ url: string; title: string; tex
   if (res.status === 404 || res.status === 410) throw new Error('That Craigslist post is gone (deleted or expired).');
   if (!res.ok) throw new Error(`Craigslist answered ${res.status}.`);
   const landed = at;
-  const html = await readCapped(res, MAX_HTML);
+  const html = (await readCapped(res, MAX_HTML)).toString('utf8');
   const page = parseCraigslist(html);
   const text = page.text || '(The page had no readable text.)';
   return { url: landed.toString(), title: page.title, text: text.slice(0, MAX_PAGE), cut: text.length > MAX_PAGE };

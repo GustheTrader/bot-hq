@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         '/api': { target: API, changeOrigin: false, ws: true },
+        '/lostassets/': { target: API, changeOrigin: false },
         // Trailing slash on purpose: only /a2ui/ws and /a2ui/health, not any app path that merely starts with /a2ui.
         '/a2ui/': { target: A2UI, changeOrigin: false, ws: true, headers: a2uiHeaders },
       },

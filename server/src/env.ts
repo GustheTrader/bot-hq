@@ -82,7 +82,7 @@ export const env = {
   serverUrl: process.env.SERVER_URL ?? `http://localhost:${process.env.PORT ?? 8787}`,
   /**
    * Public wss:// address of this server, for when the web app is served from another host that cannot
-   * pass WebSockets on (e.g. Vercel). The screen viewer then connects here directly with a short-lived ticket.
+   * pass WebSockets on. The screen viewer then connects here directly with a short-lived ticket.
    */
   publicWsUrl: (process.env.PUBLIC_WS_URL ?? '').replace(/\/+$/, ''),
   xaiKey: legacy ? req('XAI_API_KEY') : optionalSecret('XAI_API_KEY'),

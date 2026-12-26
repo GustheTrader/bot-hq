@@ -3,7 +3,8 @@
 Where the server keeps its data, and how one folder (`DATA_DIR`) and a `config.json` replace the Zo paths, is in
 [PROFILE.md](PROFILE.md). Zo runs without `DATA_DIR`, so everything below uses the repository's `data/` folder there.
 
-The web app on Vercel rebuilds itself from `main`. The server on the Zo computer is kept on `main` by
+The server on the Zo computer serves the web app too, and a Cloudflare Tunnel gives it its public address
+(`https://hq.<your domain>`, [CLOUDFLARE.md](CLOUDFLARE.md)). It is kept on `main` by
 `scripts/auto-deploy.mjs`, run there as the process service `bothq-deploy`. It needs a git checkout of this
 repository that can fetch; an installed copy without one is not covered.
 
@@ -59,7 +60,7 @@ To turn it on:
    `vv-t3.example.com`, `vv-opencode.example.com` and so on). Then restart `bot-hq` (the auto-deploy restarts it only when `main` moves, so an edited `.env`
    is not picked up by itself).
 3. Open Bot HQ at `https://hq.example.com`. The tools keep their sign-in in browser storage, which browsers allow
-   inside a page only when it is on the same site, so from another address (the Vercel one) the Code tab says so and
+   inside a page only when it is on the same site, so from another address the Code tab says so and
    offers a new tab instead. If you sign in with Google there, set `APP_URL` to that address too.
 
 T3 pairs each browser once: Bot HQ issues a two-minute pairing token with T3's own CLI the first time a browser

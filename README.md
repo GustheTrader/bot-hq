@@ -245,6 +245,6 @@ Continued from [grokbot-clone](https://github.com/nickvasilescu/grokbot-clone). 
 
 **Work** opens the existing Bot HQ task list. **Code** opens the T3 Code workspace, where T3 handles coding sessions and sign-in.
 
-Run T3 Code as a separate service on Zo and use an authenticated HTTPS workspace address reachable from the browser. Set `VITE_T3_WORKSPACE_URL` in the environment that builds the Bot HQ web app (Vercel for the hosted frontend). Use the workspace address without a query, fragment, or pairing code. Rebuild the frontend after setting it. Until configured, the Code view shows that the workspace is awaiting setup.
+Run T3 Code as a separate service on Zo and use an authenticated HTTPS workspace address reachable from the browser. Set `VITE_T3_WORKSPACE_URL` in the environment that builds the Bot HQ web app (on Zo, the server's own). Use the workspace address without a query, fragment, or pairing code. Rebuild the frontend after setting it. Until configured, the Code view shows that the workspace is awaiting setup.
 
 See the [T3 Code project](https://github.com/pingdotgg/t3code) for installation and provider setup.

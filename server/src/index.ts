@@ -57,6 +57,7 @@ import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
 import { proxyHomeservice } from './homeservice.js';
+import { lostassetsAccess, proxyLostassets } from './lostassets.js';
 import { appHostFor, appHostForPath, handleAppHost, redirectToAppHost } from './app-hosts.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
@@ -109,6 +110,10 @@ app.all('/field/*', (c) => proxyField(c));
 // Home Service Team (Sierra Home Pros operations), a Build-flow sub page behind Bot HQ's sign-in (see homeservice.ts).
 app.all('/homeservice', (c) => c.redirect(`/homeservice/${new URL(c.req.url).search}`));
 app.all('/homeservice/*', (c) => proxyHomeservice(c));
+// Lost Assets (asset recovery dashboard and property records), for the owner and allowed accounts only (see lostassets.ts).
+app.all('/lostassets', (c) => c.redirect('/lostassets/'));
+app.all('/lostassets/*', (c) => proxyLostassets(c));
+app.get('/api/lostassets/access', lostassetsAccess);
 // Self-hosted voice: the LiveKit server's signaling, when it listens on loopback only (see livekit-proxy.ts).
 app.all('/livekit', (c) => proxyLivekit(c));
 app.all('/livekit/*', (c) => proxyLivekit(c));

@@ -122,7 +122,7 @@ export async function proxyBuildflow(c: Context, via?: ProxyVia): Promise<Respon
   c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
   if (!PUBLIC.test(path)) {
     const user = via ? via.user : userFromCookieHeader(c.req.header('cookie'));
-    // No redirect: behind Vercel's rewrite a relative Location comes back as Zo's address. A page with a link
+    // No redirect: behind another host's rewrite a relative Location can come back as this server's own address. A page with a link
     // back to Bot HQ (relative, so it stays on whichever address the person used) works everywhere.
     if (!user) return path.startsWith('/api/') ? c.json({ error: 'unauthenticated' }, 401) : c.html(via ? SIGN_IN_FIRST.replace('href="/"', `href="${via.home}"`) : SIGN_IN_FIRST, 401);
     headers.set('x-api-key', serviceKey());

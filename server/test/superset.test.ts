@@ -63,9 +63,9 @@ test('listDashboards attaches embed ids and public links; a bad sign-in is expla
 
 test('enableEmbedding posts the allowed origins and returns the embed id', async () => {
   const { f, calls } = fake({ '/api/v1/dashboard/7/embedded': () => ({ body: { result: { uuid: 'u-1' } } }) });
-  assert.equal(await S.enableEmbedding(cfg, '7', ['https://bot-hq-sandy.vercel.app'], f as any), 'u-1');
+  assert.equal(await S.enableEmbedding(cfg, '7', ['https://hq.example.com'], f as any), 'u-1');
   const post = calls.find((c) => c.url.endsWith('/7/embedded'))!;
   assert.equal(post.init.method, 'POST');
-  assert.deepEqual(JSON.parse(post.init.body), { allowed_domains: ['https://bot-hq-sandy.vercel.app'] });
+  assert.deepEqual(JSON.parse(post.init.body), { allowed_domains: ['https://hq.example.com'] });
   await assert.rejects(S.enableEmbedding(cfg, 'x', [], f as any), /Unknown dashboard/);
 });

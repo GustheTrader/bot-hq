@@ -48,7 +48,7 @@ All four are needed; otherwise team chat is off and nothing changes.
 ## Embedding
 
 The frame only works when Bot HQ and Zulip share a site (e.g. `hq.example.dev` and `chat.example.dev`): Zulip's
-cookies are `SameSite=Lax`. On another address (the `vercel.app` one) the tab offers **Open in new tab** instead.
+cookies are `SameSite=Lax`. On another address the tab offers **Open in new tab** instead.
 
 ## Still open
 

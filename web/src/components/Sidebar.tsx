@@ -1,4 +1,4 @@
-import { Pi, Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Pi, Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { CODE_LINKS, CODE_TABS } from './CodeView';
@@ -106,6 +106,8 @@ export function Sidebar() {
   const { working, needs } = useActiveBotCount();
   const [researchOn, setResearchOn] = useState(false);
   useEffect(() => { void researchAllowed().then(setResearchOn); }, []);
+  const [lostAssetsOn, setLostAssetsOn] = useState(false);
+  useEffect(() => { void api.lostAssetsAccess().then((r) => setLostAssetsOn(r.allowed)).catch(() => {}); }, []);
   const primary = bots.find((b) => b.isPrimary);
   const activeSpace = useStore(shownSpace);
   // The collapsed rail has no switcher, so it shows every bot rather than hiding some without saying so.
@@ -170,7 +172,7 @@ export function Sidebar() {
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Teams</span>
         </button>
-        <SidebarGroup id="biz" label="Biz Apps" icon={<Store size={18} aria-hidden />} active={view === 'buildflow' || view === 'homeservice'}>
+        <SidebarGroup id="biz" label="Biz Apps" icon={<Store size={18} aria-hidden />} active={view === 'buildflow' || view === 'homeservice' || view === 'lostassets'}>
           <button type="button" className={`sidebar-island is-sub${view === 'buildflow' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('buildflow')} title="Build-flow" aria-pressed={view === 'buildflow'}>
             <span className="sidebar-island__icon"><HardHat size={16} aria-hidden /></span>
             <span className="sidebar-island__label">Build-flow</span>
@@ -179,6 +181,12 @@ export function Sidebar() {
             <span className="sidebar-island__icon"><House size={16} aria-hidden /></span>
             <span className="sidebar-island__label">Home Service Team</span>
           </button>
+          {lostAssetsOn && (
+            <button type="button" className={`sidebar-island is-sub${view === 'lostassets' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('lostassets')} title="Lost Assets" aria-pressed={view === 'lostassets'}>
+              <span className="sidebar-island__icon"><Landmark size={16} aria-hidden /></span>
+              <span className="sidebar-island__label">Lost Assets</span>
+            </button>
+          )}
         </SidebarGroup>
         <button type="button" className={`sidebar-island${view === 'macro' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('macro')} title="Macro/CRM/Call" aria-pressed={view === 'macro'}>
           <span className="sidebar-island__icon"><LayoutDashboard size={18} aria-hidden /></span>
