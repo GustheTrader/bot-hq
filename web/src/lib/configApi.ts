@@ -280,9 +280,9 @@ export const configApi = {
     for (const f of files) form.append('file', f, f.name);
     const res = await fetch(`/api/bots/${botId}/files/upload`, { method: 'POST', credentials: 'include', body: form });
     if (!res.ok) {
-      let msg = res.statusText;
-      try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* not json */ }
-      throw new ApiError(res.status, msg);
+      // A batch can fail part way: `saved` then lists the files before the one that failed.
+      const body = (await res.json().catch(() => ({}))) as { error?: string; saved?: string[] };
+      throw Object.assign(new ApiError(res.status, body.error ?? res.statusText), { saved: body.saved ?? [] });
     }
     return res.json() as Promise<{ saved: string[] }>;
   },

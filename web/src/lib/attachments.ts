@@ -9,7 +9,7 @@ export interface Attachment {
   path?: string;
 }
 
-/** The server's limits (routes-config.ts), checked here first so a big file is refused before it is sent. */
+/** The server's limits (routes-config.ts), checked here first so a big file is refused before it is sent. Some remote boxes take less: there the server says so. */
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 

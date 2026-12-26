@@ -4,6 +4,8 @@ import type { Toolkit } from '@shared/types';
 import { fileKind, fileSize, isPicture, MAX_FILE_BYTES, MAX_FILES, pastedFiles, pickFiles, withFiles } from '../src/lib/attachments';
 import { applyMention, loadMentionApps, matchApps, mentionable, mentionToken } from '../src/lib/appMentions';
 import { escClosesDetails, isImeKey, isQuoteShortcut } from '../src/lib/keys';
+import { dropFiles, setFiles } from '../src/lib/messageFiles';
+import { useStore } from '../src/store';
 import { addQuote, buttonSpot, cleanQuote, MAX_QUOTE, MAX_QUOTES, withQuotes } from '../src/lib/quotes';
 
 const app = (name: string, more: Partial<Toolkit> = {}): Toolkit => ({ slug: name.toLowerCase().replace(/\s/g, ''), name, categories: [], managedAuth: true, noAuth: false, connected: false, ...more });
@@ -123,4 +125,19 @@ test('files are named by their ending and size', () => {
   assert.deepEqual(['plan.pdf', 'a.b.docx', 'Makefile', 'x.'].map(fileKind), ['PDF', 'DOCX', 'FILE', 'FILE']);
   assert.deepEqual([fileSize(10), fileSize(2048), fileSize(1.5 * 1024 * 1024)], ['1 KB', '2 KB', '1.5 MB']);
   assert.deepEqual(['image/png', 'image/heic', 'application/pdf'].map(isPicture), [true, false, false]);
+});
+
+test('files on a message: taken off one by one or all, and never kept for a bot that is gone', () => {
+  const freed: string[] = [];
+  const real = URL.revokeObjectURL;
+  URL.revokeObjectURL = (u) => { freed.push(u); };
+  try {
+    const kept = () => useStore.getState().attachments;
+    setFiles('a', () => [{ id: '1', name: 'x.png', size: 1, preview: 'blob:1' }, { id: '2', name: 'y.pdf', size: 1 }]);
+    dropFiles('a', ['1']);
+    assert.deepEqual([kept().a!.map((f) => f.id), freed], [['2'], ['blob:1']]);
+    dropFiles('a');
+    setFiles('a', (now) => now.map((f) => ({ ...f, path: 'uploads/late.png' })));
+    assert.deepEqual(kept(), {});
+  } finally { URL.revokeObjectURL = real; }
 });

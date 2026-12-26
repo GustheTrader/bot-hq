@@ -5,6 +5,7 @@ import { type Attachment, isPicture, pastedFiles, pickFiles, withFiles } from '.
 import { applyMention, connectApp, isUsable } from '../lib/appMentions';
 import { configApi } from '../lib/configApi';
 import { isImeKey, isQuoteShortcut, OVERLAYS } from '../lib/keys';
+import { dropFiles, setFiles } from '../lib/messageFiles';
 import { addQuote, MAX_QUOTES, withQuotes } from '../lib/quotes';
 import { displayName, useStore } from '../store';
 import { AddToChat, selectedChatText } from './AddToChat';
@@ -21,16 +22,6 @@ const setQuotes = (botId: string, change: (quotes: string[]) => string[]) => {
   set({ quotes: { ...quotes, [botId]: change(quotes[botId] ?? []) } });
 };
 
-const setFiles = (botId: string, change: (files: Attachment[]) => Attachment[]) => {
-  const { attachments, set } = useStore.getState();
-  set({ attachments: { ...attachments, [botId]: change(attachments[botId] ?? []) } });
-};
-/** Takes files off a message, and frees their pictures. */
-const dropFiles = (botId: string, ids: string[]) => setFiles(botId, (now) => now.filter((f) => {
-  if (!ids.includes(f.id)) return true;
-  if (f.preview) URL.revokeObjectURL(f.preview);
-  return false;
-}));
 let nextFile = 0;
 
 export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
@@ -163,7 +154,10 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
       const { saved } = await configApi.uploadFiles(target, take);
       setFiles(target, (now) => now.map((f) => (ids.includes(f.id) ? { ...f, path: saved[ids.indexOf(f.id)] } : f)));
     } catch (e) {
-      dropFiles(target, ids);
+      // The files saved before the one that failed stay on the message.
+      const saved = (e as { saved?: string[] }).saved ?? [];
+      setFiles(target, (now) => now.map((f) => (ids.includes(f.id) ? { ...f, path: saved[ids.indexOf(f.id)] } : f)));
+      dropFiles(target, ids.slice(saved.length));
       if (botId.current === target) setError(`Upload failed: ${(e as Error).message}`);
     }
   };
