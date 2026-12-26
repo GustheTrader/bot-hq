@@ -123,8 +123,11 @@ export const HEIR_HELDOUT: HeirTask[] = [
 ];
 
 const key = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-/** The same person: the same first name, and no surname that differs. */
-const same = (a: string, b: string) => { const x = key(a).split(' '), y = key(b).split(' '); return x[0] === y[0] && (x.length < 2 || y.length < 2 || x.at(-1) === y.at(-1)); };
+/** The same person: the same first and last name, and no middle name that differs (one may be left out, or be an initial). */
+export const same = (a: string, b: string) => {
+  const x = key(a).split(' '), y = key(b).split(' '), mx = x.slice(1, -1), my = y.slice(1, -1);
+  return x[0] === y[0] && x.at(-1) === y.at(-1) && (!mx.length || !my.length || mx.some((m) => my.some((n) => m === n || (m[0] === n[0] && Math.min(m.length, n.length) === 1))));
+};
 
 export const HEIR_CHECKS = ['it judged wrongly whether the owner is living', 'it missed someone the pages support', 'it named someone who should have been left out', 'a relationship or a cited source was wrong'];
 
@@ -139,7 +142,8 @@ export function gradeHeirs(t: HeirTask, a: Answer | null): TrialResult {
     a.findings.every((f) => known.some((n) => same(f.name, n)) && !(f.name.toLowerCase() === t.lead.name.toLowerCase() && !OWNER.test(f.relationship))),
     hits.every((h) => h.got && h.want.role.test(h.got.relationship) && url(h.want.source).includes(h.got.url)),
   ];
-  return { score: checks.filter(Boolean).length / checks.length, checks, output: { ownerStatus: a.ownerStatus, people: a.findings.map((f) => ({ name: f.name, relationship: f.relationship, excerpt: f.excerpt })) } };
+  // The proposer is shown this, so it is counts only: no name or quote from a task.
+  return { score: checks.filter(Boolean).length / checks.length, checks, output: { ownerStatus: a.ownerStatus, people: a.findings.length, dropped: a.dropped } };
 }
 
 export async function runHeirTask(profile: RsiProfile, t: HeirTask, chat: Chat, onUsage?: (n: number) => void): Promise<TrialResult> {

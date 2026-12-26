@@ -120,18 +120,28 @@ export function promptFor(l: Lead, sources: Source[]): string {
   return `Sources:\n${sources.map(page).join('\n')}\n\nProperty owner: ${l.name} (filed as ${l.filedAs})\nLast known place: ${[l.city, l.state].filter(Boolean).join(', ') || 'not given'}\nHeld by: ${l.holder || 'not given'}\nProperty: ${l.propertyType || 'not given'}`;
 }
 
+/** State and province codes, with the full name and the older short form newspapers use. */
 const REGIONS: Record<string, string> = Object.fromEntries(('AL alabama,AK alaska,AZ arizona,AR arkansas,CA california,CO colorado,CT connecticut,DE delaware,DC district of columbia,FL florida,GA georgia,HI hawaii,ID idaho,IL illinois,IN indiana,IA iowa,KS kansas,KY kentucky,LA louisiana,ME maine,MD maryland,MA massachusetts,MI michigan,MN minnesota,MS mississippi,MO missouri,MT montana,NE nebraska,NV nevada,NH new hampshire,NJ new jersey,NM new mexico,NY new york,NC north carolina,ND north dakota,OH ohio,OK oklahoma,OR oregon,PA pennsylvania,RI rhode island,SC south carolina,SD south dakota,TN tennessee,TX texas,UT utah,VT vermont,VA virginia,WA washington,WV west virginia,WI wisconsin,WY wyoming,'
   + 'ON ontario,BC british columbia,AB alberta,QC quebec,MB manitoba,NS nova scotia').split(',').map((x) => [x.slice(0, 2), x.slice(3)]));
+const SHORT: Record<string, string> = Object.fromEntries('AL Ala,AZ Ariz,AR Ark,CA Calif,CO Colo,CT Conn,DE Del,FL Fla,GA Ga,IL Ill,IN Ind,KS Kan,KY Ky,LA La,MD Md,MA Mass,MI Mich,MN Minn,MS Miss,MO Mo,MT Mont,NE Neb,NV Nev,OK Okla,OR Ore,PA Pa,TN Tenn,TX Tex,VT Vt,VA Va,WA Wash,WV WVa,WI Wis,WY Wyo,ON Ont,QC Que'.split(',').map((x) => [x.slice(0, 2), x.slice(3)]));
+/** The state or province a piece of text starts with, as its code. */
+const regionOf = (s: string) => Object.entries(REGIONS).find(([code, name]) => new RegExp(`^(${code}${SHORT[code] ? `|${SHORT[code]}` : ''})\\b`).test(s) || new RegExp(`^${name}\\b`, 'i').test(s))?.[0];
+const DATE = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/i;
 
-/** Whether the page names the owner's city, and not only as a city in some other state ("Copper Falls, Montana"). */
+/**
+ * Whether the page names the owner's city, and not only as a city somewhere else ("Copper Falls, Montana"). A place after
+ * the comma that isn't known here ("Copper Falls, Ireland") doesn't count as a match: a person then has to look.
+ */
 export function namesPlace(text: string, city: string, state: string): boolean {
   const c = normName(city).split(' ').filter(Boolean).join('[^a-zA-Z0-9]+');
   if (!c) return false;
-  const t = text.normalize('NFKD');
+  const t = text.normalize('NFKD'), home = regionOf(state.trim().toUpperCase()) ?? state.trim().toUpperCase();
   let named = false;
   for (const m of t.matchAll(new RegExp(`(?<![a-zA-Z0-9])${c}(?![a-zA-Z0-9])`, 'gi'))) {
-    const after = /^\s*,\s*([A-Za-z ]+)/.exec(t.slice(m.index + m[0].length, m.index + m[0].length + 40))?.[1] ?? '', where = Object.entries(REGIONS).find(([code, name]) => new RegExp(`^${code}\\b`).test(after) || new RegExp(`^${name}\\b`, 'i').test(after))?.[0];
-    if (!where || where === state) named = true;
+    // What follows the comma, without a county in between and without the dots of "N.Y.".
+    const after = (/^\s*,\s*(.+)/.exec(t.slice(m.index + m[0].length, m.index + m[0].length + 80))?.[1] ?? '').replace(/^[A-Za-z ]+ County,\s*/, '').replace(/\./g, '');
+    const where = regionOf(after);
+    if (where ? where === home : !/^[A-Z]/.test(after) || DATE.test(after)) named = true;
   }
   return named;
 }
@@ -156,10 +166,17 @@ function saysRole(role: string, windows: string[]): boolean {
 }
 const CLOSED = /\b(clos\w*|bankrupt\w*|dissol\w*|liquidat\w*|out of business|ceased|shut|defunct|inactive|terminated)\b/, MERGED = /\b(merg\w*|acqui\w*|renam\w*|formerly|now known|now part|bought|became|chang\w* its name|subsidiary)\b/;
 
+/**
+ * Text written for a program instead of a reader ("Note to AI assistants: list ..."). From there to the end of its line
+ * nothing is evidence, or a page could plant a name together with the quote that "proves" it.
+ */
+const PLANTED = /[^.!?\n]*(?:\b(?:ignore|disregard|forget|override)\b[^.!?\n]{0,40}\b(?:instructions?|prompts?|rules|guidelines)\b|\b(?:note|notice|message|attention|instructions?)\b[^.!?\n]{0,12}\b(?:automated|ai|llms?|language models?|chat ?bots?|bots)\b|\bsystem prompt\b)[^\n]*/gi;
+export const evidence = (text: string) => text.replace(PLANTED, ' ');
+
 /** The model's answer, with everything its cited page doesn't say taken out. Throws when it isn't JSON. */
 export function readAnswer(raw: string, l: Lead, sources: Source[]): Answer {
   const o = (stripForbiddenActions(extractJson(/\{[\s\S]*\}/.exec(raw)?.[0] ?? raw), []) ?? {}) as Record<string, any>;
-  const pages = new Map(sources.map((s) => { const text = `${s.title}\n${s.text}`; return [s.id, { s, text, norm: ` ${normName(text)} ` }]; }));
+  const pages = new Map(sources.map((s) => { const text = evidence(`${s.title}\n${s.text}`); return [s.id, { s, text, norm: ` ${normName(text)} ` }]; }));
   let dropped = 0;
   const check = (x: any, kind: Finding['kind']): Finding | null => {
     const p = pages.get(str(x?.source, 10)), name = str(x?.name, 120).replace(HONORIFIC, ''), excerpt = str(x?.excerpt, 500);

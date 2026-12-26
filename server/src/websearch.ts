@@ -115,7 +115,7 @@ export async function webRead(rawUrl: string): Promise<{ url: string; title: str
   let why: Error | null = null;
   if (webSearchEnabled() || !cloudflareReady()) {
     try {
-      const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true, maxAge: 0 }, 90_000);
+      const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true, maxAge: 0, storeInCache: false }, 90_000);
       const md = String(data?.data?.markdown ?? '');
       if (md.trim() || !cloudflareReady()) return { url: landedAt(data?.data?.metadata?.url, u), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
       why = new Error('The page had no readable text.');

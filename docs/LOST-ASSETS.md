@@ -37,7 +37,9 @@ who can claim. For a business it looks for whether it is still active, who took 
   property records.
 - **What comes back** is checked against the page it cites (or its search result, when the page can't be read): a name or
   quote that isn't there is dropped, and a relationship, email or phone is left out unless it stands near that name.
-  People-search sites and claim portals are never used, also when another link leads there. It contacts nobody and files nothing.
+  Text on a page that is addressed to a program ("note to AI assistants") is not taken as evidence.
+- **Sites it skips:** a fixed list of known people-search sites and claim portals (`server/src/heir-swarm/safety.ts`), also when
+  another link leads there. A site that isn't on the list yet can still turn up. It contacts nobody and files nothing.
 - **A person decides.** Each finding waits to be confirmed or rejected, with a reason. A shared name is the usual mistake, so
   the page says whether the source names the owner's city.
 - **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours.
@@ -45,8 +47,8 @@ who can claim. For a business it looks for whether it is still active, who took 
 ### Getting better at it
 
 The Research Lab's self-improvement panel has a second choice, "Finding heirs (Lost Assets)". It tests changes to the
-prompt on invented families (`server/src/heir-research-suite.ts`), with held-out ones to catch luck, and a person promotes a
-winner. From real work it is told only how many findings were confirmed or rejected and why, never a name.
+prompt on invented families (`server/src/heir-research-suite.ts`), with held-out ones to catch luck. The panel says whether
+the result is worth using; a person decides whether to promote it. From real work it is told only how many findings were confirmed or rejected and why, never a name.
 
 ## Setup
 
@@ -56,14 +58,15 @@ winner. From real work it is told only how many findings were confirmed or rejec
 
    The server itself needs only `hosted/` and `dist-hosted/`, and no packages.
 
-2. Run it as a service, as an account that can read the database but not write to it:
+2. Run it as a service, as an account that can read the property database but not write to it:
 
        LOSTASSETS_DB=/path/to/data.sqlite LOSTASSETS_KEY="$KEY" PORT=3420 node hosted/server.mjs
 
    `KEY` is a random value of 24 characters or more (`openssl rand -hex 32`).
 
-   Add `LOSTASSETS_CRM_DB=/path/private/crm.sqlite` for the CRM. Its folder holds people's details: only the service's
-   account should be able to open it. A dated copy is kept there each day for seven days; back the folder up elsewhere too.
+   Add `LOSTASSETS_CRM_DB=/path/private/crm.sqlite` for the CRM. The service's account needs to read and write this
+   file and its folder (the property database stays read-only). It holds people's details, so no other account should be able
+   to open the folder. A dated copy is kept there each day for seven days; back the folder up elsewhere too.
 
    If the database is in WAL mode, keep its `-wal` and `-shm` files beside it: an account that cannot write there needs
    them to open the file. It listens on 127.0.0.1 only. It refuses to start if the database lacks the indexes it needs.

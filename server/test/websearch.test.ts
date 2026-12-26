@@ -55,7 +55,7 @@ test('a junk site value is ignored rather than sent', async () => {
 test('read returns the page text, cut when long', async () => {
   reply = { status: 200, body: { success: true, data: { markdown: 'x'.repeat(25_000), metadata: { title: 'Post' } } } };
   const out = await toolMap.get('web_read')!.impl({ url: 'https://nextdoor.com/p/abc' }, {} as any);
-  assert.deepEqual(sent.at(-1)!.body, { url: 'https://nextdoor.com/p/abc', formats: ['markdown'], onlyMainContent: true, maxAge: 0 });
+  assert.deepEqual(sent.at(-1)!.body, { url: 'https://nextdoor.com/p/abc', formats: ['markdown'], onlyMainContent: true, maxAge: 0, storeInCache: false });
   assert.match(out.output, /^Post\nhttps:\/\/nextdoor\.com\/p\/abc/);
   assert.match(out.output, /\[Cut: the page is longer\.\]$/);
 });
