@@ -66,7 +66,13 @@ the result is worth using; a person decides whether to promote it. From real wor
 
    Add `LOSTASSETS_CRM_DB=/path/private/crm.sqlite` for the CRM. The service's account needs to read and write this
    file and its folder (the property database stays read-only). It holds people's details, so no other account should be able
-   to open the folder. A dated copy is kept there each day for seven days; back the folder up elsewhere too.
+   to open the folder. A dated copy is kept there each day for seven days.
+
+   `scripts/r2-nightly.py` also puts a copy in the private R2 backups bucket each night, as `lostassets-crm.db` beside the
+   database copies (it looks in `/var/lib/lostassets/crm/`, or at its own `LOSTASSETS_CRM_DB`). Daily copies are kept about
+   a week and Sunday's about five weeks, so a lead deleted from the CRM stays in those copies until they expire. To restore
+   one: stop the service, move `crm.sqlite` and its `-wal` and `-shm` files aside, put the copy in place as `crm.sqlite`,
+   owned by the service's account with mode 600, and start the service.
 
    If the database is in WAL mode, keep its `-wal` and `-shm` files beside it: an account that cannot write there needs
    them to open the file. It listens on 127.0.0.1 only. It refuses to start if the database lacks the indexes it needs.
