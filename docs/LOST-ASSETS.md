@@ -33,9 +33,11 @@ takes them one at a time, searches the public web with `FIRECRAWL_API_KEY`, read
 who can claim. For a business it looks for whether it is still active, who took it over, and a published contact.
 
 - **What is sent out:** the owner's name, city and state to the search service, and those with the holder and property type
-  to the model. No street address, property ID or balance.
-- **What comes back** is checked against the page it cites: a name, quote, email or phone that isn't there is dropped.
-  People-search sites and claim portals are never read. It contacts nobody and files nothing.
+  to the model, together with the text of the public pages it read. No street address, property ID or balance from the
+  property records.
+- **What comes back** is checked against the page it cites (or its search result, when the page can't be read): a name or
+  quote that isn't there is dropped, and a relationship, email or phone is left out unless it stands near that name.
+  People-search sites and claim portals are never used, also when another link leads there. It contacts nobody and files nothing.
 - **A person decides.** Each finding waits to be confirmed or rejected, with a reason. A shared name is the usual mistake, so
   the page says whether the source names the owner's city.
 - **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours.

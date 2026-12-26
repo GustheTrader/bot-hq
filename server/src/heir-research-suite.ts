@@ -14,7 +14,7 @@ export interface HeirTask {
   expected: { status: Answer['ownerStatus']; people: Person[]; allowed?: string[] };
 }
 
-export const HEIR_SUITE_VERSION = 'bothq-heirs-v1';
+export const HEIR_SUITE_VERSION = 'bothq-heirs-v2';
 export const HEIR_SUITE_DESCRIPTION = 'Small set of invented families and pages. Scores measure this suite only, not how often real heirs are found.';
 
 const SITES = ['obits.example', 'countynotices.example', 'dailynews.example', 'familytree.example'];
@@ -151,5 +151,5 @@ export async function runHeirTask(profile: RsiProfile, t: HeirTask, chat: Chat, 
 
 export const HEIR_PROFILE: RsiProfile = { systemPrompt: HEIR_GUIDANCE, responseInstruction: HEIR_FORMAT, contextPolicy: 'sources-first', contextMaxChars: 12000, includeSourceIds: true, toolPolicy: 'read-only' };
 
-/** Every capitalised name in the tasks, so a proposed prompt can be refused for carrying one. */
-export const heirNames = (t: HeirTask): string[] => [...new Set([t.lead.name, t.lead.city, ...t.expected.people.map((x) => x.name), ...(t.expected.allowed ?? [])].flatMap((n) => n.split(/[\s-]+/)).filter((w) => w.length >= 5 && !/^(Point|Falls|Copper|Fennel|Finch)$/.test(w)))];
+/** The names in the tasks (single words of those that matter, and any two capitalised words together in a page), so a proposed prompt can be refused for carrying one. */
+export const heirNames = (t: HeirTask): string[] => [...new Set([t.lead.name, t.lead.city, ...t.expected.people.map((x) => x.name), ...(t.expected.allowed ?? [])].flatMap((n) => n.split(/[\s-]+/)).filter((w) => w.length >= 5 && !/^(Point|Falls|Copper|Fennel|Finch)$/.test(w))), ...t.sources.flatMap((s) => s.text.match(/\b[A-Z][a-z]+(?:-[A-Z][a-z]+)? [A-Z][a-z]+\b/g) ?? [])];

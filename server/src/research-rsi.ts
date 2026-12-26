@@ -176,6 +176,8 @@ export function criticReject(p: RsiProfile, base: RsiProfile, suite: SuiteId = '
 }
 
 /** The profile this account's work of that kind runs with: the promoted one, or the base. */
+export const baseProfile = (suite: SuiteId): RsiProfile => SUITES[suite].base;
+
 export function activeProfile(userId: string, suite: SuiteId = 'research'): { profile: RsiProfile; id: string | null; expId: string | null; since: number | null } {
   const row = db.prepare('SELECT * FROM research_profiles WHERE user_id=? AND suite=? AND active=1 ORDER BY created_at DESC LIMIT 1').get(userId, suite) as any;
   const base = { profile: SUITES[suite].base, id: null, expId: null, since: null };
@@ -280,8 +282,9 @@ export function resumeExperiment(userId: string, id: string, moreTokens = 0) {
   return getExp(id)!;
 }
 
-export function listExperiments(userId: string, limit = 20) {
-  return db.prepare('SELECT * FROM rsi_experiments WHERE user_id=? ORDER BY created_at DESC LIMIT ?').all(userId, Math.min(Math.max(limit, 1), 100)) as ExperimentRow[];
+/** The newest of one suite, so a busy suite can't push the other's off the list. */
+export function listExperiments(userId: string, limit = 20, suite: SuiteId = 'research') {
+  return db.prepare('SELECT * FROM rsi_experiments WHERE user_id=? AND suite=? ORDER BY created_at DESC LIMIT ?').all(userId, suite, Math.min(Math.max(limit, 1), 100)) as ExperimentRow[];
 }
 
 export function experimentDetail(userId: string, id: string) {

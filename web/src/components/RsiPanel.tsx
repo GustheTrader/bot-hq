@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { rsiApi, type ActiveProfile, type RsiDetail, type RsiExperiment, type RsiSuite } from '../lib/researchApi';
 import { relativeShort } from '../lib/time';
 
@@ -26,8 +26,10 @@ export function RsiPanel({ onError }: { onError: (m: string | null) => void }) {
   const [trials, setTrials] = useState(2);
   const [busy, setBusy] = useState(false);
 
+  const wanted = useRef(suite);
+  wanted.current = suite;
   const load = useCallback(async () => {
-    try { const [p, l] = await Promise.all([rsiApi.profile(suite), rsiApi.list()]); setActive(p); setList(l.experiments); setSuites(l.suites); } catch (e) { onError((e as Error).message); }
+    try { const [p, l] = await Promise.all([rsiApi.profile(suite), rsiApi.list()]); if (wanted.current !== suite) return; setActive(p); setList(l.experiments); setSuites(l.suites); } catch (e) { onError((e as Error).message); }
   }, [onError, suite]);
   useEffect(() => { void load(); }, [load]);
   const going = list.some((e) => e.status === 'queued' || e.status === 'running');

@@ -2,7 +2,8 @@ import { db } from './db.js';
 import { freeChat } from './free-llm.js';
 import { webRead, webSearch, webSearchEnabled, type SearchHit } from './websearch.js';
 import { activeProfile } from './research-rsi.js';
-import { around, askModel, plainText, queriesFor, rankHits, readAnswer, type Answer, type Chat, type Lead, type Source } from './heir-research.js';
+import { urlBlockReason } from './heir-swarm/safety.js';
+import { around, askModel, namesOwner, plainText, queriesFor, rankHits, readAnswer, type Answer, type Chat, type Lead, type Source } from './heir-research.js';
 
 /**
  * Runs the research people ask for in the Lost Assets CRM. The CRM (a service of its own) keeps the queue, the leads
@@ -10,7 +11,8 @@ import { around, askModel, plainText, queriesFor, rankHits, readAnswer, type Ans
  * back. Nothing about a lead is written to Bot HQ's own database or its log.
  *
  * What leaves this computer: the owner's name, city and state (to the search service), and those with the holder and
- * the property type (to the model). The CRM gives this no street address, property ID or balance.
+ * the property type (to the model), beside the text of the public pages. The CRM gives this no street address, property
+ * ID or balance, so none of those leave with it.
  */
 
 const MAX_PAGES = 4, PAGE_CHARS = 3000, RETRY_MS = 60_000, CHECK_MS = 5 * 60_000;
@@ -42,9 +44,11 @@ export async function gather(l: Lead): Promise<Source[]> {
   if (!ok.length) throw (found[0] as PromiseRejectedResult).reason;
   const pages = await Promise.all(rankHits(l, ok.flatMap((r) => r.value), MAX_PAGES).map(async (h) => {
     const page = await tools.read(h.url).catch(() => null), text = plainText(page?.text ?? '');
+    // A link can lead on to a site that is never used (people-search, claim portals).
+    if (page && urlBlockReason(page.url)) return { url: h.url, title: '', text: '' };
     // A page that turned out not to name the owner (a list, a sign-in wall) says less than its search result did.
-    const useful = text.toLowerCase().includes(l.name.split(' ').at(-1)!.toLowerCase());
-    return { url: h.url, title: (page?.title || h.title).slice(0, 200), text: useful ? around(text, l, PAGE_CHARS) : plainText(h.snippet) };
+    const useful = namesOwner(`${page?.title ?? ''}\n${text}`, l);
+    return { url: useful ? page!.url : h.url, title: (page?.title || h.title).slice(0, 200), text: useful ? around(text, l, PAGE_CHARS) : plainText(h.snippet) };
   }));
   return pages.filter((p) => p.text).map((p, i) => ({ id: `S${i + 1}`, ...p }));
 }

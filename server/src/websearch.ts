@@ -102,6 +102,9 @@ export async function webSearch(a: { query: string; limit?: number; recent?: str
   return hits;
 }
 
+/** Where the page really was, after redirects, when the reader says so. */
+const landedAt = (v: unknown, asked: URL) => { try { const u = new URL(String(v ?? '')); if (/^https?:$/.test(u.protocol)) return u.toString(); } catch { /* not given */ } return asked.toString(); };
+
 /** Read one page as text (markdown), cut to a size an agent can use. */
 export async function webRead(rawUrl: string): Promise<{ url: string; title: string; text: string; cut: boolean }> {
   let u: URL;
@@ -114,7 +117,7 @@ export async function webRead(rawUrl: string): Promise<{ url: string; title: str
     try {
       const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true, maxAge: 0 }, 90_000);
       const md = String(data?.data?.markdown ?? '');
-      if (md.trim() || !cloudflareReady()) return { url: u.toString(), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
+      if (md.trim() || !cloudflareReady()) return { url: landedAt(data?.data?.metadata?.url, u), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
       why = new Error('The page had no readable text.');
     } catch (e) {
       why = e instanceof WebError && e.status === 403
