@@ -57,7 +57,7 @@ test('everything else needs a Bot HQ session: API answers 401, pages go to sign-
   assert.equal(api.status, 401);
   const page = await app.request('/buildflow/leads');
   assert.equal(page.status, 401);
-  assert.equal(page.headers.get('location'), null, 'no redirect (Vercel would turn it into Zo’s address)');
+  assert.equal(page.headers.get('location'), null, 'no redirect (a host in front could turn it into the server’s own address)');
   assert.match(await page.text(), /Sign in to Bot HQ first/);
   assert.equal(seen.length, before, 'nothing reached Build-flow');
 });

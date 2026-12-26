@@ -23,10 +23,12 @@ after(() => fake.close());
 
 // A stand-in for the Modal backup.
 let modalSeen: { auth?: string; body?: any } = {};
+let modalDown = 0;
 const modal = http.createServer((req, res) => {
   let data = '';
   req.on('data', (c) => (data += c));
   req.on('end', () => {
+    if (modalDown) { res.writeHead(modalDown); res.end('down'); return; }
     modalSeen = { auth: req.headers.authorization, body: JSON.parse(data || '{}') };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'from modal' } }] }));
@@ -116,6 +118,29 @@ test('with no Ollama key saved, the backup answers without Ollama being tried', 
     assert.equal(seen.auth, undefined, 'Ollama was not called');
     assert.equal(modalSeen.auth, 'Bearer MODALKEY');
   } finally { process.env.OLLAMA_API_KEY = saved; }
+});
+
+test('a refused Ollama key goes to the backup too, and Cloudflare answers last, held to its own model', async () => {
+  const cloud: { url: string; init: any }[] = [];
+  const real = globalThis.fetch;
+  process.env.CLOUDFLARE_AI_ACCOUNT_ID = 'acc1'; process.env.CLOUDFLARE_AI_TOKEN = 'CFTOKEN';
+  ollamaDown = 401; modalSeen = {};
+  try {
+    assert.equal(((await (await call(mcpToken('bot_doug'), { messages: [] })).json()) as any).choices[0].message.content, 'from modal');
+    modalDown = 500;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (!String(url).startsWith('https://api.cloudflare.com/')) return real(url, init);
+      cloud.push({ url: String(url), init });
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'from cloudflare' } }] }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const r = await call(mcpToken('bot_doug'), { model: 'x', messages: [] });
+    assert.equal(((await r.json()) as any).choices[0].message.content, 'from cloudflare');
+    assert.equal(cloud[0].url, 'https://api.cloudflare.com/client/v4/accounts/acc1/ai/v1/chat/completions');
+    assert.equal(cloud[0].init.headers.authorization, 'Bearer CFTOKEN');
+    assert.equal(JSON.parse(cloud[0].init.body).model, '@cf/zai-org/glm-4.7-flash');
+    ollamaDown = 400;
+    assert.equal((await call(mcpToken('bot_doug'), { messages: [] })).status, 400, 'a bad request is the bot’s to fix: no backup');
+  } finally { globalThis.fetch = real; ollamaDown = 0; modalDown = 0; delete process.env.CLOUDFLARE_AI_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN; }
 });
 
 test('a key_cmd may print the key, or Hermes\u2019 JSON with access_token; anything else is no key', () => {

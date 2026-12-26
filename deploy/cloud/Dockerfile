@@ -62,7 +62,7 @@ RUN npm ci --no-audit --no-fund \
  && npx vite build --base /homeservice/ \
  && npm prune --omit=dev --no-audit --no-fund \
  && test -x node_modules/.bin/tsx \
- && rm -rf .env* api vercel.json bun.lock
+ && rm -rf .env* api bun.lock
 
 # ---------------------------------------------------------------- Code Mode executor (wrangler + workerd stay: they run it)
 FROM ${NODE_IMAGE} AS codemode
