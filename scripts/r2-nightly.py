@@ -4,9 +4,11 @@ Nightly copies to Cloudflare R2, run on the bots' computer (Zo) as a process ser
 
 Two jobs, once a day:
   backup  Every Postgres database of the self-hosted Supabase (pg_dump, compressed), its roles, Bot HQ's own SQLite
-          database, and Supabase Storage's files, to the backups bucket. Files are synced; a file deleted on the
-          computer is moved aside (storage/deleted/<date>/) rather than lost. How long copies are kept is the bucket's
-          lifecycle rules (daily copies a week, weekly copies five weeks, moved-aside files a month), not this script.
+          database, the Lost Assets CRM (where there is one), and Supabase Storage's files, to the backups bucket.
+          The CRM holds people's details: it goes to the private backups bucket only, never to the lake.
+          Files are synced; a file deleted on the computer is moved aside (storage/deleted/<date>/) rather than lost.
+          How long copies are kept is the bucket's lifecycle rules (daily copies a week, weekly copies five weeks,
+          moved-aside files a month), not this script.
   lake    Bot HQ's tables as Apache Iceberg tables in the lake bucket's R2 Data Catalog, refreshed in full, so Superset
           (through DuckDB) and any Iceberg engine can query them. Iceberg keeps each refresh as a snapshot.
 
@@ -20,7 +22,7 @@ Settings: a root-only env file (R2_ENV_FILE, default /root/.r2/bothq.env) with R
 R2_SECRET_ACCESS_KEY and R2_CATALOG_TOKEN (an R2 API token with R2 and Data Catalog write on the two buckets), and
 optionally R2_BACKUP_BUCKET (bothq-backups), R2_LAKE_BUCKET (bothq-lake). Key values are never printed.
 Other settings (environment): PG_BIN (a pg_dump that matches the server's Postgres), PG_HOST, PG_USER,
-BOTHQ_DB, SUPABASE_STORAGE_DIR, R2_WORK_DIR. Each run's result is in R2_WORK_DIR/last.json.
+BOTHQ_DB, LOSTASSETS_CRM_DB, SUPABASE_STORAGE_DIR, R2_WORK_DIR. Each run's result is in R2_WORK_DIR/last.json.
 """
 import datetime as dt
 import json
@@ -35,6 +37,7 @@ PG_BIN = os.environ.get('PG_BIN', '/opt/supabase/rootfs/db/nix/store/d43fya852vm
 PG_HOST = os.environ.get('PG_HOST', '127.0.0.1')
 PG_USER = os.environ.get('PG_USER', 'postgres')
 BOTHQ_DB = os.environ.get('BOTHQ_DB', '/home/workspace/Projects/bot-hq/data/grokbot.db')
+CRM_DB = os.path.abspath(os.environ.get('LOSTASSETS_CRM_DB') or '/var/lib/lostassets/crm/crm.sqlite')
 STORAGE_DIR = os.environ.get('SUPABASE_STORAGE_DIR', '/opt/supabase/data/storage')
 WORK = os.environ.get('R2_WORK_DIR', '/var/tmp/r2-nightly')
 HOUR = int(os.environ.get('R2_NIGHTLY_HOUR', '9'))
@@ -100,6 +103,32 @@ def rclone_env(s):
     return env
 
 
+def copy_crm(work):
+    """The Lost Assets CRM as one complete, checked file. Returns what went wrong, or None.
+
+    A problem here is returned, not raised, so it can't stop the Supabase and Bot HQ copies from leaving the computer.
+    """
+    if not os.path.isdir(os.path.dirname(CRM_DB)):
+        return None  # no CRM on this computer
+    copy = os.path.join(work, 'lostassets-crm.db')
+    try:
+        if not os.path.exists(CRM_DB):  # sqlite3 would make an empty one and call it a backup
+            raise RuntimeError(f'{CRM_DB} is missing')
+        run(['sqlite3', '-cmd', '.timeout 10000', CRM_DB, f".backup '{copy}'"], timeout=600)
+        found = run(['sqlite3', copy, 'pragma integrity_check'], timeout=600).strip()
+        if found != 'ok':
+            raise RuntimeError(f'the copy is damaged: {found[:200]}')
+        # An emptied file is a valid, empty database, so also look for the CRM's own table.
+        if run(['sqlite3', copy, "select count(*) from sqlite_master where type = 'table' and name = 'leads'"]).strip() != '1':
+            raise RuntimeError(f'{CRM_DB} has no leads table')
+        return None
+    except Exception as e:
+        for f in (copy, copy + '-wal', copy + '-shm', copy + '-journal'):
+            if os.path.exists(f):
+                os.remove(f)  # never upload any part of a copy that failed its check
+        return f'Lost Assets CRM not backed up: {e}'
+
+
 def backup(s, today):
     work = os.path.join(WORK, 'db', today)
     shutil.rmtree(os.path.join(WORK, 'db'), ignore_errors=True)
@@ -113,6 +142,8 @@ def backup(s, today):
     # SQLite's own online backup: a consistent copy while Bot HQ keeps writing.
     if os.path.exists(BOTHQ_DB):
         run(['sqlite3', BOTHQ_DB, f".backup '{os.path.join(work, 'bothq.db')}'"])
+    crm_error = copy_crm(work)
+    sqlite = sorted(f for f in os.listdir(work) if f.endswith('.db'))
     size = sum(os.path.getsize(os.path.join(work, f)) for f in os.listdir(work))
 
     env, b = rclone_env(s), s['R2_BACKUP_BUCKET']
@@ -125,7 +156,9 @@ def backup(s, today):
              '--backup-dir', f'r2:{b}/supabase/storage/deleted/{today}', '--fast-list', '--transfers', '8'], env, timeout=7200)
         files = sum(len(f) for _, _, f in os.walk(STORAGE_DIR))
     shutil.rmtree(os.path.join(WORK, 'db'), ignore_errors=True)
-    return {'databases': dbs, 'dump_bytes': size, 'storage_files': files}
+    if crm_error:  # everything else is safely uploaded by now; say the run was not complete
+        raise RuntimeError(crm_error)
+    return {'databases': dbs, 'sqlite': sqlite, 'dump_bytes': size, 'storage_files': files}
 
 
 def lake(s, today):
