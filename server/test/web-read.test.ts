@@ -105,7 +105,7 @@ test('other sites still go through Firecrawl; a site it refuses gets a plain mes
 
 test('a rate-limited call waits as asked and retries once; a second limit is reported', async () => {
   slept.length = 0;
-  firecrawl = [{ status: 429, body: { success: false }, headers: { 'retry-after': '7' } }, { status: 200, body: { success: true, data: [{ title: 'Ok', url: 'https://a.com/1' }] } }];
+  firecrawl = [{ status: 429, body: { success: false }, headers: { 'retry-after': '7' } }, { status: 200, body: { success: true, data: { web: [{ title: 'Ok', url: 'https://a.com/1' }] } } }];
   const hits = await web.webSearch({ query: 'patio' });
   assert.deepEqual(slept, [7000]);
   assert.equal(hits[0].title, 'Ok');

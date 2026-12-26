@@ -3,24 +3,28 @@ import { isEnvFile, MAX_ENV_TEXT } from '@shared/lib/dotenv';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bot, Toolkit } from '@shared/types';
 import { api } from '../lib/api';
+import { type Attachment, isPicture, pastedFiles, pickFiles, withFiles } from '../lib/attachments';
 import { applyMention, connectApp, isUsable } from '../lib/appMentions';
 import { configApi } from '../lib/configApi';
 import { isImeKey, isQuoteShortcut, OVERLAYS } from '../lib/keys';
+import { dropFiles, setFiles } from '../lib/messageFiles';
 import { addQuote, MAX_QUOTES, withQuotes } from '../lib/quotes';
 import { displayName, useStore } from '../store';
 import { AddToChat, selectedChatText } from './AddToChat';
 import { APP_LIST_ID, AppMentionList, appOptionId, useAppMentions } from './AppMentions';
+import { Attachments, DropAnywhere } from './Attachments';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { endCall, isCallActive, startCall, useVoice } from '../voice/call';
 import { useDictation } from '../voice/dictation';
 
-const MAX_H = 200;
 const drafts = new Map<string, string>();
 const setQuotes = (botId: string, change: (quotes: string[]) => string[]) => {
   const { quotes, set } = useStore.getState();
   set({ quotes: { ...quotes, [botId]: change(quotes[botId] ?? []) } });
 };
+
+let nextFile = 0;
 
 export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const [text, setText] = useState(() => drafts.get(bot.id) ?? '');
@@ -29,12 +33,12 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const setModal = useStore((s) => s.setModal);
   const botId = useRef(bot.id);
   botId.current = bot.id;
   const quotes = useStore((s) => s.quotes[bot.id]) ?? [];
+  const files = useStore((s) => s.attachments[bot.id]) ?? [];
+  const uploading = files.some((f) => !f.path);
   const [caret, setCaret] = useState(0);
   const pendingCaret = useRef<number | null>(null);
   const mentions = useAppMentions(bot, text, caret);
@@ -49,8 +53,9 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
     const el = ref.current;
     if (!el) return;
     el.style.height = '0px';
-    el.style.height = `${Math.min(el.scrollHeight, MAX_H)}px`;
-    el.style.overflowY = el.scrollHeight > MAX_H ? 'auto' : 'hidden';
+    // The stylesheet sets the least and the most.
+    el.style.height = `${el.scrollHeight}px`;
+    el.style.overflowY = el.scrollHeight > el.clientHeight ? 'auto' : 'hidden';
   }, [text]);
 
   // Put the caret after a picked app, once React has written the new text.
@@ -98,8 +103,8 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
 
   const send = async () => {
     const target = bot.id;
-    const t = withQuotes(quotes, text);
-    if (!t || sending) return;
+    const t = withQuotes(quotes, withFiles(text, files.flatMap((f) => f.path ?? [])));
+    if (!t || sending || uploading) return;
     setSending(true); setError(null);
     try {
       await api.send(target, t);
@@ -107,6 +112,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
       if (botId.current === target) setText('');
       drafts.delete(target);
       setQuotes(target, (now) => now.filter((q) => !quotes.includes(q)));
+      dropFiles(target, files.map((f) => f.id));
     } catch (e) {
       setError((e as Error).message || 'Message failed to send');
     } finally {
@@ -135,39 +141,40 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   const dictation = useDictation(insertText, setError, bot.voiceLanguage);
   const inCall = useVoice((s) => isCallActive(s) && s.botId === bot.id);
 
-  // Files go into the bot's Library (uploads/), and the message says where, so the bot can open them.
-  const upload = async (list: FileList | File[] | null) => {
+  // Files go into the bot's Library (uploads/) at once; the message then says where, so the bot can open them.
+  const upload = async (list: FileList | File[] | null, folders = 0) => {
     const all = Array.from(list ?? []);
-    if (!all.length || uploading) return;
+    if (fileRef.current) fileRef.current.value = '';
     // A .env file is keys: uploaded, it would sit readable in the bot's Library. It goes to Settings → Secrets instead.
     const keys = all.filter((f) => isEnvFile(f.name));
     if (keys.length) {
-      if (fileRef.current) fileRef.current.value = '';
       if (all.length > 1) { setError('A .env file holds keys, so it can’t be uploaded to a chat. Drop it on its own to save it in Secrets.'); return; }
       if (keys[0].size > MAX_ENV_TEXT) { setError('That .env file is too large for a list of keys.'); return; }
       setError(null);
       try { useConfigUI.getState().openSecretsWith(await keys[0].text()); } catch { setError('Couldn’t read that file.'); }
       return;
     }
-    const files = all;
     const target = bot.id;
-    setUploading(true); setError(null);
+    const { take, note } = pickFiles(all, useStore.getState().attachments[target]?.length ?? 0);
+    setError(note ?? (folders ? 'Folders can’t be added. Drop the files inside instead.' : null));
+    if (!take.length) return;
+    const added: Attachment[] = take.map((f) => ({ id: `file-${nextFile++}`, name: f.name, size: f.size, preview: isPicture(f.type) ? URL.createObjectURL(f) : undefined }));
+    const ids = added.map((f) => f.id);
+    setFiles(target, (now) => [...now, ...added]);
+    ref.current?.focus();
     try {
-      const { saved } = await configApi.uploadFiles(target, files);
-      const line = saved.length === 1 ? `I uploaded a file to your Library: ${saved[0]}` : `I uploaded files to your Library:\n${saved.map((p) => `- ${p}`).join('\n')}`;
-      const add = (cur: string) => (cur.trim() ? `${cur.trimEnd()}\n\n${line}` : `${line}\n\n`);
-      // Another bot may be open by now: the note then goes into the draft of the bot that got the files.
-      if (botId.current === target) { setText(add); requestAnimationFrame(() => ref.current?.focus()); }
-      else drafts.set(target, add(drafts.get(target) ?? ''));
+      const { saved } = await configApi.uploadFiles(target, take);
+      setFiles(target, (now) => now.map((f) => (ids.includes(f.id) ? { ...f, path: saved[ids.indexOf(f.id)] } : f)));
     } catch (e) {
+      // The files saved before the one that failed stay on the message.
+      const saved = (e as { saved?: string[] }).saved ?? [];
+      setFiles(target, (now) => now.map((f) => (ids.includes(f.id) ? { ...f, path: saved[ids.indexOf(f.id)] } : f)));
+      dropFiles(target, ids.slice(saved.length));
       if (botId.current === target) setError(`Upload failed: ${(e as Error).message}`);
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
-  const hasText = text.trim().length > 0 || quotes.length > 0;
+  const hasText = text.trim().length > 0 || quotes.length > 0 || files.length > 0;
   const multiline = text.includes('\n') || (ref.current?.scrollHeight ?? 0) > 30;
 
   return (
@@ -187,12 +194,9 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
           ))}
         </div>
       )}
-      <div
-        className={`composer${multiline ? ' is-multiline' : ''}${dragging ? ' is-dragging' : ''}`}
-        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); } }}
-      >
+      {files.length > 0 && <Attachments files={files} onRemove={(id) => { dropFiles(bot.id, [id]); ref.current?.focus(); }} />}
+      <DropAnywhere to={displayName(bot)} onDrop={(dropped, folders) => void upload(dropped, folders)} />
+      <div className={`composer${multiline ? ' is-multiline' : ''}`}>
         {listOpen && <AppMentionList list={mentions.list} active={mentions.active} onHover={mentions.setActive} onPick={pickApp} />}
         <div className="composer__left">
           <span className="composer__plus-anchor">
@@ -204,7 +208,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
                 placement="above"
                 onClose={() => setMenu(false)}
                 items={[
-                  { label: uploading ? 'Uploading…' : 'Upload files', hint: uploading ? 'Wait for this upload to finish' : 'Up to 10 files, 25 MB each', onSelect: () => { setMenu(false); if (!uploading) fileRef.current?.click(); } },
+                  { label: 'Upload files', hint: 'Or drop or paste them: up to 10, 25 MB each', onSelect: () => { setMenu(false); fileRef.current?.click(); } },
                   { label: 'New conversation', onSelect: fresh },
                   { label: 'Connect apps', onSelect: () => setModal('apps') },
                 ]}
@@ -219,6 +223,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
             placeholder={`Message ${displayName(bot)}`}
             onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onPaste={(e) => { const pasted = pastedFiles(e.clipboardData); if (pasted.length) { e.preventDefault(); void upload(pasted); } }}
             onBlur={() => setCaret(0) /* closes the app list */}
             onKeyDown={(e) => {
               if (isImeKey(e.nativeEvent)) return;
@@ -263,9 +268,9 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
               type="button"
               className="composer__cta"
               onClick={hasText ? send : () => startCall(bot.id)}
-              disabled={hasText && sending}
+              disabled={hasText && (sending || uploading)}
               aria-label={hasText ? 'Send' : `Start voice chat with ${bot.name}`}
-              title={hasText ? 'Send (Enter)' : 'Start voice chat'}
+              title={hasText ? (uploading ? 'Uploading…' : 'Send (Enter)') : 'Start voice chat'}
             >
               <Icon name={hasText ? 'arrow_up' : 'voice_a'} size={16} />
             </button>

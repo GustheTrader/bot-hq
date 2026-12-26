@@ -26,6 +26,8 @@ interface State {
   routines: Record<string, Routine[]>;
   /** Text added from the chat, waiting above each bot's message box (part of its draft). */
   quotes: Record<string, string[]>;
+  /** Files added to each bot's next message. */
+  attachments: Record<string, import('./lib/attachments').Attachment[]>;
   computer: ComputerState | null;
   /** Bumped on every `connections` event so open views can refetch. */
   connectionsVersion: number;
@@ -78,6 +80,7 @@ export const useStore = create<State>((set, get) => ({
   transcripts: {},
   routines: {},
   quotes: {},
+  attachments: {},
   computer: null,
   connectionsVersion: 0,
   sseConnected: false,

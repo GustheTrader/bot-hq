@@ -32,6 +32,7 @@ import { githubPrApi } from './routes-github-pr.js';
 import { researchApi } from './routes-research.js';
 import { startRsiRunner } from './research-rsi.js';
 import { startResearchRunner } from './research-runs.js';
+import { startLostassetsResearch } from './lostassets-research.js';
 import { backupsApi } from './routes-backups.js';
 import { avatarsApi, personasApi } from './routes-avatars.js';
 import { startBackupSchedules } from './github-backup.js';
@@ -181,5 +182,5 @@ startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();
 // Research runs and RSI experiments make paid calls: only the server that runs schedules drives them.
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); }
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); startLostassetsResearch(); }
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') startActivityFile();

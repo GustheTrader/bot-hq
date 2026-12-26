@@ -3,6 +3,7 @@ import type { AvatarColor, AvatarShape, Bot, Memory, Routine, Skill } from '@sha
 import { BotAvatar, BotAvatarFor, PICKER_SHAPES, PortraitPresets } from '../../avatar/BotAvatar';
 import { useMyAvatars } from '../../avatar/myAvatars';
 import { COLOR_ORDER, botVars, palette } from '../../lib/colors';
+import { dropFiles } from '../../lib/messageFiles';
 import { configApi, type BotSettingsBundle } from '../../lib/configApi';
 import { useConfigUI, useVersion, type BotSettingsTab } from '../../configStore';
 import { useStore } from '../../store';
@@ -259,6 +260,7 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               onConfirm={async () => {
                 try {
                   await configApi.deleteBot(bot.id);
+                  dropFiles(bot.id);
                   onClose();
                   const st = useStore.getState();
                   st.set({ bots: st.bots.filter((b) => b.id !== bot.id) });

@@ -23,12 +23,12 @@ test('the tools are offered when the key is set', () => {
 });
 
 test('search sends the key, a site filter and a recency filter, and lists hits', async () => {
-  reply = { status: 200, body: { success: true, data: [{ title: 'Need patio cover', url: 'https://reno.craigslist.org/x/1.html', description: 'Looking for a contractor' }, { title: 'no link' }] } };
+  reply = { status: 200, body: { success: true, data: { web: [{ title: 'Need patio cover', url: 'https://reno.craigslist.org/x/1.html', description: 'Looking for a contractor' }, { title: 'no link' }] } } };
   const out = await toolMap.get('web_search')!.impl({ query: 'patio cover', site: 'https://craigslist.org/', recent: 'week', limit: 50 }, {} as any);
   const s = sent.at(-1)!;
-  assert.equal(s.url, 'https://api.firecrawl.dev/v1/search');
+  assert.equal(s.url, 'https://api.firecrawl.dev/v2/search');
   assert.equal(s.auth, 'Bearer fc-test');
-  assert.deepEqual(s.body, { query: 'site:craigslist.org patio cover', limit: 20, tbs: 'qdr:w' });
+  assert.deepEqual(s.body, { query: 'site:craigslist.org patio cover', limit: 20, sources: ['web'], lane: 'instant', tbs: 'qdr:w' });
   assert.match(out.output, /1\. Need patio cover\nhttps:\/\/reno\.craigslist\.org\/x\/1\.html/);
   assert.doesNotMatch(out.output, /no link/);
 });
@@ -37,16 +37,16 @@ test('Google redirect links: plain ones are unwrapped, encoded ones are dropped'
   assert.equal(web.unwrapLink('https://www.google.com/url?q=https://reno.craigslist.org/x/2.html&sa=U'), 'https://reno.craigslist.org/x/2.html');
   assert.equal(web.unwrapLink('https://www.google.com/goto?url=CAESowEBxCJF1wo1&gsessionid=abc'), null);
   assert.equal(web.unwrapLink('https://www.reddit.com/r/Reno/comments/1'), 'https://www.reddit.com/r/Reno/comments/1');
-  reply = { status: 200, body: { success: true, data: [
+  reply = { status: 200, body: { success: true, data: { web: [
     { title: 'Encoded', url: 'https://www.google.com/goto?url=CAESkQEB&gsessionid=x' },
     { title: 'Plain', url: 'https://www.google.com/url?q=https://www.reddit.com/r/Reno/comments/9' },
-  ] } };
+  ] } } };
   const hits = await web.webSearch({ query: 'gazebo' });
   assert.deepEqual(hits.map((h) => [h.title, h.url]), [['Plain', 'https://www.reddit.com/r/Reno/comments/9']]);
 });
 
 test('a junk site value is ignored rather than sent', async () => {
-  reply = { status: 200, body: { success: true, data: [] } };
+  reply = { status: 200, body: { success: true, data: { web: [] } } };
   const out = await toolMap.get('web_search')!.impl({ query: 'handyman', site: 'not a site' }, {} as any);
   assert.equal(sent.at(-1)!.body.query, 'handyman');
   assert.equal(out.output, 'No results.');
@@ -55,7 +55,7 @@ test('a junk site value is ignored rather than sent', async () => {
 test('read returns the page text, cut when long', async () => {
   reply = { status: 200, body: { success: true, data: { markdown: 'x'.repeat(25_000), metadata: { title: 'Post' } } } };
   const out = await toolMap.get('web_read')!.impl({ url: 'https://nextdoor.com/p/abc' }, {} as any);
-  assert.deepEqual(sent.at(-1)!.body, { url: 'https://nextdoor.com/p/abc', formats: ['markdown'], onlyMainContent: true });
+  assert.deepEqual(sent.at(-1)!.body, { url: 'https://nextdoor.com/p/abc', formats: ['markdown'], onlyMainContent: true, maxAge: 0, storeInCache: false });
   assert.match(out.output, /^Post\nhttps:\/\/nextdoor\.com\/p\/abc/);
   assert.match(out.output, /\[Cut: the page is longer\.\]$/);
 });

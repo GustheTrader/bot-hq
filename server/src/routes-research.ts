@@ -1,7 +1,9 @@
 import { Hono, type Context } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { researchAllowedFor, researchSourcesReady, usageSummary } from './research.js';
-import { activeProfile, BASE_PROFILE, cancelExperiment, experimentDetail, listExperiments, promoteExperiment, resumeExperiment, revertProfile, RsiError, startExperiment } from './research-rsi.js';
+import { ownsComputer } from './computer-owner.js';
+import { lostassetsEnabled, mayOpenLostassets } from './lostassets.js';
+import { activeProfile, baseProfile, cancelExperiment, experimentDetail, isSuite, listExperiments, promoteExperiment, resumeExperiment, revertProfile, RsiError, startExperiment, type SuiteId } from './research-rsi.js';
 import { approvePlan, cancelRun, extendRun, finishNow, listRuns, pauseRun, resumeRun, runDetail, RunError, startRun } from './research-runs.js';
 
 /** /api/research: the Research Lab page. Only accounts allowed to spend this computer's research credits. */
@@ -50,20 +52,37 @@ researchApi.post('/runs/:id/extend', (c) => guard(c, async () => {
 researchApi.post('/runs/:id/finish', (c) => guard(c, () => c.json({ run: finishNow(c.get('user').id, c.req.param('id')) })));
 
 // Level 4: the RSI lab. Promotion is only here, for a person; no bot tool can promote.
-researchApi.get('/profile', (c) => c.json({ ...activeProfile(c.get('user').id), base: BASE_PROFILE }));
-researchApi.post('/profile/revert', (c) => c.json(revertProfile(c.get('user').id)));
-researchApi.get('/rsi', (c) => c.json({ experiments: listExperiments(c.get('user').id) }));
+// The heirs suite writes the prompt the Lost Assets CRM searches with, so only people who may open that can use it. They
+// need the Research Lab as well (checked above): an experiment spends this computer's model allowance.
+const heirsAllowed = (c: Context<AuthVars>) => { const u = c.get('user'); return lostassetsEnabled() && ownsComputer(u.id) && mayOpenLostassets(u.actorId ?? u.id); };
+function suiteOf(c: Context<AuthVars>, value: unknown): SuiteId {
+  const suite = value ?? 'research';
+  if (!isSuite(suite)) throw new RsiError('Unknown suite.');
+  if (suite === 'heirs' && !heirsAllowed(c)) throw new RsiError('Heir research belongs to Lost Assets, which this account can’t open.', 403);
+  return suite;
+}
+/** An experiment of a suite this person may use, or an error. */
+const mine = (c: Context<AuthVars>) => {
+  const d = experimentDetail(c.get('user').id, c.req.param('id') ?? '');
+  if (!d) throw new RsiError('Experiment not found.', 404);
+  suiteOf(c, d.experiment.suite);
+  return d;
+};
+researchApi.get('/profile', (c) => guard(c, () => { const suite = suiteOf(c, c.req.query('suite')); return c.json({ ...activeProfile(c.get('user').id, suite), base: baseProfile(suite) }); }));
+researchApi.post('/profile/revert', (c) => guard(c, () => c.json(revertProfile(c.get('user').id, suiteOf(c, c.req.query('suite'))))));
+researchApi.get('/rsi', (c) => {
+  const suites: SuiteId[] = heirsAllowed(c) ? ['research', 'heirs'] : ['research'];
+  return c.json({ suites, experiments: suites.flatMap((s) => listExperiments(c.get('user').id, 20, s)).sort((a, b) => b.created_at - a.created_at) });
+});
 researchApi.post('/rsi', (c) => guard(c, async () => {
   const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-  return c.json({ experiment: startExperiment(c.get('user').id, b.botId ? String(b.botId) : null, { rounds: Number(b.rounds) || undefined, trials: Number(b.trials) || undefined, tokens: Number(b.tokens) || undefined }) }, 201);
+  return c.json({ experiment: startExperiment(c.get('user').id, b.botId ? String(b.botId) : null, { rounds: Number(b.rounds) || undefined, trials: Number(b.trials) || undefined, tokens: Number(b.tokens) || undefined, suite: suiteOf(c, b.suite) }) }, 201);
 }));
-researchApi.get('/rsi/:id', (c) => {
-  const d = experimentDetail(c.get('user').id, c.req.param('id'));
-  return d ? c.json(d) : c.json({ error: 'Experiment not found.' }, 404);
-});
-researchApi.post('/rsi/:id/cancel', (c) => guard(c, () => c.json({ experiment: cancelExperiment(c.get('user').id, c.req.param('id')) })));
+researchApi.get('/rsi/:id', (c) => guard(c, () => c.json(mine(c))));
+researchApi.post('/rsi/:id/cancel', (c) => guard(c, () => { mine(c); return c.json({ experiment: cancelExperiment(c.get('user').id, c.req.param('id')) }); }));
 researchApi.post('/rsi/:id/resume', (c) => guard(c, async () => {
   const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  mine(c);
   return c.json({ experiment: resumeExperiment(c.get('user').id, c.req.param('id'), Number(b.tokens) || 0) });
 }));
-researchApi.post('/rsi/:id/promote', (c) => guard(c, async () => c.json(await promoteExperiment(c.get('user').id, c.req.param('id')))));
+researchApi.post('/rsi/:id/promote', (c) => guard(c, async () => { mine(c); return c.json(await promoteExperiment(c.get('user').id, c.req.param('id'))); }));

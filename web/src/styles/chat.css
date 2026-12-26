@@ -248,7 +248,7 @@
 .composer-area { flex-shrink: 0; padding: 0 16px 16px; position: relative; }
 .composer {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
-  position: relative; max-width: 960px; min-height: 44px; margin: 0 auto; padding: 0 8px;
+  position: relative; max-width: 960px; min-height: 88px; margin: 0 auto; padding: 0 8px;
   background: var(--color-bg-pane); border: 0.5px solid var(--color-border-secondary); border-radius: var(--radius-composer);
   box-shadow: var(--shadow-composer);
   transition: border-color 120ms;
@@ -265,7 +265,7 @@
 .composer__input {
   flex: 1 1 0; min-width: 0; border: 0; outline: none; resize: none; background: transparent;
   padding: 12px 0; margin: 0; font-size: 14px; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink);
-  max-height: 200px; display: block;
+  min-height: 88px; max-height: min(400px, 50vh); display: block;
 }
 .composer__input::placeholder { color: var(--color-text-quaternary); opacity: 1; }
 .composer__cta {
@@ -309,4 +309,27 @@
 .app-mentions__name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .app-mentions__connect { font-size: 12px; font-weight: var(--font-weight-medium); color: var(--color-text-primary); }
 
-.composer.is-dragging { outline: 2px dashed var(--color-text-tertiary); outline-offset: 2px; }
+/* Files added to the message, and the sign while files are held over the window */
+.attachments { display: flex; gap: 10px; max-width: 960px; margin: 0 auto 10px; overflow-x: auto; }
+.attachment {
+  position: relative; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; width: 160px; height: 160px; padding: 14px; overflow: hidden;
+  background: var(--color-bg-tertiary); border: 0.5px solid var(--color-border-secondary); border-radius: 14px; color: var(--color-text-primary);
+}
+.attachment.is-picture { width: auto; min-width: 96px; max-width: min(440px, 100%); padding: 0; align-items: center; }
+.attachment .picture { height: 100%; }
+/* A small crop is drawn as tall as the card. */
+.attachment .picture img { height: 100%; max-width: 100%; object-fit: contain; }
+.attachment__kind { align-self: flex-start; padding: 4px 8px; border-radius: 6px; background: var(--color-bg-pane); font-size: 13px; line-height: 18px; font-weight: 600; }
+.attachment__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: auto; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.attachment__size { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+.attachment__remove {
+  position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-bg-elevated); color: var(--color-text-primary); box-shadow: var(--shadow-popover);
+}
+.attachment__remove:hover { background: var(--color-bg-elevated-hover); }
+.attachment__busy { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 10px; background: var(--color-bg-elevated); color: var(--color-text-primary); font-size: 12px; line-height: 16px; }
+.drop-anywhere {
+  position: fixed; inset: 12px; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  border: 2px dashed var(--color-text-tertiary); border-radius: 18px; background: color-mix(in srgb, var(--color-bg-pane) 82%, transparent);
+  font-size: 20px; line-height: 28px; font-weight: 500; color: var(--color-text-primary); text-align: center;
+}
