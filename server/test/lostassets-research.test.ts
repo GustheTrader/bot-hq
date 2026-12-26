@@ -28,6 +28,7 @@ const { db, now } = await import('../src/db.js');
 const { pump, setLostassetsResearchForTests } = await import('../src/lostassets-research.js');
 const { around, evidence, namesOwner, namesPlace, plainText, promptFor, queriesFor, rankHits, readAnswer, HEIR_GUIDANCE } = await import('../src/heir-research.js');
 const { gradeHeirs, same, HEIR_EVOLVE, HEIR_HELDOUT, runHeirTask, HEIR_PROFILE } = await import('../src/heir-research-suite.js');
+const { OutOfRoom } = await import('../src/free-llm.js');
 const rsi = await import('../src/research-rsi.js');
 
 const LEAD = { kind: 'person' as const, name: 'Robin A Example', filedAs: 'EXAMPLE ROBIN A', city: 'Sample City', state: 'CA', holder: 'SAMPLE BANK', propertyType: 'Savings Accounts' };
@@ -219,4 +220,26 @@ test('the heirs profile is separate: its critic refuses names from the tasks, an
   rsi.revertProfile('u', 'heirs');
   assert.equal(rsi.activeProfile('u', 'heirs').id, null);
   setLostassetsResearchForTests(null); rsi.setRsiModelForTests(null);
+});
+
+test('a model that ran out of room is asked once more on the same pages, without searching again', async () => {
+  let searches = 0; const rooms: number[] = [];
+  const run = async (failures: Error[]) => {
+    searches = 0; rooms.length = 0; calls = [];
+    queue = [{ id: 'job_1', claim: 'c1', lead: LEAD }];
+    setLostassetsResearchForTests({
+      ready: () => true,
+      search: async () => { searches++; return [{ title: SOURCES[0].title, url: SOURCES[0].url, snippet: PAGE }] as any; },
+      read: async (url: string) => ({ url, title: SOURCES[0].title, text: PAGE }) as any,
+      chat: async (_m, o) => { rooms.push(o!.maxTokens!); const e = failures.shift(); if (e) throw e; return answer([person()]); },
+    });
+    try { await pump(); } finally { setLostassetsResearchForTests(null); }
+    return calls.find((c) => c.path === '/internal/finish')!.body;
+  };
+  const once = await run([]), searched = searches;
+  assert.deepEqual([once.findings.length, rooms], [1, [6000]]);
+  const again = await run([new OutOfRoom('no room')]);
+  assert.deepEqual([again.findings.length, rooms, searches], [1, [6000, 16000], searched]);
+  const other = await run([new Error('busy')]);
+  assert.deepEqual([other.error, rooms], ['busy', [6000]], 'only that failure is asked again at once');
 });

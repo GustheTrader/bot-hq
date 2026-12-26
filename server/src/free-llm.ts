@@ -110,6 +110,9 @@ export async function complete(body: any, accept: string): Promise<Response | Er
   return last?.up ?? new NotSetUp('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set up.');
 }
 
+/** The model used its whole allowance thinking. Asking again with more room can work. */
+export class OutOfRoom extends Error {}
+
 /**
  * One chat completion on the free model, for Bot HQ's own work (the Research Lab). Returns the reply text.
  * `json` asks for a JSON object back.
@@ -127,7 +130,7 @@ export async function freeChat(messages: { role: 'system' | 'user' | 'assistant'
   const choice = data?.choices?.[0];
   const text = String(choice?.message?.content ?? '');
   // Reasoning models can spend the whole token budget thinking and return no answer: say so instead of returning ''.
-  if (!text.trim()) throw new Error(choice?.finish_reason === 'length' ? 'The model ran out of room before answering.' : 'The model returned an empty answer.');
+  if (!text.trim()) throw choice?.finish_reason === 'length' ? new OutOfRoom('The model ran out of room before answering.') : new Error('The model returned an empty answer.');
   return text;
 }
 

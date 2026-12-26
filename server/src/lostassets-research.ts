@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { freeChat } from './free-llm.js';
+import { freeChat, OutOfRoom } from './free-llm.js';
 import { webRead, webSearch, webSearchEnabled, type SearchHit } from './websearch.js';
 import { activeProfile } from './research-rsi.js';
 import { urlBlockReason } from './heir-swarm/safety.js';
@@ -53,10 +53,21 @@ export async function gather(l: Lead): Promise<Source[]> {
   return pages.filter((p) => p.text).map((p, i) => ({ id: `S${i + 1}`, ...p }));
 }
 
+/**
+ * Asks once more with more room, on the same pages, when the model used its allowance thinking: a retry of the whole job
+ * would pay for its searches again. Only here: a Research Lab experiment has a token budget of its own.
+ */
+const roomyChat: Chat = async (messages, opts) => {
+  try { return await tools.chat(messages, opts); } catch (e) {
+    if (!(e instanceof OutOfRoom)) throw e;
+    return tools.chat(messages, { ...opts, maxTokens: 16_000 });
+  }
+};
+
 export async function researchLead(l: Lead, guidance: string): Promise<Answer & { sources: number }> {
   const sources = await gather(l);
   if (!sources.length) return { ownerStatus: 'unknown', summary: '', findings: [], dropped: 0, sources: 0 };
-  return { ...readAnswer(await askModel(tools.chat, guidance, l, sources), l, sources), sources: sources.length };
+  return { ...readAnswer(await askModel(roomyChat, guidance, l, sources), l, sources), sources: sources.length };
 }
 
 /** The promoted 'heirs' prompt of the account that owns this computer, or the built-in one. */
