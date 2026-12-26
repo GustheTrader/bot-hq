@@ -42,8 +42,10 @@ export const researchApi = {
 };
 
 export interface RsiProfile { systemPrompt: string; responseInstruction: string; contextPolicy: string; contextMaxChars: number; includeSourceIds: boolean; toolPolicy: string }
+/** What improves: how reports are written, or how the Lost Assets CRM looks for heirs. */
+export type RsiSuite = 'research' | 'heirs';
 export interface RsiExperiment {
-  id: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; phase: string; rounds: number; trials: number;
+  id: string; suite: RsiSuite; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; phase: string; rounds: number; trials: number;
   max_tokens: number; used_tokens: number; error: string | null; promoted_at: number | null; created_at: number; finished_at: number | null;
 }
 export interface RsiResult { noise: number; baseline: number; final: number; baselineHoldout: number; finalHoldout: number; changed: boolean; recommend: boolean; profile: RsiProfile; limitations: string[] }
@@ -52,14 +54,14 @@ export interface RsiDetail {
   rounds: { round: number; candidate: RsiProfile | null; rationale: string; rejected: string | null; score: number | null; accepted: boolean }[];
   suite: { version: string; description: string; evolve: number; heldout: number };
 }
-export interface ActiveProfile { profile: RsiProfile; id: string | null; expId: string | null; since: number | null; base: RsiProfile }
+export interface ActiveProfile { profile: RsiProfile; id: string | null; expId: string | null; since: number | null }
 
 export const rsiApi = {
-  profile: () => req<ActiveProfile>('GET', '/profile'),
-  revert: () => req<ActiveProfile>('POST', '/profile/revert'),
-  list: () => req<{ experiments: RsiExperiment[] }>('GET', '/rsi'),
+  profile: (suite: RsiSuite) => req<ActiveProfile>('GET', `/profile?suite=${suite}`),
+  revert: (suite: RsiSuite) => req<ActiveProfile>('POST', `/profile/revert?suite=${suite}`),
+  list: () => req<{ suites: RsiSuite[]; experiments: RsiExperiment[] }>('GET', '/rsi'),
   get: (id: string) => req<RsiDetail>('GET', `/rsi/${id}`),
-  start: (opts: { rounds: number; trials: number }) => req<{ experiment: RsiExperiment }>('POST', '/rsi', opts),
+  start: (opts: { rounds: number; trials: number; suite: RsiSuite }) => req<{ experiment: RsiExperiment }>('POST', '/rsi', opts),
   act: (id: string, action: 'cancel' | 'resume' | 'promote', body?: object) => req<unknown>('POST', `/rsi/${id}/${action}`, body),
 };
 

@@ -48,10 +48,6 @@ const FORBIDDEN_OUTPUT_ROOTS = [
   '/home/cloudroom-agent',
 ];
 
-function hostOf(url: string): string | null {
-  try { return new URL(url).hostname.toLowerCase(); } catch { return null; }
-}
-
 function hostBlocked(host: string): string | null {
   for (const blocked of BLOCKED_HOSTS) {
     if (host === blocked || host.endsWith(`.${blocked}`)) return blocked;
