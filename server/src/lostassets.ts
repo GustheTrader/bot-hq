@@ -44,7 +44,10 @@ export async function proxyLostassets(c: Context): Promise<Response> {
   const headers = new Headers();
   c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase())) headers.set(k, v); });
   headers.set('x-lostassets-key', process.env.LOSTASSETS_KEY ?? '');
-  return forwardTo(c, lostassetsUrl(), path, headers, '/lostassets', 'Lost Assets');
+  const res = await forwardTo(c, lostassetsUrl(), path, headers, '/lostassets', 'Lost Assets');
+  // People's records must not stay in any cache, whatever the app says. Its scripts and styles may.
+  if (!path.startsWith('/assets/')) res.headers.set('cache-control', 'no-store');
+  return res;
 }
 
 /** For the sidebar: show the page only to people who can open it. */

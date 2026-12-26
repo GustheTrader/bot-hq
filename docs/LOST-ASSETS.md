@@ -30,7 +30,9 @@ Case files are saved in the browser they were made in, not on the server.
 
 2. Run it as a service, as an account that can read the database but not write to it:
 
-       LOSTASSETS_DB=/path/to/data.sqlite LOSTASSETS_KEY=<random, 24+ characters> PORT=3420 node hosted/server.mjs
+       LOSTASSETS_DB=/path/to/data.sqlite LOSTASSETS_KEY="$KEY" PORT=3420 node hosted/server.mjs
+
+   `KEY` is a random value of 24 characters or more (`openssl rand -hex 32`).
 
    If the database is in WAL mode, keep its `-wal` and `-shm` files beside it: an account that cannot write there needs
    them to open the file. It listens on 127.0.0.1 only. It refuses to start if the database lacks the indexes it needs.

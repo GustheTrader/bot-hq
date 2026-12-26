@@ -59,6 +59,7 @@ test('the owner and allowed accounts get in; the key is added, Bot HQ’s cookie
     const r = await app.request('/lostassets/api/records', { method: 'POST', body: '{"by":"value"}', headers: { cookie, 'x-lostassets-key': 'forged', authorization: 'x' } });
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('set-cookie'), null);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
     assert.equal(r.headers.get('content-security-policy'), "connect-src 'self'");
     const got = seen.at(-1)!;
     assert.deepEqual([got.path, got.method, got.body], ['/api/records', 'POST', '{"by":"value"}']);
