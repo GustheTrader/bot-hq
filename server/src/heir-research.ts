@@ -1,4 +1,3 @@
-import { OutOfRoom } from './free-llm.js';
 import { guessSourceType } from './heir-swarm/search.js';
 import { clamp01, extractJson, normName } from './heir-swarm/research.js';
 import { stripForbiddenActions, urlBlockReason } from './heir-swarm/safety.js';
@@ -210,7 +209,5 @@ export function readAnswer(raw: string, l: Lead, sources: Source[]): Answer {
 
 export async function askModel(chat: Chat, guidance: string, l: Lead, sources: Source[], onUsage?: (n: number) => void): Promise<string> {
   const system = l.kind === 'business' ? `${BUSINESS_GUIDANCE}\n\n${BUSINESS_FORMAT}` : `${guidance}\n\n${HEIR_FORMAT}`;
-  const ask = (maxTokens: number) => chat([{ role: 'system', content: system }, { role: 'user', content: promptFor(l, sources) }], { json: true, maxTokens, onUsage });
-  // Once more with more room on the same pages: a retry of the whole job would pay for its searches again.
-  return ask(6000).catch((e) => { if (e instanceof OutOfRoom) return ask(16000); throw e; });
+  return chat([{ role: 'system', content: system }, { role: 'user', content: promptFor(l, sources) }], { json: true, maxTokens: 6000, onUsage });
 }
