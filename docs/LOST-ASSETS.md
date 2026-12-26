@@ -55,10 +55,13 @@ An assignment can go to one of your agents. "Give (agent) the brief" (`server/sr
 that agent's chat, once, and only when somebody presses it.
 
 - **In the brief:** the contact's name and relationship, the name on the property, its type, holder and total, and the rules to keep.
-- **Not in it:** phone number, email, addresses and property IDs, so the agent has nothing to reach the person with. It is
-  told to prepare only and not to look the person up.
+- **Not in it:** phone number, email, addresses and property IDs. It also tells the agent to prepare only and not to look the
+  person up. These are precautions, not a lock: an agent with web or browser tools could still find public contact details,
+  and one with a mail tool could write to them. Pick an agent without those if that matters.
 - **Where it ends up:** in that chat, and so with the agent's model provider, in Bot HQ's database and its backups, and
-  readable by anyone who can open the chat. Do not contact can't take it back out: clear the chat for that.
+  readable by anyone who can open the chat. It can't be fully taken back, not by calling the assignment off or marking the
+  person Do not contact either. Clearing the chat only starts a new one: the old messages stay in Bot HQ's database. Copies
+  in GitHub and R2 backups, and what the model provider keeps, follow their own rules.
 
 Bots can't call people. Bot HQ has no phone line, and in the US a call with an AI voice needs the person's consent
 beforehand (FCC, February 2024).
