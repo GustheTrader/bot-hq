@@ -82,11 +82,16 @@ test('a refusal is passed on; a hidden agent, a team or somebody else’s agent 
 });
 
 test('unless the CRM marks it as given, the agent gets nothing, so a retry can’t give it twice', async () => {
-  const before = given.length;
+  const before = [given.length, shown.length];
   answer = { status: 200, body: { agentId: 'b-scout', brief: 'Hello' } };
   claim = { status: 400, body: { error: 'Scout has this brief already.' } };
   assert.equal((await hand(owner)).status, 400);
   claim = { status: 500, body: {} };
   assert.equal((await hand(owner)).status, 502);
-  assert.equal(given.length, before);
+  claim = { status: 200, body: {} };
+  answer = { status: 200, body: { agentId: 'b-scout', brief: ' \n ' } };
+  const marks = seen.filter((s) => s.path.endsWith('/handed')).length;
+  assert.equal((await hand(owner)).status, 502, 'an empty brief');
+  assert.equal(seen.filter((s) => s.path.endsWith('/handed')).length, marks, 'is not marked as given');
+  assert.deepEqual([given.length, shown.length], before);
 });

@@ -44,7 +44,7 @@ export async function lostassetsHandOff(c: Context): Promise<Response> {
   };
   const refused = (r: Awaited<ReturnType<typeof crm>>) => c.json({ error: r.body?.error ?? 'Lost Assets is not answering on this computer.' }, r.status);
   const got = await crm('brief');
-  if (!got.ok || !got.body?.brief) return refused(got);
+  if (!got.ok || typeof got.body?.brief !== 'string' || !got.body.brief.trim()) return refused(got);
   // Checked again: the agent may have been hidden or removed since it was assigned.
   if (!db.prepare(`SELECT 1 ${CHOICES} AND id=?`).get(user.id, got.body.agentId ?? '')) return c.json({ error: 'That agent is not available any more. Call this off and assign it again.' }, 409);
   // First the CRM marks it as given, which it does once for each assignment, so no retry can hand it over twice.
