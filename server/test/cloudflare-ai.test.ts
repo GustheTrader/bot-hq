@@ -41,14 +41,15 @@ cf.setCloudflareFetchForTests((async (url: any, init: any) => {
   return (answers.length > 1 ? answers.shift()! : answers[0])();
 }) as typeof fetch);
 cf.setCloudflareSleepForTests(async (ms) => { waited.push(ms); });
-web.setFetchForTests((async () => firecrawl()) as typeof fetch);
+let firecrawlCalls = 0;
+web.setFetchForTests((async () => { firecrawlCalls++; return firecrawl(); }) as typeof fetch);
 web.setSleepForTests(async () => {});
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => () => new Response(JSON.stringify(body), { status, headers });
 const page = (text: string, meta: object = {}) => json({ success: true, result: text, meta: { status: 200, title: 'A page', finalUrl: 'https://site.example/end', ...meta } });
 const jpeg = () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2]));
 
-beforeEach(() => { sent = []; waited = []; answers = [page('hello')]; firecrawl = () => new Response('{}', { status: 403 }); process.env.CLOUDFLARE_AI_GATEWAY = 'bot-hq'; delete process.env.CLOUDFLARE_AI_MODEL; cf.clearUsageCacheForTests(); });
+beforeEach(() => { sent = []; firecrawlCalls = 0; waited = []; answers = [page('hello')]; firecrawl = () => new Response('{}', { status: 403 }); process.env.CLOUDFLARE_AI_GATEWAY = 'bot-hq'; delete process.env.CLOUDFLARE_AI_MODEL; cf.clearUsageCacheForTests(); });
 
 test('a page Firecrawl refuses is read in Cloudflare’s browser, without the metadata block', async () => {
   answers = [page('---\ntitle: "A page"\n---\n\nThe text.\n\n---\nstill text')];
@@ -157,7 +158,9 @@ test('Reddit and Facebook links are refused before any request, also with a fina
     await assert.rejects(web.webRead(u), /can't be opened/, u);
     await assert.rejects(web.webScreenshot('usr_dot', u, false), /can't be opened/, u);
   }
-  assert.equal(sent.length, 0);
+  assert.deepEqual([firecrawlCalls, sent.length], [0, 0], 'neither Firecrawl nor Cloudflare was asked');
+  await web.webRead('https://site.example/');
+  assert.equal(firecrawlCalls, 1, 'the counter does count');
 });
 
 test('an answer is cut at the cap even when it comes in one piece', async () => {
