@@ -23,6 +23,10 @@ export interface KeyProvider {
 export const CHEAPER = 'cheaper-inference';
 export const CHEAPER_BASE_URL = 'https://api.cheaperinference.com/v1';
 
+export const MODAL = 'modal';
+/** Modal's gateway to every pay-per-token Model API a token can reach (modal.com/docs/guide/endpoint-integrations). */
+export const modalUrl = () => (process.env.MODAL_INFERENCE_URL || 'https://inference.us-west.modal.direct/v1').replace(/\/+$/, '');
+
 export const KEY_PROVIDERS: KeyProvider[] = [
   { id: 'xai', name: 'xAI Grok', env: ['XAI_API_KEY'], keyUrl: 'https://console.x.ai/', note: 'Grok models, billed to the key.' },
   { id: 'openai', name: 'OpenAI', env: ['OPENAI_API_KEY'], keyUrl: 'https://platform.openai.com/api-keys', note: 'GPT models, billed to the key. Separate from a ChatGPT sign-in.' },
@@ -33,6 +37,7 @@ export const KEY_PROVIDERS: KeyProvider[] = [
   { id: 'deepseek', name: 'DeepSeek', env: ['DEEPSEEK_API_KEY'], keyUrl: 'https://platform.deepseek.com/api_keys', note: 'DeepSeek models.' },
   { id: 'ollama-cloud', name: 'Ollama Cloud', env: ['OLLAMA_API_KEY'], keyUrl: 'https://ollama.com/settings/keys', note: 'Open models (DeepSeek, Qwen, Kimi…) on Ollama’s cloud. With FREE_PROVIDER=hq-free it also serves other accounts’ bots, such as the demo, through Bot HQ, so the key stays on the server.' },
   { id: 'opencode-zen', name: 'OpenCode Zen', env: ['OPENCODE_ZEN_API_KEY'], keyUrl: 'https://opencode.ai/auth', note: 'OpenCode’s model gateway.' },
+  { id: MODAL, name: 'Modal', env: ['MODAL_PROXY_TOKEN'], keyUrl: 'https://modal.com/settings/proxy-auth-tokens', note: 'Open models (MiniMax M4, DeepSeek V4.1 Flash…) on Modal’s Model APIs, paid per token, with no GPU to rent. Create the Model APIs on Modal first, then paste the proxy token as wk-….ws-…. Save it again after adding a Model API.' },
   { id: CHEAPER, name: 'Cheaper Inference', env: ['CHEAPER_INFERENCE_API_KEY'], keyUrl: 'https://www.cheaperinference.com/', note: 'A marketplace that resells model capacity: what a bot sends passes through it. Also adds its tools, which ask before running.' },
 ];
 
@@ -129,6 +134,46 @@ export function patchFile(file: string, patch: (text: string) => string): boolea
   return true;
 }
 
+/** Models with a one-million-token window, for when the gateway doesn't say: Hermes can't tell from a hostname. */
+const MILLION = /minimax-m4|deepseek-v4/i;
+
+export interface ModalModel { id: string; context?: number }
+
+/** Kept beside the keys: Hermes shows only the models written in its config for a provider a bot isn't using yet. */
+const modalModelsFile = () => path.join(path.dirname(storeFile()), 'modal-models.json');
+
+export function modalModels(): ModalModel[] {
+  try { const v = JSON.parse(fs.readFileSync(modalModelsFile(), 'utf8')); return Array.isArray(v) ? v.filter((m) => typeof m?.id === 'string') : []; } catch { return []; }
+}
+
+export const storeModalModels = (models: ModalModel[]) => replaceFile(modalModelsFile(), JSON.stringify(models, null, 2));
+
+/** The Model APIs this token can call. Also proves the token, so a wrong one is refused before any agent gets it. */
+export async function fetchModalModels(key: string): Promise<ModalModel[]> {
+  if (!/^wk-[^.]+\.ws-[^.]+$/.test(key)) throw new KeyError('Paste the token’s ID and secret joined by a period: wk-….ws-…');
+  let r: Response;
+  try { r = await fetch(`${modalUrl()}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) }); }
+  catch { throw new KeyError('Modal did not answer. Try again in a minute.'); }
+  if (r.status === 401 || r.status === 403) throw new KeyError('Modal refused that token.');
+  if (!r.ok) throw new KeyError(`Modal answered ${r.status}. Try again in a minute.`);
+  const body: any = await r.json().catch(() => null);
+  const models = (Array.isArray(body?.data) ? body.data : [])
+    .filter((m: any) => typeof m?.id === 'string' && /^[A-Za-z0-9._:/-]{1,200}$/.test(m.id))
+    .map((m: any): ModalModel => {
+      const context = [m.max_model_len, m.context_length].find((n) => Number.isInteger(n) && n > 0) ?? (MILLION.test(`${m.id} ${m.root ?? ''}`) ? 1_000_000 : undefined);
+      return context ? { id: m.id, context } : { id: m.id };
+    });
+  if (!models.length) throw new KeyError('That token works, but it can’t reach any Model API yet. Create one on Modal, then save the token again.');
+  return models;
+}
+
+/** Modal as Hermes reads it. The header keeps one conversation on one server, so repeated input is billed at the cached rate. */
+export const modalEntry = () => ({
+  name: MODAL, base_url: modalUrl(), key_env: 'MODAL_PROXY_TOKEN', api_mode: 'chat_completions',
+  session_affinity_header: 'Modal-Routing-Affinity-Key', discover_models: false,
+  models: Object.fromEntries(modalModels().map((m) => [m.id, m.context ? { context_length: m.context } : {}])),
+});
+
 /** What Cheaper Inference adds to an agent's config while its key is saved: its models, and its tools through Bot HQ. */
 export function cheaperEntries(slug: string, token: string) {
   return {
@@ -137,8 +182,28 @@ export function cheaperEntries(slug: string, token: string) {
   };
 }
 
-/** Adds or removes those entries in a config.yaml, leaving the rest of the file (comments included) as it was. */
-export function patchConfig(text: string, slug: string, token: string, on = !!savedKeys()[CHEAPER]): string {
+/** Adds, updates or removes Modal in a config.yaml. An entry named the same but pointing elsewhere is not ours. */
+function patchModal(doc: YAML.Document, on: boolean): boolean {
+  const list: any[] = (doc.toJS() ?? {}).custom_providers;
+  const providers = Array.isArray(list) ? list : [];
+  const at = providers.findIndex((p) => p?.name === MODAL);
+  if (at >= 0 && providers[at]?.base_url !== modalUrl()) return false;
+  if (!on) { if (at >= 0) doc.deleteIn(['custom_providers', at]); return at >= 0; }
+  const want = modalEntry();
+  if (at >= 0) {
+    if (JSON.stringify(providers[at]) === JSON.stringify(want)) return false;
+    doc.setIn(['custom_providers', at], doc.createNode(want));
+  } else if (Array.isArray(list)) doc.addIn(['custom_providers'], doc.createNode(want));
+  else doc.setIn(['custom_providers'], doc.createNode([want]));
+  return true;
+}
+
+/**
+ * Adds or removes the saved providers' entries in a config.yaml, leaving the rest of the file (comments included) as
+ * it was. `wanted` is Cheaper Inference's; false (another account's bot) keeps every one of them out.
+ */
+export function patchConfig(text: string, slug: string, token: string, wanted?: boolean): string {
+  const on = wanted ?? !!savedKeys()[CHEAPER];
   const doc = YAML.parseDocument(text);
   if (doc.errors.length) throw new Error('the agent’s config.yaml could not be read');
   const now: any = doc.toJS() ?? {};
@@ -165,5 +230,6 @@ export function patchConfig(text: string, slug: string, token: string, on = !!sa
     if (ourProvider) { doc.deleteIn(['custom_providers', at]); changed = true; }
     if (ourServer) { doc.deleteIn(['mcp_servers', CHEAPER]); changed = true; }
   }
+  if (patchModal(doc, wanted !== false && !!savedKeys()[MODAL])) changed = true;
   return changed ? doc.toString({ lineWidth: 0 }) : text;
 }

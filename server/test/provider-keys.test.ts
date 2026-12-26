@@ -37,6 +37,17 @@ await new Promise<void>((r) => remote.listen(0, '127.0.0.1', () => r()));
 after(() => { remote.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows keeps the open database file */ } });
 process.env.CHEAPER_INFERENCE_MCP_URL = `http://127.0.0.1:${(remote.address() as AddressInfo).port}/mcp`;
 
+// A stand-in for Modal's gateway.
+let modalList: any[] = [{ id: 'ws--ep-minimax-m4-server.us-west.modal.direct', max_model_len: 1000000 }, { id: 'ws--ep-deepseek-v4-1-flash-server.us-west.modal.direct' }, { id: 'ws--ep-other-server.us-west.modal.direct' }];
+const modal = http.createServer((req, res) => {
+  const ok = req.headers.authorization === 'Bearer wk-good.ws-secret' && req.url === '/v1/models';
+  res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(ok ? { data: modalList } : {}));
+});
+await new Promise<void>((r) => modal.listen(0, '127.0.0.1', () => r()));
+after(() => { modal.close(); });
+process.env.MODAL_INFERENCE_URL = `http://127.0.0.1:${(modal.address() as AddressInfo).port}/v1`;
+
 const { db, now } = await import('../src/db.js');
 const K = await import('../src/provider-keys.js');
 const { mcpApi } = await import('../src/mcp.js');
@@ -191,4 +202,42 @@ test('a removed key is remembered, and an unreadable store is never overwritten'
 test('with no saved key there is no pass-through', async () => {
   K.storeKey('cheaper-inference', null);
   assert.equal((await rpc('tools/list', {})).status, 503);
+});
+
+test('a Modal token is checked, then its models reach the agent’s config', async () => {
+  const put = (key: string) => as(user, '/computer/provider-keys/modal', { method: 'PUT', body: JSON.stringify({ key }) });
+  const file = path.join(tmp, 'primary', 'config.yaml');
+  const before = fs.readFileSync(file, 'utf8');
+  for (const [key, why] of [['ws-only-the-secret', /joined by a period/], ['wk-bad.ws-secret', /refused/]] as const) {
+    const r = await put(key);
+    assert.equal(r.status, 400);
+    assert.match(((await r.json()) as any).error, why);
+  }
+  const all = modalList;
+  modalList = [];
+  assert.match(((await (await put('wk-good.ws-secret')).json()) as any).error, /any Model API yet/);
+  assert.equal(K.savedKeys().modal, undefined, 'a token that fails the check is not saved');
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+
+  modalList = all.slice(0, 1);
+  const saved = await put('wk-good.ws-secret');
+  assert.equal(saved.status, 200);
+  assert.doesNotMatch(await saved.text(), /ws-secret/);
+  modalList = all;
+  assert.equal((await put('wk-good.ws-secret')).status, 200);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /ws-secret/, 'the token stays in .env');
+  assert.match(fs.readFileSync(path.join(tmp, 'primary', '.env'), 'utf8'), /MODAL_PROXY_TOKEN=wk-good\.ws-secret/);
+  const entries = YAML.parse(text).custom_providers.filter((p: any) => p.name === 'modal');
+  assert.equal(entries.length, 1, 'saving again updates the entry');
+  assert.deepEqual(entries[0].models, { [all[0].id]: { context_length: 1000000 }, [all[1].id]: { context_length: 1000000 }, [all[2].id]: {} });
+  assert.equal(K.patchConfig(text, 'primary', mcpToken('primary')), text, 'applying twice changes nothing');
+
+  // Another account's bot never gets it, and an entry pointing elsewhere is left alone.
+  assert.equal(K.patchConfig('model:\n  default: x\n', 'b', 't', false), 'model:\n  default: x\n');
+  const own = 'custom_providers:\n  - name: modal\n    base_url: https://mine.example/v1\n';
+  assert.equal(K.patchConfig(own, 'b', 't'), own);
+
+  assert.equal((await as(user, '/computer/provider-keys/modal', { method: 'DELETE' })).status, 200);
+  assert.ok(!(YAML.parse(fs.readFileSync(file, 'utf8')).custom_providers ?? []).some((p: any) => p.name === 'modal'));
 });

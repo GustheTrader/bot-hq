@@ -29,7 +29,7 @@ import { HQ_FREE } from './free-llm.js';
 import { cloudflareStatus, isCloudflareTest, testCloudflare } from './cloudflare-ai.js';
 import { allowDrawing } from './routes-avatars.js';
 import { sandboxUid } from './sandbox.js';
-import { KEY_PROVIDERS, KeyError, cleanKey, keyProvider, savedKeys } from './provider-keys.js';
+import { KEY_PROVIDERS, KeyError, MODAL, cleanKey, fetchModalModels, keyProvider, savedKeys, storeModalModels } from './provider-keys.js';
 import { setProviderKey } from './provider-apply.js';
 import { routerReport } from './model-router.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
@@ -567,7 +567,9 @@ configApi.put('/computer/provider-keys/:id', async (c) => {
   if (!keyProvider(id)) return c.json({ error: 'Unknown provider.' }, 404);
   const body = (await c.req.json<{ key?: unknown } | null>().catch(() => null)) ?? {};
   try {
-    const applied = setProviderKey(id, cleanKey(body.key));
+    const key = cleanKey(body.key);
+    if (id === MODAL) storeModalModels(await fetchModalModels(key));
+    const applied = setProviderKey(id, key);
     return c.json({ providers: keyList(), ...applied });
   } catch (e: any) {
     if (e instanceof KeyError) return c.json({ error: e.message }, 400);
