@@ -33,7 +33,12 @@ test('each bot gets its own home and config dirs', () => {
   assert.notEqual(a.HOME, b.HOME);
   assert.notEqual(a.CLAUDE_CONFIG_DIR, b.CLAUDE_CONFIG_DIR);
   assert.ok(a.HOME.startsWith(path.join(tmp, 'homes')));
-  for (const d of Object.values(a)) assert.ok(fs.statSync(d).isDirectory(), `${d} is not a directory`);
+  for (const d of Object.values(a)) {
+    const dir = d.endsWith('.json') ? path.dirname(d) : d;
+    assert.ok(fs.statSync(dir).isDirectory(), `${d} is not under a directory`);
+  }
+  assert.ok(a.OPENCODE_CONFIG.endsWith(`${path.sep}opencode${path.sep}opencode.json`));
+  assert.ok(a.DSH_HOME.endsWith(`${path.sep}dsh`));
 });
 
 test('credentials are symlinked in, not copied, and sessions stay private', () => {

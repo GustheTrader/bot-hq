@@ -30,8 +30,9 @@ import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engi
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
+import { DEFAULT_OLLAMA_MODEL, OLLAMA_PROVIDER, defaultHarnessModelFor } from './ollama-models.js';
 import { cancelSignIn, finishWithCode, isModelProvider, signOut, startSignIn, status as modelSignIns } from './user-models.js';
-import { accountKeyList, deepseekShown, isAccountKeyProvider, setAccountKey } from './account-keys.js';
+import { accountKeyList, deepseekShown, hasKey, isAccountKeyProvider, setAccountKey } from './account-keys.js';
 import { KeyError } from './provider-keys.js';
 import { orgo } from './orgo.js';
 import { catalog, COMPOSIO_OFF, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
@@ -84,6 +85,7 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   // Every bot of an account that does not own the computer runs on the free open-weight model with Code Mode on
   // (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
   if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
+  else db.prepare('UPDATE bots SET provider=?, model=? WHERE id=?').run(OLLAMA_PROVIDER, DEFAULT_OLLAMA_MODEL, id);
   if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;
@@ -389,7 +391,7 @@ function createFromTemplate(user: { id: string; actorId?: string }, body: any) {
   if (def && refused) {
     appendRow(bot.id, 'notice', { type: 'notice', tone: 'info', text: `This Bot runs on Hermes with your free open-weight model and Code Mode for now. ${refused} It works in GitHub with your own account.` });
   } else if (def && def.id !== 'hermes' && box.local && harnessInstalled(def)) {
-    db.prepare('UPDATE bots SET harness=?, harness_model=NULL, updated_at=? WHERE id=?').run(def.id, now(), bot.id);
+    db.prepare('UPDATE bots SET harness=?, harness_model=?, updated_at=? WHERE id=?').run(def.id, defaultHarnessModelFor(def.id, ownsComputer(userId) || hasKey(userId, 'ollama-cloud')), now(), bot.id);
   } else if (def && def.id !== 'hermes') {
     appendRow(bot.id, 'notice', { type: 'notice', tone: 'warn', text: `${def.name} is not installed on the computer, so this Bot runs on Hermes for now. Switch it in the Engine panel once ${def.name} is installed.` });
   }

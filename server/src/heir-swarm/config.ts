@@ -11,9 +11,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
 
 export const DEFAULT_OLLAMA_BASE_URL = 'https://ollama.com/v1';
-export const DEFAULT_HEIR_MODEL = 'deepseek-v4.1-flash';
+export const DEFAULT_HEIR_MODEL = 'deepseek-v4.1-flash:1214';
 /** Models present on this Ollama Cloud account. Pro is opt-in via HEIR_LLM_MODEL. */
-export const OLLAMA_DEEPSEEK_MODELS = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash:1017', 'deepseek-v4-pro:0813'] as const;
+export const OLLAMA_DEEPSEEK_MODELS = ['deepseek-v4.1-flash:1214', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash:1017', 'deepseek-v4-pro:0813'] as const;
 
 export const DEFAULT_INPUT = path.join(REPO_ROOT, 'server/fixtures/heir-swarm');
 export const DEFAULT_OUTPUT = path.join(REPO_ROOT, 'data/heir-swarm/proposals.sqlite');

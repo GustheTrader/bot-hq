@@ -119,7 +119,7 @@ test('defaults are Bot HQ dispatch and Ollama Cloud DeepSeek, and xAI is refused
   assert.equal(runtimeName({ HEIR_SWARM_RUNTIME: 'cloudroom' }), 'cloudroom');
   const cfg = loadLlmConfig({});
   assert.equal(cfg.baseUrl, 'https://ollama.com/v1');
-  assert.equal(cfg.model, 'deepseek-v4.1-flash');
+  assert.equal(cfg.model, 'deepseek-v4.1-flash:1214');
   assert.equal(cfg.apiKeyEnv, 'OLLAMA_API_KEY');
   assert.equal(loadLlmConfig({ HEIR_LLM_MODEL: 'deepseek-v4-pro:0813' }).model, 'deepseek-v4-pro:0813');
   assert.throws(() => loadLlmConfig({ OLLAMA_BASE_URL: 'https://api.x.ai/v1' }), /Ollama Cloud DeepSeek/);

@@ -13,7 +13,7 @@ import { cleanKey, decidedEnv, keyProvider, savedKeys } from './provider-keys.js
  */
 
 /** The providers an account may bring a key for: the ones the harnesses read from their environment. */
-export const ACCOUNT_KEY_PROVIDERS = ['anthropic', 'openai', 'gemini', 'xai', 'openrouter', 'deepseek'] as const;
+export const ACCOUNT_KEY_PROVIDERS = ['anthropic', 'openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'ollama-cloud'] as const;
 export type AccountKeyProvider = (typeof ACCOUNT_KEY_PROVIDERS)[number];
 export const isAccountKeyProvider = (v: unknown): v is AccountKeyProvider => ACCOUNT_KEY_PROVIDERS.includes(v as AccountKeyProvider);
 
@@ -21,11 +21,11 @@ const file = (userId: string) => path.join(accountDir(userId), 'models', 'keys.j
 
 /** The keys each harness reads: a harness process gets these providers' keys and no others. */
 export const HARNESS_PROVIDERS: Record<string, readonly AccountKeyProvider[]> = {
-  'claude-code': ['anthropic'],
-  codex: ['openai'],
+  'claude-code': ['anthropic', 'ollama-cloud'],
+  codex: ['openai', 'ollama-cloud'],
   pi: ACCOUNT_KEY_PROVIDERS,
   opencode: ACCOUNT_KEY_PROVIDERS,
-  deepseek: ['deepseek', 'openrouter'],
+  deepseek: ['deepseek', 'openrouter', 'ollama-cloud'],
   gemini: ['gemini'],
 };
 
@@ -83,11 +83,13 @@ const USES: Record<AccountKeyProvider, string> = {
   xai: 'Grok models on Pi and OpenCode.',
   openrouter: 'Many labs through one key, on Pi, OpenCode and the DeepSeek Harness.',
   deepseek: 'DeepSeek models on the DeepSeek Harness, Pi and OpenCode.',
+  'ollama-cloud': 'Ollama Cloud models, including DeepSeek V4.1 Flash, on every harness that can call Ollama.',
 };
 /** The same, where the DeepSeek Harness is turned off on this server. */
 const WITHOUT_DSH: Partial<Record<AccountKeyProvider, string>> = {
   openrouter: 'Many labs through one key, on Pi and OpenCode.',
   deepseek: 'DeepSeek models on Pi and OpenCode.',
+  'ollama-cloud': 'Ollama Cloud models on Pi, OpenCode, Codex, Claude Code and the DeepSeek Harness.',
 };
 
 /**
@@ -103,6 +105,8 @@ export function harnessKeyEnv(account: string | null, harness: string, subscribe
     const keys = accountKeys(account);
     for (const id of ids) { const k = keys[id as AccountKeyProvider]; if (k) for (const name of keyProvider(id)!.env) out[name] = k; }
   } else {
+    // The owner's Claude Code and Codex keep their subscription sign-ins. The Ollama key is added later, only
+    // when the turn is set to run on Ollama, so a ChatGPT or Claude turn is not billed to Ollama by surprise.
     if (harness === 'claude-code' || harness === 'codex') return {};
     const saved = savedKeys(), decided = decidedEnv();
     for (const id of ids) {
@@ -112,8 +116,8 @@ export function harnessKeyEnv(account: string | null, harness: string, subscribe
       }
     }
   }
-  if (harness === 'claude-code') { for (const [k] of Object.entries(out)) if (k !== 'ANTHROPIC_API_KEY' || subscribed.claude) delete out[k]; }
-  if (harness === 'codex') { for (const [k] of Object.entries(out)) if (k !== 'OPENAI_API_KEY' || subscribed.codex) delete out[k]; }
+  if (harness === 'claude-code') { for (const [k] of Object.entries(out)) if (k !== 'OLLAMA_API_KEY' && (k !== 'ANTHROPIC_API_KEY' || subscribed.claude)) delete out[k]; }
+  if (harness === 'codex') { for (const [k] of Object.entries(out)) if (k !== 'OLLAMA_API_KEY' && (k !== 'OPENAI_API_KEY' || subscribed.codex)) delete out[k]; }
   // Gemini CLI reads GEMINI_API_KEY, and warns or turns to Vertex AI with GOOGLE_API_KEY beside it; a Google sign-in comes first.
   if (harness === 'gemini') { for (const [k] of Object.entries(out)) if (k !== 'GEMINI_API_KEY' || subscribed.gemini) delete out[k]; }
   return out;
