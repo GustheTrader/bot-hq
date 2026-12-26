@@ -37,7 +37,7 @@ PG_BIN = os.environ.get('PG_BIN', '/opt/supabase/rootfs/db/nix/store/d43fya852vm
 PG_HOST = os.environ.get('PG_HOST', '127.0.0.1')
 PG_USER = os.environ.get('PG_USER', 'postgres')
 BOTHQ_DB = os.environ.get('BOTHQ_DB', '/home/workspace/Projects/bot-hq/data/grokbot.db')
-CRM_DB = os.environ.get('LOSTASSETS_CRM_DB', '/var/lib/lostassets/crm/crm.sqlite')
+CRM_DB = os.path.abspath(os.environ.get('LOSTASSETS_CRM_DB') or '/var/lib/lostassets/crm/crm.sqlite')
 STORAGE_DIR = os.environ.get('SUPABASE_STORAGE_DIR', '/opt/supabase/data/storage')
 WORK = os.environ.get('R2_WORK_DIR', '/var/tmp/r2-nightly')
 HOUR = int(os.environ.get('R2_NIGHTLY_HOUR', '9'))
@@ -118,6 +118,9 @@ def copy_crm(work):
         found = run(['sqlite3', copy, 'pragma integrity_check'], timeout=600).strip()
         if found != 'ok':
             raise RuntimeError(f'the copy is damaged: {found[:200]}')
+        # An emptied file is a valid, empty database, so also look for the CRM's own table.
+        if run(['sqlite3', copy, "select count(*) from sqlite_master where type = 'table' and name = 'leads'"]).strip() != '1':
+            raise RuntimeError(f'{CRM_DB} has no leads table')
         return None
     except Exception as e:
         for f in (copy, copy + '-wal', copy + '-shm', copy + '-journal'):
