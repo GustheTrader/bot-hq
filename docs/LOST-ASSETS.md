@@ -7,7 +7,7 @@ records. It runs as a service of its own on the same computer; Bot HQ serves it 
 ## Who can open it
 
 The records name people with their home addresses. Only the computer's owner, and accounts listed in
-`LOSTASSETS_ALLOWED_EMAILS`, see the page or get an answer from it. Bots have no tool for it. The CRM is told the name of
+`LOSTASSETS_ALLOWED_EMAILS`, see the page or get an answer from it. Bots have no tool for it; the one thing an agent can be given is a brief, by hand (see Letters and calls). The CRM is told the name of
 whoever is signed in, for its activity log.
 
 ## What it can do to the database
@@ -23,7 +23,7 @@ smallest balance. There is no search inside a name or by address: neither has an
 
 With `LOSTASSETS_CRM_DB` set on the service, the dashboard has a CRM: add records from the search, follow each lead on a
 board, and keep its contacts, tasks and notes. It is a small file of its own; the property database is never changed, and
-Bot HQ stores nothing about a lead. Everyone who may open Lost Assets shares it. Case files saved in a browser before the
+Bot HQ stores nothing about a lead, except a brief you give to an agent. Everyone who may open Lost Assets shares it. Case files saved in a browser before the
 CRM existed are still shown in that browser.
 
 ### Finding heirs and business contacts
@@ -44,6 +44,24 @@ who can claim. For a business it looks for whether it is still active, who took 
   the page says whether the source names the owner's city.
 - **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours. More
   may wait: the best leads go first and the rest go on by themselves the next day, until somebody presses "Stop waiting research".
+
+### Letters and calls
+
+In the Active Pipeline a lead's case study starts with a letter for each contact, what to say on the phone, and assignments.
+The letter and the call script are fixed wording filled in from the CRM. No model writes them, and nothing is sent or
+dialed: a person prints, mails, emails or calls, then records how it went.
+
+An assignment can go to one of your agents. "Give (agent) the brief" (`server/src/lostassets-agents.ts`) puts a brief in
+that agent's chat, once, and only when somebody presses it.
+
+- **In the brief:** the contact's name and relationship, the name on the property, its type, holder and total, and the rules to keep.
+- **Not in it:** phone number, email, addresses and property IDs, so the agent has nothing to reach the person with. It is
+  told to prepare only and not to look the person up.
+- **Where it ends up:** in that chat, and so with the agent's model provider, in Bot HQ's database and its backups, and
+  readable by anyone who can open the chat. Do not contact can't take it back out: clear the chat for that.
+
+Bots can't call people. Bot HQ has no phone line, and in the US a call with an AI voice needs the person's consent
+beforehand (FCC, February 2024).
 
 ### Getting better at it
 

@@ -58,6 +58,7 @@ import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
 import { proxyHomeservice } from './homeservice.js';
 import { lostassetsAccess, proxyLostassets } from './lostassets.js';
+import { lostassetsAgents, lostassetsHandOff } from './lostassets-agents.js';
 import { appHostFor, appHostForPath, handleAppHost, redirectToAppHost } from './app-hosts.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
 import { startMemoryRetry } from './memory-banks.js';
@@ -114,6 +115,8 @@ app.all('/homeservice/*', (c) => proxyHomeservice(c));
 app.all('/lostassets', (c) => c.redirect('/lostassets/'));
 app.all('/lostassets/*', (c) => proxyLostassets(c));
 app.get('/api/lostassets/access', lostassetsAccess);
+app.get('/api/lostassets/agents', lostassetsAgents);
+app.post('/api/lostassets/assignments/:id/hand-off', lostassetsHandOff);
 // Self-hosted voice: the LiveKit server's signaling, when it listens on loopback only (see livekit-proxy.ts).
 app.all('/livekit', (c) => proxyLivekit(c));
 app.all('/livekit/*', (c) => proxyLivekit(c));
