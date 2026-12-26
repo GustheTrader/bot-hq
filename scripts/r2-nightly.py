@@ -120,8 +120,9 @@ def copy_crm(work):
             raise RuntimeError(f'the copy is damaged: {found[:200]}')
         return None
     except Exception as e:
-        if os.path.exists(copy):
-            os.remove(copy)  # never upload a copy that failed its check
+        for f in (copy, copy + '-wal', copy + '-shm', copy + '-journal'):
+            if os.path.exists(f):
+                os.remove(f)  # never upload any part of a copy that failed its check
         return f'Lost Assets CRM not backed up: {e}'
 
 
