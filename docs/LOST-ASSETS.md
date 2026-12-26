@@ -28,8 +28,8 @@ CRM existed are still shown in that browser.
 
 ### Finding heirs and business contacts
 
-"Find heirs and contacts" on a lead (or on up to 25 at once) queues a job. Bot HQ (`server/src/lostassets-research.ts`)
-takes them one at a time, searches the public web with `FIRECRAWL_API_KEY`, reads up to four pages and asks the free model
+"Find heirs and contacts" on a lead, or "Move to CRM" on a selection of records, queues a job for each lead.
+Bot HQ (`server/src/lostassets-research.ts`) takes them one at a time, searches the public web with `FIRECRAWL_API_KEY`, reads up to four pages and asks the free model
 who can claim. For a business it looks for whether it is still active, who took it over, and a published contact.
 
 - **What is sent out:** the owner's name, city and state to the search service, and those with the holder and property type
@@ -42,7 +42,8 @@ who can claim. For a business it looks for whether it is still active, who took 
   another link leads there. A site that isn't on the list yet can still turn up. It contacts nobody and files nothing.
 - **A person decides.** Each finding waits to be confirmed or rejected, with a reason. A shared name is the usual mistake, so
   the page says whether the source names the owner's city.
-- **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours.
+- **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours. More
+  may wait: the best leads go first and the rest go on by themselves the next day, until somebody presses "Stop waiting research".
 
 ### Getting better at it
 
