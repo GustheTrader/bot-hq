@@ -8,7 +8,7 @@ import { readCapped } from './lib/read-capped.js';
  * Harness bots (Pi, Codex, Claude Code) get no web search of their own, so these are their way to the open web.
  */
 
-const API = 'https://api.firecrawl.dev/v1';
+const API = 'https://api.firecrawl.dev/v2'; // v1 was switched off on 2026-12-17
 const RECENT: Record<string, string> = { day: 'qdr:d', week: 'qdr:w', month: 'qdr:m', year: 'qdr:y' };
 const MAX_PAGE = 20_000;
 
@@ -89,17 +89,21 @@ export async function webSearch(a: { query: string; limit?: number; recent?: str
   const body: Record<string, unknown> = {
     query: site && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(site) ? `site:${site} ${q}` : q,
     limit: Math.min(Math.max(Math.round(Number(a.limit) || 8), 1), 20),
+    sources: ['web'], lane: 'instant', // the flat price; the other lane calls paid sources
   };
   const tbs = RECENT[String(a.recent ?? '').toLowerCase()];
   if (tbs) body.tbs = tbs;
   const data = await call('/search', body, 60_000);
   const hits: SearchHit[] = [];
-  for (const h of Array.isArray(data?.data) ? data.data : []) {
+  for (const h of Array.isArray(data?.data?.web) ? data.data.web : []) {
     const url = h?.url ? unwrapLink(String(h.url)) : null;
     if (url) hits.push({ title: String(h.title ?? ''), url, snippet: String(h.description ?? '').slice(0, 400) });
   }
   return hits;
 }
+
+/** Where the page really was, after redirects, when the reader says so. */
+const landedAt = (v: unknown, asked: URL) => { try { const u = new URL(String(v ?? '')); if (/^https?:$/.test(u.protocol)) return u.toString(); } catch { /* not given */ } return asked.toString(); };
 
 /** Read one page as text (markdown), cut to a size an agent can use. */
 export async function webRead(rawUrl: string): Promise<{ url: string; title: string; text: string; cut: boolean }> {
@@ -111,9 +115,9 @@ export async function webRead(rawUrl: string): Promise<{ url: string; title: str
   let why: Error | null = null;
   if (webSearchEnabled() || !cloudflareReady()) {
     try {
-      const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true }, 90_000);
+      const data = await call('/scrape', { url: u.toString(), formats: ['markdown'], onlyMainContent: true, maxAge: 0, storeInCache: false }, 90_000);
       const md = String(data?.data?.markdown ?? '');
-      if (md.trim() || !cloudflareReady()) return { url: u.toString(), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
+      if (md.trim() || !cloudflareReady()) return { url: landedAt(data?.data?.metadata?.url, u), title: String(data?.data?.metadata?.title ?? ''), text: md.slice(0, MAX_PAGE), cut: md.length > MAX_PAGE };
       why = new Error('The page had no readable text.');
     } catch (e) {
       why = e instanceof WebError && e.status === 403

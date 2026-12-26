@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { rsiApi, type ActiveProfile, type RsiDetail, type RsiExperiment } from '../lib/researchApi';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { rsiApi, type ActiveProfile, type RsiDetail, type RsiExperiment, type RsiSuite } from '../lib/researchApi';
 import { relativeShort } from '../lib/time';
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const STATUS: Record<RsiExperiment['status'], string> = { queued: 'Queued', running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
+
+const SUITES: Record<RsiSuite, { label: string; lead: (since: string) => string }> = {
+  research: { label: 'Research reports', lead: (since) => `Research reports are written with this system prompt${since}.` },
+  heirs: { label: 'Finding heirs (Lost Assets)', lead: (since) => `The Lost Assets CRM looks for owners’ heirs with this system prompt${since}. It is tested on invented families, never on real leads.` },
+};
 
 /**
  * Research Lab, level 4: self-improvement of the research profile (after QuantaCore's RSI lab). Experiments score
@@ -11,6 +16,8 @@ const STATUS: Record<RsiExperiment['status'], string> = { queued: 'Queued', runn
  * the result and promotes it; research runs write with the promoted profile from then on.
  */
 export function RsiPanel({ onError }: { onError: (m: string | null) => void }) {
+  const [suite, setSuite] = useState<RsiSuite>('research');
+  const [suites, setSuites] = useState<RsiSuite[]>(['research']);
   const [active, setActive] = useState<ActiveProfile | null>(null);
   const [list, setList] = useState<RsiExperiment[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -19,9 +26,11 @@ export function RsiPanel({ onError }: { onError: (m: string | null) => void }) {
   const [trials, setTrials] = useState(2);
   const [busy, setBusy] = useState(false);
 
+  const wanted = useRef(suite);
+  wanted.current = suite;
   const load = useCallback(async () => {
-    try { const [p, l] = await Promise.all([rsiApi.profile(), rsiApi.list()]); setActive(p); setList(l.experiments); } catch (e) { onError((e as Error).message); }
-  }, [onError]);
+    try { const [p, l] = await Promise.all([rsiApi.profile(suite), rsiApi.list()]); if (wanted.current !== suite) return; setActive(p); setList(l.experiments); setSuites(l.suites); } catch (e) { onError((e as Error).message); }
+  }, [onError, suite]);
   useEffect(() => { void load(); }, [load]);
   const going = list.some((e) => e.status === 'queued' || e.status === 'running');
   useEffect(() => {
@@ -43,28 +52,34 @@ export function RsiPanel({ onError }: { onError: (m: string | null) => void }) {
     try { await f(); await load(); if (openId) setDetail(await rsiApi.get(openId)); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
   };
 
+  const shown = list.filter((x) => x.suite === suite);
   const r = detail?.result;
   const e = detail?.experiment;
   return (
     <section className="rsi">
       <div className="section-label">Self-improvement (RSI)</div>
       <div className="panel-card rsi__card">
+        {suites.length > 1 && (
+          <div className="research-new__row">
+            <label>Improve <select value={suite} onChange={(ev) => { setActive(null); setOpenId(null); setSuite(ev.target.value as RsiSuite); }}>{suites.map((s) => <option key={s} value={s}>{SUITES[s].label}</option>)}</select></label>
+          </div>
+        )}
         <p className="rsi__lead">
-          Research reports are written with this system prompt{active?.id ? `, promoted ${relativeShort(active.since!)} ago` : ' (the base profile)'}.
+          {SUITES[suite].lead(active?.id ? `, promoted ${relativeShort(active.since!)} ago` : ' (the base profile)')}
           An experiment tries better ones on a frozen task suite and keeps only real gains; you decide whether to promote the winner.
         </p>
         {active && <blockquote className="rsi__prompt">{active.profile.systemPrompt}</blockquote>}
         <div className="research-new__row">
           <label>Rounds <select value={rounds} onChange={(ev) => setRounds(Number(ev.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
           <label title="Trials per task, to measure noise">Trials <select value={trials} onChange={(ev) => setTrials(Number(ev.target.value))}>{[2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-          <button type="button" className="btn btn--primary" disabled={busy || going} onClick={() => void run(async () => { const { experiment } = await rsiApi.start({ rounds, trials }); setOpenId(experiment.id); })}>Start experiment</button>
-          {active?.id && <button type="button" className="btn" disabled={busy} onClick={() => void run(() => rsiApi.revert())}>Back to the base profile</button>}
+          <button type="button" className="btn btn--primary" disabled={busy || going} onClick={() => void run(async () => { const { experiment } = await rsiApi.start({ rounds, trials, suite }); setOpenId(experiment.id); })}>Start experiment</button>
+          {active?.id && <button type="button" className="btn" disabled={busy} onClick={() => void run(() => rsiApi.revert(suite))}>Back to the base profile</button>}
         </div>
       </div>
 
-      {list.length > 0 && (
+      {shown.length > 0 && (
         <ul className="research-runs">
-          {list.map((x) => (
+          {shown.map((x) => (
             <li key={x.id}>
               <button type="button" className={`research-runs__item${openId === x.id ? ' is-open' : ''}`} onClick={() => setOpenId(openId === x.id ? null : x.id)} aria-expanded={openId === x.id}>
                 <span className="research-runs__q">Experiment · {x.rounds} round{x.rounds === 1 ? '' : 's'} × {x.trials} trials{x.promoted_at ? ' · promoted' : ''}</span>

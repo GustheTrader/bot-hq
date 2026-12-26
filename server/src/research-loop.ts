@@ -68,6 +68,7 @@ ${(r.limitations ?? []).map((l: string) => `- ${l}`).join('\n')}
 }
 
 export async function onProfilePromoted(info: PromoteInfo) {
+  if (info.suite !== 'research') return; // the heirs prompt is used by the CRM's runner, not by a bot
   const bot = botFor(info.userId, info.botId);
   if (!bot) return;
   const date = new Date().toISOString().slice(0, 10);

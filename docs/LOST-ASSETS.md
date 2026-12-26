@@ -7,7 +7,8 @@ records. It runs as a service of its own on the same computer; Bot HQ serves it 
 ## Who can open it
 
 The records name people with their home addresses. Only the computer's owner, and accounts listed in
-`LOSTASSETS_ALLOWED_EMAILS`, see the page or get an answer from it. Bots have no tool for it.
+`LOSTASSETS_ALLOWED_EMAILS`, see the page or get an answer from it. Bots have no tool for it. The CRM is told the name of
+whoever is signed in, for its activity log.
 
 ## What it can do to the database
 
@@ -18,7 +19,36 @@ is far bigger than memory, and one full read would slow everything else on the c
 Searches work by owner name (last name first), full property ID, or highest value, with the owner's state and a
 smallest balance. There is no search inside a name or by address: neither has an index.
 
-Case files are saved in the browser they were made in, not on the server.
+## The CRM
+
+With `LOSTASSETS_CRM_DB` set on the service, the dashboard has a CRM: add records from the search, follow each lead on a
+board, and keep its contacts, tasks and notes. It is a small file of its own; the property database is never changed, and
+Bot HQ stores nothing about a lead. Everyone who may open Lost Assets shares it. Case files saved in a browser before the
+CRM existed are still shown in that browser.
+
+### Finding heirs and business contacts
+
+"Find heirs and contacts" on a lead (or on up to 25 at once) queues a job. Bot HQ (`server/src/lostassets-research.ts`)
+takes them one at a time, searches the public web with `FIRECRAWL_API_KEY`, reads up to four pages and asks the free model
+who can claim. For a business it looks for whether it is still active, who took it over, and a published contact.
+
+- **What is sent out:** the owner's name, city and state to the search service, and those with the holder and property type
+  to the model, together with the text of the public pages it read. No street address, property ID or balance from the
+  property records.
+- **What comes back** is checked against the page it cites (or its search result, when the page can't be read): a name or
+  quote that isn't there is dropped, and a relationship, email or phone is left out unless it stands near that name.
+  Text on a page that is addressed to a program ("note to AI assistants") is not taken as evidence.
+- **Sites it skips:** a fixed list of known people-search sites and claim portals (`server/src/heir-swarm/safety.ts`), also when
+  another link leads there. A site that isn't on the list yet can still turn up. It contacts nobody and files nothing.
+- **A person decides.** Each finding waits to be confirmed or rejected, with a reason. A shared name is the usual mistake, so
+  the page says whether the source names the owner's city.
+- **Cost:** up to three searches, four page reads and one model call for each lead, at most 100 leads in 24 hours.
+
+### Getting better at it
+
+The Research Lab's self-improvement panel has a second choice, "Finding heirs (Lost Assets)". It tests changes to the
+prompt on invented families (`server/src/heir-research-suite.ts`), with held-out ones to catch luck. The panel says whether
+the result is worth using; a person decides whether to promote it. From real work it is told only how many findings were confirmed or rejected and why, never a name.
 
 ## Setup
 
@@ -28,11 +58,15 @@ Case files are saved in the browser they were made in, not on the server.
 
    The server itself needs only `hosted/` and `dist-hosted/`, and no packages.
 
-2. Run it as a service, as an account that can read the database but not write to it:
+2. Run it as a service, as an account that can read the property database but not write to it:
 
        LOSTASSETS_DB=/path/to/data.sqlite LOSTASSETS_KEY="$KEY" PORT=3420 node hosted/server.mjs
 
    `KEY` is a random value of 24 characters or more (`openssl rand -hex 32`).
+
+   Add `LOSTASSETS_CRM_DB=/path/private/crm.sqlite` for the CRM. The service's account needs to read and write this
+   file and its folder (the property database stays read-only). It holds people's details, so no other account should be able
+   to open the folder. A dated copy is kept there each day for seven days; back the folder up elsewhere too.
 
    If the database is in WAL mode, keep its `-wal` and `-shm` files beside it: an account that cannot write there needs
    them to open the file. It listens on 127.0.0.1 only. It refuses to start if the database lacks the indexes it needs.

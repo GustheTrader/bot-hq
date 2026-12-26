@@ -56,7 +56,7 @@ test('signed out, and signed in without permission: nothing reaches the app', as
 
 test('the owner and allowed accounts get in; the key is added, Bot HQ’s cookie is not', async () => {
   for (const cookie of [owner, helper]) {
-    const r = await app.request('/lostassets/api/records', { method: 'POST', body: '{"by":"value"}', headers: { cookie, 'x-lostassets-key': 'forged', authorization: 'x' } });
+    const r = await app.request('/lostassets/api/records', { method: 'POST', body: '{"by":"value"}', headers: { cookie, 'x-lostassets-key': 'forged', 'x-lostassets-role': 'runner', 'X-LostAssets-User': 'Somebody%20Else', authorization: 'x' } });
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('set-cookie'), null);
     assert.equal(r.headers.get('cache-control'), 'no-store');
@@ -64,6 +64,8 @@ test('the owner and allowed accounts get in; the key is added, Bot HQ’s cookie
     const got = seen.at(-1)!;
     assert.deepEqual([got.path, got.method, got.body], ['/api/records', 'POST', '{"by":"value"}']);
     assert.equal(got.headers['x-lostassets-key'], 'the-app-key');
+    assert.equal(got.headers['x-lostassets-role'], undefined, 'a browser can’t pose as the research runner');
+    assert.equal(got.headers['x-lostassets-user'], cookie === owner ? 'u-owner' : 'u-helper');
     assert.equal(got.headers.cookie, undefined);
     assert.equal(got.headers.authorization, undefined);
   }
