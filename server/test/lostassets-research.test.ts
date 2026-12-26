@@ -113,7 +113,7 @@ test('the runner: no pages means no model call; a failure is handed back to try 
 /** The ideal answer to a task, for checking the tasks themselves. */
 const ideal = (t: (typeof HEIR_EVOLVE)[number]) => JSON.stringify({ ownerStatus: t.expected.status, statusSource: 'S1', people: t.expected.people.map((x) => {
   const id = x.source.split('|')[0]!, text = t.sources.find((s) => s.id === id)!.text, first = x.name.split(' ')[0]!;
-  const role = ['daughter', 'son', 'wife', 'brother', 'sister', 'niece', 'executor', 'personal representative'].find((r) => x.role.test(r));
+  const role = ['daughter', 'son', 'wife', 'brother', 'sister', 'niece', 'executor', 'personal representative', 'granddaughter'].find((r) => x.role.test(r));
   return { name: x.name, relationship: role, source: id, excerpt: text.split(/(?<=[.])\s/).find((s) => s.includes(first)) };
 }) });
 
