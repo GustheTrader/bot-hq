@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Toolkit } from '@shared/types';
+import { fileKind, fileSize, isPicture, MAX_FILE_BYTES, MAX_FILES, pastedFiles, pickFiles, withFiles } from '../src/lib/attachments';
 import { applyMention, loadMentionApps, matchApps, mentionable, mentionToken } from '../src/lib/appMentions';
 import { escClosesDetails, isImeKey, isQuoteShortcut } from '../src/lib/keys';
 import { addQuote, buttonSpot, cleanQuote, MAX_QUOTE, MAX_QUOTES, withQuotes } from '../src/lib/quotes';
@@ -93,4 +94,33 @@ test('keys: input methods keep theirs, Ctrl or Cmd L quotes, Esc closes the side
   assert.equal(escClosesDetails(key('Escape'), false), true);
   assert.equal(escClosesDetails(key('Escape'), true), false);
   for (const more of [{ isComposing: true }, { repeat: true }, { defaultPrevented: true }]) assert.equal(escClosesDetails(key('Escape', more), false), false);
+});
+
+test('files: only as many as fit, none over the limit, and it says why', () => {
+  const file = (name: string, size = 1) => ({ name, size });
+  const many = Array.from({ length: MAX_FILES + 2 }, (_, i) => file(`${i}.png`));
+  assert.deepEqual(pickFiles([file('a.png')], 0), { take: [file('a.png')], note: null });
+  assert.equal(pickFiles(many, 0).take.length, MAX_FILES);
+  assert.match(pickFiles(many, MAX_FILES - 1).note!, /up to 10 files/);
+  assert.equal(pickFiles(many, MAX_FILES).take.length, 0);
+  const r = pickFiles([file('film.mov', MAX_FILE_BYTES + 1), file('ok.pdf', MAX_FILE_BYTES)], 0);
+  assert.deepEqual([r.take.map((f) => f.name), r.note], [['ok.pdf'], 'film.mov is over 25 MB.']);
+});
+
+test('pasting: a copied picture is a file, copied text or table cells stay text', () => {
+  const clip = (text: string) => ({ files: ['shot.png'], getData: (t: string) => (t === 'text/plain' ? text : '') });
+  assert.deepEqual(pastedFiles(clip('')), ['shot.png']);
+  assert.deepEqual(pastedFiles(clip('A1\tB1')), []);
+});
+
+test('the message says where the files are, after what was typed', () => {
+  assert.equal(withFiles(' hello ', []), 'hello');
+  assert.equal(withFiles('', ['uploads/a.png']), 'I uploaded a file to your Library: uploads/a.png');
+  assert.equal(withFiles('Look', ['uploads/a.png', 'uploads/b.pdf']), 'Look\n\nI uploaded files to your Library:\n- uploads/a.png\n- uploads/b.pdf');
+});
+
+test('files are named by their ending and size', () => {
+  assert.deepEqual(['plan.pdf', 'a.b.docx', 'Makefile', 'x.'].map(fileKind), ['PDF', 'DOCX', 'FILE', 'FILE']);
+  assert.deepEqual([fileSize(10), fileSize(2048), fileSize(1.5 * 1024 * 1024)], ['1 KB', '2 KB', '1.5 MB']);
+  assert.deepEqual(['image/png', 'image/heic', 'application/pdf'].map(isPicture), [true, false, false]);
 });
