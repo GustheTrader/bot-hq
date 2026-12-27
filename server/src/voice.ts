@@ -76,7 +76,8 @@ const engineReady = (e: VoiceEngine): boolean =>
 const listEngines = (): VoiceEngineOption[] =>
   (Object.keys(VOICE_ENGINES) as VoiceEngine[]).map((id) => ({ id, name: VOICE_ENGINES[id], ready: engineReady(id) }));
 
-/** Providers to try, in order: the bot's own engine if it has one, else a pinned VOICE_PROVIDER, else self-hosted, xAI, OpenAI. */
+/** Providers to try, in order: the bot's own engine if it has one, else a pinned VOICE_PROVIDER, else self-hosted, xAI, OpenAI.
+ *  VOICE_PROVIDER=xai-first puts xAI before the self-hosted voice for calls only: dictation and previews stay free. */
 function voiceProviders(part?: LocalPart, engine: VoiceEngine = 'auto'): VoiceProvider[] {
   const pinned = env.voiceProvider;
   const local = part ? localReady(part) : anyLocal();
@@ -87,7 +88,8 @@ function voiceProviders(part?: LocalPart, engine: VoiceEngine = 'auto'): VoicePr
   if (pinned === 'xai') return env.xaiKey ? ['xai'] : [];
   // XAI_API_KEY may be missing only with DATA_DIR set; then OpenAI is the only voice.
   const xai: VoiceProvider[] = env.xaiKey ? ['xai'] : [];
-  return [...(local ? ['local' as const] : []), ...xai, ...(env.openaiKey ? ['openai' as const] : [])];
+  const own: VoiceProvider[] = local ? ['local'] : [];
+  return [...(pinned === 'xai-first' && part === 'call' ? [...xai, ...own] : [...own, ...xai]), ...(env.openaiKey ? ['openai' as const] : [])];
 }
 
 /** Only credential/quota/rate-limit errors are worth retrying elsewhere; a 400 means our request is wrong. */
@@ -585,6 +587,7 @@ voiceApi.post('/session', async (c) => {
     );
   }
   const { provider, secret, voice } = minted;
+  const order = voiceProviders('call', s.engine);
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
   if (failed) {
@@ -616,7 +619,7 @@ voiceApi.post('/session', async (c) => {
     room: minted.room,
     // Self-hosted: where the sound goes when the browser can't reach LiveKit itself, and whether another voice can take over.
     audioUrl: provider === 'local' && bridgeTarget() ? audioUrl() : undefined,
-    backup: provider === 'local' && s.engine === 'auto' && voiceProviders('call').some((p) => p !== 'local'),
+    backup: provider === 'local' && s.engine === 'auto' && order.indexOf('local') < order.length - 1, // those before it already failed
   });
 });
 

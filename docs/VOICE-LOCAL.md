@@ -27,7 +27,7 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 | `LOCAL_STT_URL` | dictation | `http://127.0.0.1:8000/v1` (Speaches or another faster-whisper server) |
 | `LOCAL_STT_MODEL` | | `small` (default; see the CPU numbers below) |
 | `LOCAL_TTS_KEY`, `LOCAL_STT_KEY` | | only if a speech server sits behind a key |
-| `VOICE_PROVIDER` | | `local` to use only the self-hosted stack; `auto` (default) tries it first when set up, then xAI, then OpenAI |
+| `VOICE_PROVIDER` | | `local` to use only the self-hosted stack; `auto` (default) tries it first when set up, then xAI, then OpenAI; `xai-first` puts xAI (paid) before it for calls only, so dictation and voice previews stay on this stack; `xai` or `openai` uses only that one, for all three |
 
 Each bot can also be put on one engine (its panel → Voice chat → Engine): **Automatic** follows `VOICE_PROVIDER`, **Grok voice** uses only xAI (paid from the xAI API account, not a SuperGrok plan), and **Ollama voice** uses only this stack for listening and speaking. Its answers come from Bot HQ's free model: Ollama Cloud first, then that model's configured backups (or the worker's own `LLM_URL`, if set).
 
@@ -46,7 +46,7 @@ A Zo has no spare public port, so LiveKit listens on loopback and Bot HQ carries
 | Voice worker | same folder | `bothq-voice-worker` |
 | Voice bridge | same folder (`start.sh bridge`), `127.0.0.1:8898` | `bothq-voice-bridge` |
 
-Their settings are in `/etc/bothq-voice/env` (root only). To turn it on for production, add to Bot HQ's `.env`: `LIVEKIT_URL=wss://hq.5thdimentionagents.dev/livekit`, `LIVEKIT_PROXY_TARGET=http://127.0.0.1:7880`, `VOICE_BRIDGE_TARGET=http://127.0.0.1:8898`, the key pair, `LOCAL_TTS_URL` and `LOCAL_STT_URL` (`http://127.0.0.1:8890/v1`), and point the worker's `BOTHQ_URL` at `http://127.0.0.1:8797`. With LiveKit set, calls go self-hosted first (`VOICE_PROVIDER=xai` keeps xAI meanwhile).
+Their settings are in `/etc/bothq-voice/env` (root only). To turn it on for production, add to Bot HQ's `.env`: `LIVEKIT_URL=wss://hq.5thdimentionagents.dev/livekit`, `LIVEKIT_PROXY_TARGET=http://127.0.0.1:7880`, `VOICE_BRIDGE_TARGET=http://127.0.0.1:8898`, the key pair, `LOCAL_TTS_URL` and `LOCAL_STT_URL` (`http://127.0.0.1:8890/v1`), and point the worker's `BOTHQ_URL` at `http://127.0.0.1:8797`. With LiveKit set, calls go self-hosted first (`VOICE_PROVIDER=xai-first` puts xAI first for calls).
 
 Chromium on a Zo can't make WebRTC calls (the sandbox has no netlink, so it finds no network interface), so `tests/voice-call.mjs` must run from outside the Zo.
 

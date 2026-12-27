@@ -317,3 +317,29 @@ test('the greeting reaches the model as a user message: Ollama answers instructi
   assert.deepEqual(JSON.parse(seen.body!).messages, [sys, { ...greet, role: 'user' }]);
   for (const messages of [[sys], [sys, hi], [sys, hi, greet], [sys, { role: 'assistant', content: 'Hi' }]]) assert.deepEqual(withUserTurn({ messages }).messages, messages);
 });
+
+test('VOICE_PROVIDER=xai-first: calls go to xAI, then self-hosted; dictation stays self-hosted', async () => {
+  const { env } = await import('../src/env.js');
+  const realFetch = globalThis.fetch, before = env.voiceProvider;
+  let xaiStatus = 200;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (!String(url).startsWith('https://api.x.ai/')) return realFetch(url, init);
+    asked.push(String(url));
+    return xaiStatus === 200 ? Response.json({ value: 'secret', expires_at: 1 }) : new Response('{"error":"out of credit"}', { status: xaiStatus });
+  }) as typeof fetch;
+  (env as any).voiceProvider = 'xai-first';
+  const start = async () => await (await json('/voice/session', { botId: 'bot-local' })).json() as any;
+  try {
+    assert.deepEqual([(await start()).provider, asked.length], ['xai', 1]);
+    xaiStatus = 403;
+    const s = await start();
+    assert.deepEqual([s.provider, s.backup], ['local', false], 'xAI refused: the free voice, with nothing left to move to');
+    asked.length = 0;
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.alloc(4096)], { type: 'audio/webm' }), 'd.webm');
+    assert.equal((await (await app.request('/voice/stt', { method: 'POST', body: form })).json() as any).text, 'hello from whisper');
+    assert.equal((await json('/voice/preview', { botId: 'bot-local', codec: 'pcm' })).status, 200);
+    assert.deepEqual(asked, [], 'dictation and previews never reach xAI');
+  } finally { globalThis.fetch = realFetch; (env as any).voiceProvider = before; }
+});
