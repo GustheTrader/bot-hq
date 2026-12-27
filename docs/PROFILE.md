@@ -165,7 +165,7 @@ Local mode, where Bot HQ starts Redis itself:
 | Key | Meaning |
 | --- | --- |
 | `name` | Lowercase id: a letter, then up to 31 of `a-z0-9_-` (so at most 32 characters, never a leading digit, `-` or `_`). Unique. Its log is `$DATA_DIR/services/<name>.log`. |
-| `label` | Shown in HQ activity. Default: the name. |
+| `label` | Shown in GnoesisWork → All work. Default: the name. |
 | `cmd`, `args`, `cwd` | What to run. Without `cmd` the service is **watched only** (something else runs it, e.g. Redis in its own compose container). |
 | `env` | The child's environment. It starts from `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `NODE_ENV`, `TMPDIR`, `SHELL` only, so none of Bot HQ's own secrets reach it; `"inheritEnv": true` passes Bot HQ's whole environment instead. |
 | `envFiles` | dotenv files read at every start (keys for the child, kept out of `config.json`); `env` wins over them. |
@@ -201,7 +201,7 @@ What the supervisor does:
 
 Where to see it:
 
-- **HQ activity**, section **Services** (the computer's owner only): each service up / starting / unhealthy /
+- **GnoesisWork → All work**, section **Services** (the computer's owner only): each service up / starting / unhealthy /
   restarting / down, uptime, restarts and the reason for the last one, a Restart button for the ones Bot HQ runs,
   and the latest restarts and failures. It updates on the server's `services` event.
 - `GET /api/services`: the same as JSON, owner only (403 for anyone else, including team members in the owner's

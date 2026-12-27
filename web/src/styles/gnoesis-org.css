@@ -1,9 +1,8 @@
 /* GnoesisWork: the board (kb-), the org chart (org-) and the four pillars (pil-). */
 
 .gw-page--wide { max-width: 1320px; }
-/* The board inside HQ activity: wider than the lists above it. */
-.hq-board { max-width: 1320px; margin: 0 auto; padding: 4px 20px 40px; }
-.hq-board > .section-label { margin-bottom: 8px; }
+/* The board: all there is on HQ activity. */
+.hq-board { max-width: 1320px; margin: 0 auto; padding: 20px 20px 40px; }
 
 /* ---------- Board (kanban) ---------- */
 .kb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }

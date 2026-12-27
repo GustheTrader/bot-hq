@@ -4,7 +4,7 @@ import { elapsed } from './time';
 
 /**
  * The services Bot HQ supervises (server/src/supervisor.ts, GET /api/services): Build-flow, Home Service, Code Mode
- * and Redis when the server runs them as its children. The computer's owner sees them in HQ activity. The types are
+ * and Redis when the server runs them as its children. The computer's owner sees them in GnoesisWork → All work. The types are
  * the server's own (server/src/types.ts), so the two sides cannot drift.
  */
 

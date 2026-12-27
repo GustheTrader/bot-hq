@@ -12,6 +12,8 @@ import { LaunchPage } from '../work/LaunchPage';
 import { NeedsAttention } from '../work/NeedsAttention';
 import { ProjectsPanel } from '../work/ProjectsPanel';
 import { useAttention } from '../work/attention';
+import { ServicesPanel } from '../ServicesPanel';
+import { BoardRoutines } from './BoardRoutines';
 import { WorktreesPanel } from './WorktreesPanel';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { GitHubPanel } from './GitHubPanel';
@@ -202,7 +204,7 @@ export function GnoesisWork() {
           <div className="gw-scroll">
             <div className={`gw-page${tab === 'org' || tab === 'performance' || tab === 'training' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
               {TITLES[tab] && <h1 className="gw-title">{TITLES[tab]}</h1>}
-              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <AllWork /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'training' ? <TrainingPage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
+              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <><AllWork /><BoardRoutines /><ServicesPanel /></> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'training' ? <TrainingPage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
             </div>
           </div>
         )}

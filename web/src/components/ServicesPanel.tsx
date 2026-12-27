@@ -4,7 +4,7 @@ import { serviceLine, servicesApi, servicesSummary, serviceTone, STATE_LABEL, vi
 import { relativeShort } from '../lib/time';
 
 /**
- * HQ activity's Services section: the apps this server runs or watches (Build-flow, Home Service, Code Mode, Redis),
+ * The Services section in GnoesisWork → All work: the apps this server runs or watches (Build-flow, Home Service, Code Mode, Redis),
  * for the computer's owner. Hidden for everyone else and when nothing is supervised (the Zo server today).
  */
 export function ServicesPanel() {

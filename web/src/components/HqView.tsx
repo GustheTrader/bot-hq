@@ -1,15 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Bot, LiveState } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { activityStatus, isWaitingForYou } from '../lib/phrases';
-import { relativeShort } from '../lib/time';
 import { displayName, useStore } from '../store';
 import { useConfigUI } from '../configStore';
 import { api } from '../lib/api';
 import { LiveSignal } from './LiveSignal';
 import { ProjectBoard } from './gnoesis/ProjectBoard';
-import { BoardRoutines } from './gnoesis/BoardRoutines';
-import { ServicesPanel } from './ServicesPanel';
 
 export type Tier = 'needs' | 'working' | 'idle';
 
@@ -94,28 +91,14 @@ export function ActiveCard({ bot, live, tier }: { bot: Bot; live: LiveState; tie
 }
 
 /**
- * HQ activity board: every bot at a glance. Bots that need the person come first, then bots that are
- * working (with their live reasoning line and timer), then a quiet list of the idle ones. Click a card to
- * open that bot's chat. For the computer's owner, the supervised services follow. The project board (kanban) sits below.
+ * HQ activity: just the project board (kanban). What each bot is doing is in GnoesisWork (New and Needs attention),
+ * so all that stays here of that is a count of the bots waiting on the person, which opens Needs attention.
  */
 export function HqView() {
-  const bots = useStore((s) => s.bots);
-  const live = useStore((s) => s.live);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const real = bots.filter((b) => b.kind !== 'team');
-  const rank = (b: Bot) => tierOf(live[b.id]);
-  const needs = real.filter((b) => rank(b) === 'needs').sort((a, b) => (live[a.id]?.awaiting?.since ?? 0) - (live[b.id]?.awaiting?.since ?? 0));
-  const working = real.filter((b) => rank(b) === 'working').sort((a, b) => (live[a.id]?.startedAt ?? now) - (live[b.id]?.startedAt ?? now));
-  const idle = real.filter((b) => rank(b) === 'idle').sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-
-  const open = (id: string) => {
-    useStore.getState().selectBot(id);
-    useConfigUI.getState().openChat();
+  const { needs } = useActiveBotCount();
+  const showNeeds = () => {
+    useConfigUI.getState().setWorkTab('attention');
+    useConfigUI.getState().setView('tasks');
   };
 
   return (
@@ -123,54 +106,15 @@ export function HqView() {
       <header className="tasks-view__header">
         <h1 className="tasks-view__title">HQ activity</h1>
         <span className="hq-view__summary" aria-live="polite">
-          {needs.length > 0 && <span className="hq-view__pill is-needs">{needs.length} need{needs.length === 1 ? 's' : ''} you</span>}
-          {working.length > 0 && <span className="hq-view__pill is-working">{working.length} working</span>}
-          {needs.length === 0 && working.length === 0 && <span className="hq-view__pill">All quiet</span>}
+          {needs > 0 && (
+            <button type="button" className="hq-view__pill is-needs" onClick={showNeeds} title="See what is waiting on you">
+              {needs} need{needs === 1 ? 's' : ''} you
+            </button>
+          )}
         </span>
       </header>
       <div className="tasks-view__scroll">
-        <div className="tasks-view__inner">
-          {needs.length > 0 && (
-            <section className="hq-section">
-              <div className="section-label">Needs you</div>
-              <div className="hq-grid">{needs.map((b) => <ActiveCard key={b.id} bot={b} live={live[b.id]} tier="needs" />)}</div>
-            </section>
-          )}
-          {working.length > 0 && (
-            <section className="hq-section">
-              <div className="section-label">Working now</div>
-              <div className="hq-grid">{working.map((b) => <ActiveCard key={b.id} bot={b} live={live[b.id]} tier="working" />)}</div>
-            </section>
-          )}
-          {needs.length === 0 && working.length === 0 && (
-            <div className="tasks-empty">
-              <h2 className="tasks-empty__title">No bot is working right now</h2>
-              <p className="tasks-empty__sub">When a bot starts a job you will see it here with what it is thinking, how long it has been at it, and any question it needs you to answer.</p>
-            </div>
-          )}
-          {idle.length > 0 && (
-            <section className="hq-section">
-              <div className="section-label">Idle</div>
-              <div className="hq-idle">
-                {idle.map((b) => (
-                  <button key={b.id} type="button" className="hq-idle__row" onClick={() => open(b.id)}>
-                    <BotAvatarFor bot={b} size={24} />
-                    <span className="hq-idle__name">{displayName(b)}</span>
-                    <span className="hq-idle__when">{b.lastActivityAt ? `Active ${relativeShort(b.lastActivityAt)}` : 'No activity yet'}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-          {/* The apps this server runs or watches: owner only, and only when SERVICES is set. */}
-          <ServicesPanel />
-        </div>
-        {/* The project board, under the bots: what they are doing now, then the work queued, in progress and waiting for review. */}
-        <section className="hq-board" aria-label="Project board">
-          <div className="section-label">Project board</div>
-          <ProjectBoard />
-          <BoardRoutines />
-        </section>
+        <section className="hq-board" aria-label="Project board"><ProjectBoard /></section>
       </div>
     </main>
   );
