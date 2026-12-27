@@ -12,12 +12,21 @@ import { appForHost } from './code-apps.js';
  *   LIVEKIT_PROXY_TARGET=http://127.0.0.1:7880   (unset = no proxy)
  *
  * LiveKit checks each room token itself, so these routes need no Bot HQ session.
+ *
+ * Where that UDP port can't be reached either (a Zo), the call's sound comes through here too, at /voice-audio: a
+ * WebSocket to the voice bridge (agents/voice-worker/bridge.py), which joins the room for the browser.
+ *
+ *   VOICE_BRIDGE_TARGET=http://127.0.0.1:8898   (unset = the browser joins the room itself, over WebRTC)
  */
 export const PREFIX = '/livekit';
+export const AUDIO_PREFIX = '/voice-audio';
 
 /** The configured target. Only a plain loopback http address: this never proxies anywhere else. */
-export function livekitTarget(): URL | null {
-  const raw = (process.env.LIVEKIT_PROXY_TARGET ?? '').trim();
+export const livekitTarget = () => loopback(process.env.LIVEKIT_PROXY_TARGET);
+export const bridgeTarget = () => loopback(process.env.VOICE_BRIDGE_TARGET);
+
+function loopback(value: string | undefined): URL | null {
+  const raw = (value ?? '').trim();
   if (!raw) return null;
   try {
     const u = new URL(raw);
@@ -29,10 +38,10 @@ export function livekitTarget(): URL | null {
 }
 
 /** /livekit/rtc/validate → /rtc/validate. Null for anything outside the prefix. */
-export function stripPrefix(pathAndQuery: string): string | null {
-  if (pathAndQuery === PREFIX) return '/';
-  if (!pathAndQuery.startsWith(`${PREFIX}/`) && !pathAndQuery.startsWith(`${PREFIX}?`)) return null;
-  const rest = pathAndQuery.slice(PREFIX.length);
+export function stripPrefix(pathAndQuery: string, prefix = PREFIX): string | null {
+  if (pathAndQuery === prefix) return '/';
+  if (!pathAndQuery.startsWith(`${prefix}/`) && !pathAndQuery.startsWith(`${prefix}?`)) return null;
+  const rest = pathAndQuery.slice(prefix.length);
   return rest.startsWith('?') ? `/${rest}` : rest;
 }
 
@@ -58,7 +67,7 @@ export async function proxyLivekit(c: Context) {
   }
 }
 
-/** The signaling WebSocket (/livekit/rtc/v1?access_token=…), piped to LiveKit as is. */
+/** The signaling WebSocket (/livekit/rtc/v1?access_token=…) and the bridge's (/voice-audio), piped as they are. */
 export function attachLivekitRelay(server: Server) {
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     // Nothing in here may throw: an exception in an 'upgrade' listener takes the whole server down.
@@ -68,9 +77,10 @@ export function attachLivekitRelay(server: Server) {
 
 function relay(req: IncomingMessage, socket: Duplex, head: Buffer) {
   if (appForHost(req.headers['x-forwarded-host'] as string | undefined, req.headers.host)) return; // a Code tool's socket
-  const path = stripPrefix(req.url ?? '');
+  const audio = stripPrefix(req.url ?? '', AUDIO_PREFIX);
+  const path = audio ?? stripPrefix(req.url ?? '');
   if (path === null) return; // not ours
-  const target = livekitTarget();
+  const target = audio === null ? livekitTarget() : bridgeTarget();
   if (!target) {
     socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     socket.destroy();

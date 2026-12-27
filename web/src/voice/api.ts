@@ -6,6 +6,10 @@ export interface VoiceSession {
   provider?: 'xai' | 'openai' | 'local';
   /** The LiveKit room of a self-hosted call; websocketUrl is the LiveKit server and clientSecret the room token. */
   room?: string;
+  /** A self-hosted call whose sound goes over a WebSocket (voice/bridge.ts) instead of WebRTC. */
+  audioUrl?: string;
+  /** Another voice can take this call over if it is not heard. */
+  backup?: boolean;
   clientSecret: string;
   expiresAt: number;
   model: string;
@@ -47,7 +51,8 @@ export const voiceApi = {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json() as Promise<VoiceOptions>;
   }).catch((e) => { optionsPromise = null; throw e; })),
-  session: (botId: string, about?: CallSubject) => post<VoiceSession>('/session', { botId, about, aboutAsMessage: true }),
+  /** `insteadOf`: a self-hosted call that was not heard, to go on with the next provider. */
+  session: (botId: string, about?: CallSubject, insteadOf?: string) => post<VoiceSession>('/session', { botId, about, aboutAsMessage: true, insteadOf }),
   tool: (botId: string, callId: string, name: string, args: unknown) => post<{ output: string; taskSeq?: number }>('/tool', { botId, callId, name, args }),
   /** Results of the call's hand-offs so far, for any the event stream missed while it was reconnecting. */
   landed: async (botId: string, callId: string) => {

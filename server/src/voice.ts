@@ -16,6 +16,7 @@ import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceC
 import { listMemories } from './engine-memory.js';
 import { complete as completeFree, freeChat, NotSetUp, openModelReady } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
+import { AUDIO_PREFIX, bridgeTarget } from './livekit-proxy.js';
 
 export const voiceApi = new Hono<AuthVars>();
 
@@ -75,7 +76,8 @@ const engineReady = (e: VoiceEngine): boolean =>
 const listEngines = (): VoiceEngineOption[] =>
   (Object.keys(VOICE_ENGINES) as VoiceEngine[]).map((id) => ({ id, name: VOICE_ENGINES[id], ready: engineReady(id) }));
 
-/** Providers to try, in order: the bot's own engine if it has one, else a pinned VOICE_PROVIDER, else self-hosted, xAI, OpenAI. */
+/** Providers to try, in order: the bot's own engine if it has one, else a pinned VOICE_PROVIDER, else self-hosted, xAI, OpenAI.
+ *  VOICE_PROVIDER=xai-first puts xAI before the self-hosted voice for calls only: dictation and previews stay free. */
 function voiceProviders(part?: LocalPart, engine: VoiceEngine = 'auto'): VoiceProvider[] {
   const pinned = env.voiceProvider;
   const local = part ? localReady(part) : anyLocal();
@@ -86,7 +88,8 @@ function voiceProviders(part?: LocalPart, engine: VoiceEngine = 'auto'): VoicePr
   if (pinned === 'xai') return env.xaiKey ? ['xai'] : [];
   // XAI_API_KEY may be missing only with DATA_DIR set; then OpenAI is the only voice.
   const xai: VoiceProvider[] = env.xaiKey ? ['xai'] : [];
-  return [...(local ? ['local' as const] : []), ...xai, ...(env.openaiKey ? ['openai' as const] : [])];
+  const own: VoiceProvider[] = local ? ['local'] : [];
+  return [...(pinned === 'xai-first' && part === 'call' ? [...xai, ...own] : [...own, ...xai]), ...(env.openaiKey ? ['openai' as const] : [])];
 }
 
 /** Only credential/quota/rate-limit errors are worth retrying elsewhere; a 400 means our request is wrong. */
@@ -382,6 +385,8 @@ const calls = {
     db.prepare('INSERT OR REPLACE INTO voice_calls(id,bot_id,user_id,started_at,start_seq,tasks,agent) VALUES (?,?,?,?,?,?,?)')
       .run(call.id, call.botId, call.userId, call.startedAt, call.startSeq, JSON.stringify(call.tasks), call.agent ? JSON.stringify(call.agent) : null);
   },
+  /** The self-hosted voice was not heard: the worker is let out, and the rest of the call stays. True only once per call. */
+  leaveWorker: (id: string) => db.prepare('UPDATE voice_calls SET agent=NULL WHERE id=? AND agent IS NOT NULL').run(id).changes > 0,
   addTask(id: string, task: string) {
     const call = calls.get(id);
     if (call) db.prepare('UPDATE voice_calls SET tasks=? WHERE id=?').run(JSON.stringify([...call.tasks, task]), id);
@@ -472,9 +477,10 @@ function openAiSession(voice: string, instructions: string, language: string, sp
   };
 }
 
-async function mintSession(bot: any, s: { voice: string; speed: number; language: string; engine: VoiceEngine }, userId: string, why: Why, hasSubject = false, callId = newId('call')): Promise<MintedSession | null> {
+async function mintSession(bot: any, s: { voice: string; speed: number; language: string; engine: VoiceEngine }, userId: string, why: Why, hasSubject = false, callId = newId('call'), skipLocal = false): Promise<MintedSession | null> {
   const instructions = voiceInstructions(userId, bot, s.language, hasSubject);
   for (const provider of voiceProviders('call', s.engine)) {
+    if (skipLocal && provider === 'local') continue;
     if (provider === 'local') {
       // No vendor to ask: the room token is signed here. The worker joins when the browser does.
       const room = `voice-${callId}`;
@@ -550,18 +556,27 @@ async function mintSession(bot: any, s: { voice: string; speed: number; language
 }
 voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), languages: LANGUAGES, speeds: SPEEDS, engines: listEngines() }));
 
+/** The bridge on this server's address: the one LIVEKIT_URL already uses for signaling, else the page's own. */
+const audioUrl = () => `${livekit().url.match(/^(.*)\/livekit$/)?.[1] ?? env.publicWsUrl}${AUDIO_PREFIX}`;
+
 voiceApi.post('/session', async (c) => {
   const user = c.get('user');
-  const { botId, about, aboutAsMessage } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false }));
+  const { botId, about, aboutAsMessage, insteadOf } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown; insteadOf?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false, insteadOf: undefined }));
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
   const s = settingsOf(bot);
 
   // A page loaded before the record became a message of its own can't send it, so it gets an ordinary call.
   const subject = aboutAsMessage === true ? callSubject(about) : '';
-  const callId = newId('call');
+  // A self-hosted call the browser could not hear goes on with the next provider, as the same call. Not for a bot put on
+  // one engine: nobody pays for a voice they did not pick.
+  const failed = insteadOf === undefined ? null : calls.get(String(insteadOf));
+  if (failed === undefined || (failed && (failed.botId !== bot.id || failed.userId !== user.id || !failed.agent || s.engine !== 'auto' || !calls.leaveWorker(failed.id)))) {
+    return c.json({ error: 'This call can’t move to another voice.' }, 409);
+  }
+  const callId = failed?.id ?? newId('call');
   const why: Why = { text: '' };
-  const minted = await mintSession(bot, s, user.actorId ?? user.id, why, !!subject, callId);
+  const minted = await mintSession(bot, s, user.actorId ?? user.id, why, !!subject, callId, !!failed);
   if (!minted) {
     return c.json(
       {
@@ -572,11 +587,13 @@ voiceApi.post('/session', async (c) => {
     );
   }
   const { provider, secret, voice } = minted;
+  const order = voiceProviders('call', s.engine);
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
-  const startRow = appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' }));
-  calls.set({
-    id: callId, botId: bot.id, userId: user.id, startedAt: now(), startSeq: startRow.seq, tasks: [],
+  if (failed) console.warn(`[voice] a self-hosted call was not heard in the browser; it goes on with ${provider}`);
+  else calls.set({
+    id: callId, botId: bot.id, userId: user.id, startedAt: now(), tasks: [],
+    startSeq: appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' })).seq,
     ...(provider === 'local' ? { agent: { instructions, subject: subject || undefined, voice, speed: s.speed, language: s.language, userName: String(user.name || 'the user') } } : {}),
   });
   emitBot(bot.id);
@@ -598,6 +615,9 @@ voiceApi.post('/session', async (c) => {
     tools: VOICE_TOOLS,
     session: minted.session,
     room: minted.room,
+    // Self-hosted: where the sound goes when the browser can't reach LiveKit itself, and whether another voice can take over.
+    audioUrl: provider === 'local' && bridgeTarget() ? audioUrl() : undefined,
+    backup: provider === 'local' && s.engine === 'auto' && order.indexOf('local') < order.length - 1, // those before it already failed
   });
 });
 
@@ -916,11 +936,23 @@ voiceAgentApi.get('/:callId/config', (c) => {
  * the call summary uses. The keys stay here; the worker reaches it only with the call's token, and only while the
  * call is open. Every request is held to the free model, whatever it names.
  */
+/**
+ * The worker asks for the greeting with instructions alone, and Ollama's models answer a request without a user message
+ * with nothing at all. So when there is none, the last instruction is asked as the user's.
+ */
+export function withUserTurn(body: any) {
+  const messages: any[] = Array.isArray(body?.messages) ? body.messages : [];
+  if (messages.length < 2 || messages.some((m) => m?.role === 'user')) return body;
+  const last = messages[messages.length - 1];
+  if (last?.role !== 'system' && last?.role !== 'developer') return body;
+  return { ...body, messages: [...messages.slice(0, -1), { ...last, role: 'user' }] };
+}
+
 voiceAgentApi.post('/:callId/llm/chat/completions', async (c) => {
   if (!agentCall(c)) return c.json({ error: { message: 'unknown or ended call' } }, 404);
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: { message: 'body must be JSON' } }, 400); }
-  const up = await completeFree(body, c.req.header('accept') ?? 'application/json');
+  const up = await completeFree(withUserTurn(body), c.req.header('accept') ?? 'application/json');
   if (up instanceof NotSetUp) return c.json({ error: { message: up.message } }, 503);
   if (up instanceof Error) return c.json({ error: { message: `The free model did not answer: ${up.message}` } }, 502);
   return new Response(up.body, { status: up.status, headers: { 'content-type': up.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });

@@ -10,23 +10,42 @@
 // - bothq.note (browser → worker): a [work_landed] note to say out loud.
 import type { Room, RemoteParticipant, RemoteTrack } from 'livekit-client';
 
-export interface LiveKitEvents {
+export interface SelfHostedEvents {
   /** The worker joined: the call is live. */
   onAgentJoined(): void;
-  /** The worker left or the room closed. */
+  /** The worker left or the room closed. An empty reason: it said goodbye and hung up. */
   onClosed(reason: string): void;
   onState(state: { listening: boolean; thinking: boolean; speaking: boolean }): void;
   onCaption(id: string, role: 'user' | 'assistant', text: string, final: boolean, mode: 'set' | 'append'): void;
   onTask(seq: number, request: string): void;
+  /** The bot's sound arrived here (WebRTC; over the bridge, onAudio tells). */
+  onHeard?(): void;
 }
 
-export class LiveKitLink {
+/** What a call needs from its connection to the self-hosted voice: LiveKitLink here, or BridgeLink (bridge.ts). */
+export interface SelfHostedLink {
+  /** How loud the bot is, when the link plays it itself; null when the call's own player does. */
+  level(): number | null;
+  setMuted(m: boolean): Promise<void> | void;
+  sendAudio?(pcm: Int16Array): void;
+  sendNote(text: string): void;
+  close(reason?: string): void;
+}
+
+/** Whether a received track has carried sound: totalAudioEnergy stays at (almost) nothing for silence. */
+export function loud(stats: Iterable<[string, any]> | undefined): boolean {
+  for (const [, s] of stats ?? []) if (s.type === 'inbound-rtp' && s.totalAudioEnergy > 1e-5) return true;
+  return false;
+}
+
+export class LiveKitLink implements SelfHostedLink {
   private room: Room | null = null;
   private agent: RemoteParticipant | null = null;
   private audioEls: HTMLMediaElement[] = [];
+  private tracks = new Set<RemoteTrack>();
   private closed = false;
 
-  constructor(private readonly ev: LiveKitEvents) {}
+  constructor(private readonly ev: SelfHostedEvents) {}
 
   async connect(url: string, token: string, mic: MediaStreamTrack) {
     const { Room, RoomEvent, Track } = await import('livekit-client');
@@ -49,7 +68,10 @@ export class LiveKitLink {
       const el = track.attach();
       el.autoplay = true;
       this.audioEls.push(el);
+      this.tracks.add(track);
+      void this.listen(track);
     });
+    room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => this.tracks.delete(track));
     room.on(RoomEvent.Disconnected, () => this.close('Call dropped'));
 
     room.registerTextStreamHandler('lk.transcription', async (reader, from) => {
@@ -74,6 +96,14 @@ export class LiveKitLink {
     await room.connect(url, token, { autoSubscribe: true });
     await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone, name: 'mic' });
     for (const p of room.remoteParticipants.values()) seeAgent(p);
+  }
+
+  /** Says once that the bot was heard: its sound arrived here and was not silence. A silent track plays too. */
+  private async listen(track: RemoteTrack) {
+    while (!this.closed && this.tracks.has(track)) {
+      if (loud(await track.getRTCStatsReport().catch(() => undefined))) { this.ev.onHeard?.(); return; }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
 
   private readState(attrs: Record<string, string>) {
@@ -103,7 +133,7 @@ export class LiveKitLink {
     this.audioEls = [];
     const room = this.room;
     this.room = null;
-    void room?.disconnect().catch(() => {});
+    void room?.disconnect(false).catch(() => {}); // the mic is the call's, and a backup voice may still need it
     if (reason) this.ev.onClosed(reason);
   }
 }
