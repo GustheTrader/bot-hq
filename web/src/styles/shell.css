@@ -1,8 +1,15 @@
 /* ---------- window grid: sidebar 350 · chat · details 360 (screen 01) ---------- */
 .app { display: flex; height: 100%; width: 100%; background: var(--color-bg-chrome); overflow: hidden; }
 
-.traffic-lights { position: absolute; left: 10px; top: 10px; display: flex; gap: 8px; }
-.traffic-lights span { width: 12px; height: 12px; border-radius: 50%; box-shadow: #00000026 0 0 0 0.5px inset; }
+/* The logo (Logo.tsx): the mark, then the name as a mask in the text colour. */
+.logo { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-primary); }
+.logo__mark { flex: none; }
+.logo__name { width: 96px; aspect-ratio: 720 / 112; background: currentColor; -webkit-mask: url('/logo-name.webp') center / contain no-repeat; mask: url('/logo-name.webp') center / contain no-repeat; }
+.logo--stacked { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+.logo--stacked .logo__name { width: min(200px, 100%); }
+.sidebar__titlebar .logo { position: absolute; left: 16px; top: 16px; }
+.sidebar.is-collapsed .sidebar__titlebar .logo { left: 30px; top: 4px; }
+.sidebar.is-collapsed .logo__name { display: none; }
 
 .sidebar {
   position: relative; display: flex; flex-direction: column; flex-shrink: 0;
