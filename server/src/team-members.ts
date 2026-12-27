@@ -67,10 +67,10 @@ function mergeSpaceNames(db: Database.Database, ownerId: string, memberId: strin
 
 /**
  * Brings the person with this email into `workspaceId`. They must have signed in once (so they have an account)
- * and must not already be in a workspace or have members of their own. Returns the new member and how many of
- * their bots moved across.
+ * and must not already be in a workspace or have members of their own. Returns the new member, how many of
+ * their bots moved across, and their Grok Central, whose engine still uses their own Grok sign-in (see resetEngineSignIn).
  */
-export function addMember(db: Database.Database, workspaceId: string, email: string, ts = Date.now()): { member: Member; botsMoved: number } {
+export function addMember(db: Database.Database, workspaceId: string, email: string, ts = Date.now()): { member: Member; botsMoved: number; lead: string | null } {
   const clean = String(email ?? '').trim().toLowerCase();
   if (!clean.includes('@')) throw new TeamError('Enter their email address.');
   const u = db.prepare('SELECT id, email, name FROM users WHERE lower(email)=?').get(clean) as any;
@@ -85,8 +85,14 @@ export function addMember(db: Database.Database, workspaceId: string, email: str
   }
 
   let botsMoved = 0;
+  const lead: string | null = tableHas(db, 'bots', 'central') ? (db.prepare('SELECT id FROM bots WHERE user_id=? AND central=1').get(u.id) as any)?.id ?? null : null;
   db.transaction(() => {
     if (tableHas(db, 'spaces', 'user_id')) mergeSpaceNames(db, workspaceId, u.id);
+    // One Grok Central per workspace: the newcomer's becomes a regular teammate on its engine's own default model.
+    // Before the move, so there are never two.
+    if (lead && db.prepare('SELECT 1 FROM bots WHERE user_id=? AND central=1').get(workspaceId)) {
+      db.prepare('UPDATE bots SET central=0, provider=NULL, model=NULL WHERE id=?').run(lead);
+    }
     for (const t of MOVE) {
       if (!tableHas(db, t, 'user_id')) continue;
       const r = db.prepare(`UPDATE ${t} SET user_id=? WHERE user_id=?`).run(workspaceId, u.id);
@@ -100,7 +106,7 @@ export function addMember(db: Database.Database, workspaceId: string, email: str
     for (const t of DROP) if (tableHas(db, t, 'user_id')) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
     db.prepare('INSERT INTO workspace_members(user_id, workspace_id, added_at) VALUES (?,?,?)').run(u.id, workspaceId, ts);
   })();
-  return { member: { id: u.id, email: u.email, name: u.name, addedAt: ts }, botsMoved };
+  return { member: { id: u.id, email: u.email, name: u.name, addedAt: ts }, botsMoved, lead };
 }
 
 /** Takes a member out of the workspace. What they made stays here; they go back to a workspace of their own. */

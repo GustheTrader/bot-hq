@@ -204,9 +204,9 @@ function SystemRow({ row }: { row: Row }) {
   return null;
 }
 
-interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: boolean }
+interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: boolean; empty?: ReactNode }
 
-export function Transcript({ bot, rows, live, loaded }: Props) {
+export function Transcript({ bot, rows, live, loaded, empty }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [showJump, setShowJump] = useState(false);
@@ -271,7 +271,7 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
     <div className="transcript-wrap">
     <div className="transcript" ref={scrollRef} onScroll={onScroll}>
       <div className="transcript__col">
-        {loaded && rows.length === 0 && <EmptyChat bot={bot} />}
+        {loaded && rows.length === 0 && (empty ?? <EmptyChat bot={bot} />)}
         {items.map((it) => {
           switch (it.kind) {
             case 'divider':

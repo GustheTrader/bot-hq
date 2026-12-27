@@ -14,7 +14,7 @@ export function CreateGroupModal() {
   const allBots = useStore((s) => s.bots);
   const [spaceId, setSpaceId] = useState<string | null>(() => newSpaceId(shownSpace(useStore.getState())));
   // A team stays inside one workspace; the main bot can join any.
-  const bots = allBots.filter((b) => b.kind !== 'team' && (b.isPrimary || (b.spaceId ?? null) === spaceId));
+  const bots = allBots.filter((b) => b.kind !== 'team' && (b.isPrimary || b.central || (b.spaceId ?? null) === spaceId));
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
@@ -61,7 +61,7 @@ export function CreateGroupModal() {
           <input className="text-input create-modal__name" placeholder="Name your team" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Team name" />
 
           <div className="section-label" style={{ marginTop: 14 }}>Workspace</div>
-          <SpaceSelect value={spaceId} onChange={(id) => { setSpaceId(id); setPicked((p) => p.filter((x) => allBots.some((b) => b.id === x && b.isPrimary))); }} />
+          <SpaceSelect value={spaceId} onChange={(id) => { setSpaceId(id); setPicked((p) => p.filter((x) => allBots.some((b) => b.id === x && (b.isPrimary || b.central)))); }} />
 
           <div className="section-label" style={{ marginTop: 14 }}>Bots on this team</div>
           <div className="group-pick">

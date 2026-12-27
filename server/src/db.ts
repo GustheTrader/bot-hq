@@ -299,9 +299,11 @@ addColumn('voice_calls', 'landed', "TEXT NOT NULL DEFAULT '[]'");
 // matches rows still marked 'room'.
 // A database created before teams existed has no kind/members columns yet; the legacy migration
 // below reads them, so add them here (initRooms does the same, idempotently).
-for (const col of ["kind TEXT NOT NULL DEFAULT 'agent'", 'members TEXT']) {
+// central: the workspace's Grok Central bot (grok-central.ts).
+for (const col of ["kind TEXT NOT NULL DEFAULT 'agent'", 'members TEXT', 'central INTEGER NOT NULL DEFAULT 0']) {
   try { db.exec(`ALTER TABLE bots ADD COLUMN ${col}`); } catch { /* exists */ }
 }
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS bots_one_central ON bots(user_id) WHERE central=1');
 function migrateRoomsToTeams() {
   const rooms = db.prepare("SELECT id, members, created_at FROM bots WHERE kind='room'").all() as any[];
   if (!rooms.length) return;

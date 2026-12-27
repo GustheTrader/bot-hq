@@ -100,11 +100,11 @@ function addMember(teamId: string, kind: 'bot' | 'human' | 'user', id: string, r
   ).run(teamId, kind, id, role, teamId, kind, id, now());
 }
 
-/** The workspace a set of bots shares, ignoring the primary bot (General when there is no other). */
+/** The workspace a set of bots shares, ignoring the primary bot and Grok Central (General when there is no other). */
 export function teamSpace(botIds: string[]): string | null {
   for (const id of botIds) {
-    const b = db.prepare('SELECT space_id, is_primary FROM bots WHERE id=?').get(id) as { space_id: string | null; is_primary: number } | undefined;
-    if (b && !b.is_primary) return b.space_id ?? null;
+    const b = db.prepare('SELECT space_id, is_primary, central FROM bots WHERE id=?').get(id) as { space_id: string | null; is_primary: number; central: number } | undefined;
+    if (b && !b.is_primary && !b.central) return b.space_id ?? null;
   }
   return null;
 }
@@ -112,7 +112,7 @@ export function teamSpace(botIds: string[]): string | null {
 /** The names of the bots that cannot sit on a team of this workspace. */
 export function outsiders(botIds: string[], spaceId: string | null): string[] {
   return botIds.flatMap((id) => {
-    const b = db.prepare('SELECT name, space_id, is_primary FROM bots WHERE id=?').get(id) as any;
+    const b = db.prepare('SELECT name, space_id, is_primary, central FROM bots WHERE id=?').get(id) as any;
     return b && !fitsSpace(b, spaceId) ? [b.name as string] : [];
   });
 }

@@ -38,7 +38,7 @@ interface ConfigUI {
   appSettings: AppSection | null;
   /** The agent Settings → Skills opens on, when it was opened from that agent's settings. */
   skillsBotId: string | null;
-  view: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research';
+  view: 'grok' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
   launchFolder: string | null;
@@ -59,7 +59,7 @@ interface ConfigUI {
   /** Settings → Skills with this agent picked (the agent's own settings close). */
   openSkillsFor(botId: string): void;
   closeAppSettings(): void;
-  setView(v: 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research'): void;
+  setView(v: 'grok' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research'): void;
   setWorkTab(t: WorkTab): void;
   /** Shows the selected bot's chat: inside GnoesisWork when it is open, else in Bot HQ. */
   openChat(): void;
@@ -96,7 +96,8 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   botSettings: null,
   skillsBotId: null,
   appSettings: null,
-  view: 'chat',
+  // Bot HQ opens on Grok Central: the Grok sign-in first, then the lead bot.
+  view: 'grok',
   workTab: 'launch',
   launchFolder: null,
   setLaunchFolder: (launchFolder) => set({ launchFolder }),
@@ -114,7 +115,13 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   openCode: (codeApp) => { try { localStorage.setItem(LS_CODE_APP, codeApp); } catch { /* ignore */ } set({ view: 'code', codeApp }); },
   openBuildflow: (path = '/') => set({ view: 'buildflow', buildflowPath: path.startsWith('/') ? path : `/${path}` }),
   setWorkTab: (workTab) => set({ workTab }),
-  openChat: () => (get().view === 'tasks' ? set({ workTab: 'chat' }) : set({ view: 'chat' })),
+  openChat: () => {
+    // Grok Central's chat lives on its own page, with its run settings and crew.
+    const { bots, selectedBotId } = useStore.getState();
+    if (bots.find((b) => b.id === selectedBotId)?.central) set({ view: 'grok' });
+    else if (get().view === 'tasks') set({ workTab: 'chat' });
+    else set({ view: 'chat' });
+  },
   setTheme: (theme) => {
     try { localStorage.setItem(LS_THEME, theme); } catch { /* ignore */ }
     applyTheme(theme);
@@ -148,8 +155,9 @@ window.addEventListener('grokbot:event', (e) => {
 // Picking a bot anywhere (sidebar, search) goes to its chat; inside GnoesisWork the chat opens in place.
 useStore.subscribe((s, prev) => {
   if (s.selectedBotId === prev.selectedBotId || !s.selectedBotId) return;
-  const ui = useConfigUI.getState();
-  if (ui.view !== 'chat') ui.openChat();
+  // The app picking one itself (the first load, or the chosen bot is gone) is not a reason to leave the page.
+  if (!s.bots.some((b) => b.id === prev.selectedBotId)) return;
+  useConfigUI.getState().openChat();
 });
 
 export const useVersion = (key: string) => useConfigUI((s) => s.versions[key] ?? 0);

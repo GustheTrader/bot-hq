@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { api } from '../lib/api';
 import { botVars } from '../lib/colors';
@@ -12,7 +12,8 @@ import { Transcript } from './Transcript';
 import { VoiceCallBar } from './VoiceCallBar';
 import { OpenCodeModal } from './modals/OpenCodeModal';
 
-export function ChatView() {
+/** `empty` replaces the welcome shown before the first message; `side` replaces the details button (a page with a panel of its own). */
+export function ChatView({ empty, side }: { empty?: ReactNode; side?: ReactNode } = {}) {
   const bot = useSelectedBot();
   const transcript = useStore((s) => (bot ? s.transcripts[bot.id] : undefined));
   const live = useStore((s) => (bot ? s.live[bot.id] : undefined));
@@ -36,7 +37,7 @@ export function ChatView() {
 
   return (
     <main className="chat" style={botVars(bot.avatarColor)}>
-      <Transcript bot={bot} rows={rows} live={live} loaded={!!transcript?.loaded} />
+      <Transcript bot={bot} rows={rows} live={live} loaded={!!transcript?.loaded} empty={empty} />
       <VoiceCallBar />
       <Composer bot={bot} running={!!live?.isRunning} />
       <header className="chat__header">
@@ -50,7 +51,7 @@ export function ChatView() {
               align="center"
               onClose={() => setMenu(false)}
               items={[
-                { label: detailsOpen ? 'Hide details' : 'Show details', hint: '⇧⌘,', onSelect: () => set({ detailsOpen: !detailsOpen }) },
+                ...(side ? [] : [{ label: detailsOpen ? 'Hide details' : 'Show details', hint: '⇧⌘,', onSelect: () => set({ detailsOpen: !detailsOpen }) }]),
                 { label: 'Open computer', onSelect: () => set({ viewerOpen: true, viewerMode: 'watch', viewerHint: null }) },
                 ...(bot.kind === 'team' ? [] : [{ label: 'OpenCode terminal', onSelect: () => setOpenCodeBot(bot) }]),
                 { label: 'New conversation', onSelect: () => api.fresh(bot.id).then(() => flash('Started a new conversation')).catch((e) => flash(e.message)) },
@@ -60,11 +61,11 @@ export function ChatView() {
           )}
         </span>
         <div className="chat__header-right">
-          {!detailsOpen && (
+          {side ?? (!detailsOpen && (
             <button type="button" className="icon-btn icon-btn--bordered" onClick={() => set({ detailsOpen: true })} aria-label="Show details" title="Show details">
               <Icon name="sidebar" opacity={0.66} style={{ transform: 'scaleX(-1)' }} />
             </button>
-          )}
+          ))}
           <span className="share-anchor">
             <button type="button" className="share-btn" onClick={() => setShareMenu(!shareMenu)} aria-expanded={shareMenu}>Share</button>
             {shareMenu && (() => {

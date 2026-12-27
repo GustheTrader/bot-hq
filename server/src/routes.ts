@@ -23,10 +23,10 @@ import { TemplateError, planFromTemplate, publicTemplates, type Requirement } fr
 import { SpaceError, getSpace, makePrimary, moveBot, spaceIdFrom, unusedBotName } from './spaces.js';
 import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
-import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, waitingBot, waitingFor } from './agent/loop.js';
+import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, runInBotQueue, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
 import { assignBox, BoxAssignError, checkBoxAccount, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
-import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
+import { assignEngine, provisionEngine, removeEngine, resetEngineSignIn, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
@@ -64,11 +64,11 @@ function hashPick<T>(id: string, list: T[]): T {
 }
 
 /** Thrown for things the user can fix; the message is shown to them. */
-class UserError extends Error {}
+export class UserError extends Error {}
 
 const agentCount = () => (db.prepare("SELECT COUNT(*) n FROM bots WHERE COALESCE(kind,'agent')<>'team' AND COALESCE(hidden,0)=0").get() as any).n as number;
 
-function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown }) {
+export function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown; central?: { provider: string; model: string | null } }) {
   const spaceId = b.isPrimary ? null : spaceIdFrom(userId, b.spaceId);
   // Every bot needs a screen of its own on the one shared computer.
   if (agentCount() >= env.maxBots) throw new UserError(`The team is full: the computer has room for ${env.maxBots} bots. Remove one to add another.`);
@@ -84,6 +84,8 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   // Every bot of an account that does not own the computer runs on the free open-weight model with Code Mode on
   // (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
   if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
+  // Before its engine starts: that is when the engine is given the Grok sign-in.
+  if (b.central) db.prepare('UPDATE bots SET central=1, provider=?, model=?, code_mode=0 WHERE id=?').run(b.central.provider, b.central.model, id);
   if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;
@@ -262,8 +264,10 @@ api.post('/team-members', async (c) => {
   if (u.actorId !== u.id) return c.json({ error: 'Only the workspace owner can add people.' }, 403);
   const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
   try {
-    const r = addMember(db, u.id, email);
+    const { lead, ...r } = addMember(db, u.id, email);
     hub.emit(u.id, { type: 'roster' });
+    // Their Grok Central ran on their own Grok plan: it moves to this workspace's sign-in once any turn under way is done.
+    if (lead) runInBotQueue(lead, () => resetEngineSignIn(lead)).catch((e) => console.warn('[grok-central] moving to the workspace’s sign-in failed', e?.message ?? e));
     return c.json(r);
   } catch (e) {
     if (e instanceof TeamError) return c.json({ error: e.message }, 400);
@@ -410,7 +414,7 @@ api.post('/bots', async (c) => {
   if (!body.template && typeof body.name !== 'string') return c.json({ error: 'Give the bot a name' }, 400);
   try {
     const userId = c.get('user').id;
-    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, body) });
+    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, { ...body, central: undefined }) }); // only its own route makes a Grok Central
   } catch (e: any) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
     if (e instanceof TemplateError) return c.json({ error: e.message }, 400);

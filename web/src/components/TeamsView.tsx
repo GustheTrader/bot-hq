@@ -137,7 +137,7 @@ export function TeamsView() {
                 <TeamDetail
                   key={team.id}
                   team={team}
-                  bots={bots.filter((b) => b.isPrimary || (b.spaceId ?? null) === spaceOf(team.id))}
+                  bots={bots.filter((b) => b.isPrimary || b.central || (b.spaceId ?? null) === spaceOf(team.id))}
                   humans={data.humans}
                   onOpenChat={() => openTeamChat(team.id)}
                   chat={chat}

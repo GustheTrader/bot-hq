@@ -143,6 +143,21 @@ test('a refused Ollama key goes to the backup too, and Cloudflare answers last, 
   } finally { globalThis.fetch = real; ollamaDown = 0; modalDown = 0; delete process.env.CLOUDFLARE_AI_ACCOUNT_ID; delete process.env.CLOUDFLARE_AI_TOKEN; }
 });
 
+test('asking whether the open model is set up never runs the backup’s key_cmd', async () => {
+  const { openModelReady } = await import('../src/free-llm.js');
+  const file = path.join(hermes, 'config.yaml'), was = fs.readFileSync(file, 'utf8'), ran = path.join(tmp, 'ran');
+  const key = process.env.OLLAMA_API_KEY;
+  delete process.env.OLLAMA_API_KEY;
+  try {
+    fs.writeFileSync(file, `providers:\n  modal-deepseek:\n    api: http://127.0.0.1:9/v1\n    key_cmd: touch '${ran.replace(/\\/g, '/')}'\n    default_model: m\n`);
+    assert.equal(openModelReady(), true);
+    fs.writeFileSync(file, 'providers: {}\n');
+    assert.equal(openModelReady(), false);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(fs.existsSync(ran), false);
+  } finally { fs.writeFileSync(file, was); process.env.OLLAMA_API_KEY = key; }
+});
+
 test('a key_cmd may print the key, or Hermes\u2019 JSON with access_token; anything else is no key', () => {
   assert.equal(keyFromOutput('abc123\n'), 'abc123');
   assert.equal(keyFromOutput('{"access_token":"tok","expires_in":60}'), 'tok');

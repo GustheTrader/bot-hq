@@ -5,6 +5,7 @@ import { LIBRARY_ROOT } from './tools.js';
 import { testFlag } from '../grok-guard.js';
 import { macroEnabled } from '../macro.js';
 import { canReach } from '../spaces.js';
+import { centralPrompt } from '../grok-central.js';
 import { activeSkillsFor, activeSkillsPrompt } from '../bot-skills.js';
 import { lessonsPrompt } from '../learnings.js';
 
@@ -34,9 +35,9 @@ export async function instructionsFor(userId: string, botId: string): Promise<st
   const primaryEngine = bot.engine === 'primary';
 
   const space = bot.space_id ? (db.prepare('SELECT name, kind, description FROM spaces WHERE id=? AND user_id=?').get(bot.space_id, userId) as any) : null;
-  const team = (db.prepare("SELECT name, label, is_primary, space_id FROM bots WHERE user_id=? AND id<>? AND COALESCE(hidden,0)=0 AND COALESCE(kind,'agent')<>'team' ORDER BY created_at").all(userId, botId) as any[])
+  const team = (db.prepare("SELECT name, label, is_primary, space_id, central FROM bots WHERE user_id=? AND id<>? AND COALESCE(hidden,0)=0 AND COALESCE(kind,'agent')<>'team' ORDER BY created_at").all(userId, botId) as any[])
     .filter((b) => canReach(bot, b))
-    .map((b) => `- ${b.name}${b.label ? ` (${b.label})` : ''}${b.is_primary ? ' [main point of contact]' : ''}`)
+    .map((b) => `- ${b.name}${b.label ? ` (${b.label})` : ''}${b.is_primary ? ' [main point of contact]' : ''}${b.central ? ' [leads the team]' : ''}`)
     .join('\n');
   const groups = (db.prepare("SELECT name FROM bots WHERE user_id=? AND kind='team' AND id IN (SELECT team_id FROM team_members WHERE member_kind='bot' AND member_id=?) ORDER BY created_at").all(userId, botId) as any[]).map((g) => g.name).join(', ');
   const skills = (db.prepare('SELECT name, body FROM skills WHERE bot_id=? ORDER BY created_at').all(botId) as any[]).map((s) => `### ${s.name}\n${s.body}`).join('\n\n');
@@ -60,7 +61,7 @@ export async function instructionsFor(userId: string, botId: string): Promise<st
 
   return `# Team app
 ${who}${workspace}
-
+${bot.central ? centralPrompt(userId, botId, owner) : ''}
 ## The app's tools
 The app gives you extra tools through its MCP server "hq"; their names carry that prefix (save_file appears as mcp_hq_save_file or mcp__hq__save_file).
 ${appToolLines(owner)}${macroEnabled() ? `- Macro (macro.com) is the team's CRM, email, docs and tasks, reached through the MCP server "macro" (ReadCodeDocs and DescribeCodeTools to find the SDK methods, then ExecuteCode). In team channels and RevOpt tasks, look up the company or contact being discussed there (their email history, notes and deal status) and keep their CRM record up to date. A program Bot HQ can tell only reads runs straight away. Others, including any that change or send something, normally wait for ${owner} to approve them, so keep reading and changing in separate programs, and only change or send when ${owner} or the task clearly asked for it. If the answer is that they declined, do not retry.\n` : ''}- x_search researches X (Twitter) live: what is being posted, what is going viral, what an account said.

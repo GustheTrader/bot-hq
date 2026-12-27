@@ -271,19 +271,32 @@ export function linkHarnessSignIns(dirs: Record<string, string>, userId: string)
 }
 
 /**
+ * Makes a Hermes engine's auth.json the account's Grok sign-in itself. A link, not a copy: xAI's refresh tokens work
+ * once, so of two copies the first to refresh would sign the other out. Hermes locks the file a link leads to.
+ */
+export function linkGrokSignIn(engineHome: string, userId: string) {
+  const grok = signInFile(userId, 'grok');
+  if (!fs.existsSync(grok)) return;
+  const auth = path.join(engineHome, 'auth.json');
+  let link = false;
+  try { link = fs.lstatSync(auth).isSymbolicLink(); } catch { /* not there */ }
+  if (link) fs.unlinkSync(auth);
+  else if (fs.existsSync(auth)) fs.renameSync(auth, `${auth}.before-grok`);
+  try { fs.symlinkSync(grok, auth); }
+  catch (e: any) {
+    // Windows allows links only in Developer Mode: a copy works there until one side refreshes.
+    if (process.platform !== 'win32' || e?.code !== 'EPERM') throw e;
+    console.warn('[engine] this Windows account may not make links, so Grok Central got a copy of the Grok sign-in. Turn on Developer Mode, or it may need signing in again.');
+    fs.copyFileSync(grok, auth);
+  }
+}
+
+/**
  * A Hermes engine of this account: its auth.json is the account's Grok sign-in, and its HOME's ~/.claude and ~/.codex
  * are the account's Claude and ChatGPT sign-ins (Hermes adopts those). Nothing happens for a provider not signed in.
  */
 export function linkEngineSignIns(engineHome: string, ownHome: string, userId: string) {
-  const grok = signInFile(userId, 'grok');
-  if (fs.existsSync(grok)) {
-    const auth = path.join(engineHome, 'auth.json');
-    let link = false;
-    try { link = fs.lstatSync(auth).isSymbolicLink(); } catch { /* not there */ }
-    if (link) fs.unlinkSync(auth);
-    else if (fs.existsSync(auth)) fs.renameSync(auth, `${auth}.before-grok`);
-    fs.symlinkSync(grok, auth);
-  }
+  linkGrokSignIn(engineHome, userId);
   for (const [name, dir] of [['.claude', claudeDir(userId)], ['.codex', codexDir(userId)]] as const) {
     if (!fs.existsSync(dir)) continue;
     const to = path.join(ownHome, name);
