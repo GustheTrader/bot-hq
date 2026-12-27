@@ -204,3 +204,22 @@ test('a new bot’s copy of the computer’s sign-ins leaves the Grok one out', 
   const f = M.withoutGrok({ providers: { 'xai-oauth': {}, 'openai-codex': { a: 1 } }, credential_pool: { 'xai-oauth': [{}], openrouter: [{ b: 2 }] } });
   assert.deepEqual(f, { providers: { 'openai-codex': { a: 1 } }, credential_pool: { openrouter: [{ b: 2 }] } });
 });
+
+test('the Grok Bot link: the owner’s own bot when set, Grok’s home page for everyone else', async () => {
+  const { grokBotUrl, GROK_HOME } = await import('../src/routes-grok-central.js');
+  const mine = 'https://grok.com/bot/00000000-0000-4000-8000-000000000000';
+  assert.equal(grokBotUrl(mine), mine);
+  assert.equal(grokBotUrl(` ${mine} `), mine);
+  for (const bad of [undefined, '', 'not a link', 'javascript:alert(1)', 'http://grok.com/bot/x', 'https://grok.com.example.com/', 'https://notgrok.com/', 'https://me:pw@grok.com/']) assert.equal(grokBotUrl(bad), GROK_HOME, String(bad));
+
+  const before = process.env.GROK_BOT_URL;
+  process.env.GROK_BOT_URL = mine;
+  try {
+    const link = async (who: string) => (await (await call(grokCentralApi, who, '/bot-link')).json() as { url: string }).url;
+    assert.equal(await link(owner), mine);
+    assert.equal(await link('usr_member'), GROK_HOME, 'a team member is not sent to the owner’s bot');
+    assert.equal(await link(outside), GROK_HOME);
+  } finally {
+    if (before === undefined) delete process.env.GROK_BOT_URL; else process.env.GROK_BOT_URL = before;
+  }
+});

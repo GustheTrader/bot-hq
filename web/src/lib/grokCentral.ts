@@ -27,6 +27,8 @@ async function req<T>(method: string, path = '', body?: unknown): Promise<T> {
 
 export const grokCentral = {
   state: () => req<GrokCentral>('GET'),
+  /** Where the sidebar's Grok Bot link goes: the owner's own bot, or Grok's home page. */
+  botLink: () => req<{ url: string }>('GET', '/bot-link'),
   setup: () => req<{ bot: Bot }>('POST', '/setup'),
   setModel: (model: string | null) => req<{ bot: Bot }>('PATCH', '/model', { model }),
 };
