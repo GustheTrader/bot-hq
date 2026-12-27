@@ -301,3 +301,13 @@ test('with a voice bridge the sound goes through Bot HQ, to a loopback address o
     assert.deepEqual(got, [['path / cookie none', false], ['pcm', true]]);
   } finally { delete process.env.VOICE_BRIDGE_TARGET; bridge.close(); hq.close(); }
 });
+
+test('the greeting reaches the model as a user message: Ollama answers instructions alone with nothing', async () => {
+  const { withUserTurn } = await import('../src/voice.js');
+  const sys = { role: 'system', content: 'You are Sam.' }, greet = { role: 'system', content: 'Greet Lee.' }, hi = { role: 'user', content: 'hi' };
+  const { callId } = await (await json('/voice/session', { botId: 'bot-local' })).json() as any;
+  const r = await json(`/voice-agent/${callId}/llm/chat/completions`, { model: 'free', messages: [sys, greet] }, { authorization: `Bearer ${voiceAgentToken(callId)}` });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(seen.body!).messages, [sys, { ...greet, role: 'user' }]);
+  for (const messages of [[sys], [sys, hi], [sys, hi, greet], [sys, { role: 'assistant', content: 'Hi' }]]) assert.deepEqual(withUserTurn({ messages }).messages, messages);
+});

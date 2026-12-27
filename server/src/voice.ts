@@ -931,11 +931,23 @@ voiceAgentApi.get('/:callId/config', (c) => {
  * the call summary uses. The keys stay here; the worker reaches it only with the call's token, and only while the
  * call is open. Every request is held to the free model, whatever it names.
  */
+/**
+ * The worker asks for the greeting with instructions alone, and Ollama's models answer a request without a user message
+ * with nothing at all. So when there is none, the last instruction is asked as the user's.
+ */
+export function withUserTurn(body: any) {
+  const messages: any[] = Array.isArray(body?.messages) ? body.messages : [];
+  if (messages.length < 2 || messages.some((m) => m?.role === 'user')) return body;
+  const last = messages[messages.length - 1];
+  if (last?.role !== 'system' && last?.role !== 'developer') return body;
+  return { ...body, messages: [...messages.slice(0, -1), { ...last, role: 'user' }] };
+}
+
 voiceAgentApi.post('/:callId/llm/chat/completions', async (c) => {
   if (!agentCall(c)) return c.json({ error: { message: 'unknown or ended call' } }, 404);
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: { message: 'body must be JSON' } }, 400); }
-  const up = await completeFree(body, c.req.header('accept') ?? 'application/json');
+  const up = await completeFree(withUserTurn(body), c.req.header('accept') ?? 'application/json');
   if (up instanceof NotSetUp) return c.json({ error: { message: up.message } }, 503);
   if (up instanceof Error) return c.json({ error: { message: `The free model did not answer: ${up.message}` } }, 502);
   return new Response(up.body, { status: up.status, headers: { 'content-type': up.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });
