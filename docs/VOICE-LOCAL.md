@@ -28,7 +28,7 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 | `LOCAL_TTS_KEY`, `LOCAL_STT_KEY` | | only if a speech server sits behind a key |
 | `VOICE_PROVIDER` | | `local` to use only the self-hosted stack; `auto` (default) tries it first when set up, then xAI, then OpenAI |
 
-Each bot can also be put on one engine (its panel → Voice chat → Engine): **Automatic** follows `VOICE_PROVIDER`, **Grok voice** uses only xAI (paid from the xAI API account, not a SuperGrok plan), and **Ollama voice** uses only this stack, answering with the open model on Ollama.
+Each bot can also be put on one engine (its panel → Voice chat → Engine): **Automatic** follows `VOICE_PROVIDER`, **Grok voice** uses only xAI (paid from the xAI API account, not a SuperGrok plan), and **Ollama voice** uses only this stack for listening and speaking. Its answers come from Bot HQ's free model: Ollama Cloud first, then that model's configured backups (or the worker's own `LLM_URL`, if set).
 
 Each part works on its own. With only `LOCAL_STT_URL` set, dictation is local and calls use whatever else is set up.
 

@@ -230,8 +230,10 @@ test('Ollama voice says what is missing when LiveKit is not set up', async () =>
   delete process.env.LIVEKIT_URL;
   try {
     db.prepare("UPDATE bots SET voice_engine='ollama' WHERE id='bot-local'").run();
-    assert.equal((await json('/voice/session', { botId: 'bot-local' })).status, 502);
-    assert.match(voiceUnavailableMessage('ollama'), /not set up on this server/);
+    const r = await json('/voice/session', { botId: 'bot-local' });
+    assert.equal(r.status, 502);
+    assert.match((await r.json() as any).error, /Ollama voice is not set up on this server/);
   } finally { process.env.LIVEKIT_URL = url; db.prepare("UPDATE bots SET voice_engine='auto' WHERE id='bot-local'").run(); }
+  assert.match(voiceUnavailableMessage('ollama', 'local HTTP 500', 'tts'), /did not answer \(local HTTP 500\)/, 'set up but failing is not "not set up"');
   assert.equal(isVoiceEngine('toString'), false);
 });

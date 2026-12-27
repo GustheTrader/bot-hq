@@ -72,8 +72,8 @@ grokCentralApi.patch('/model', async (c) => {
 });
 
 // Bots on Grok use the computer's Grok sign-in itself (engine.ts), so they start again when that changes. In the bot's own queue: a turn under way finishes first. (Other accounts: engine.ts.)
-onSignInChange((userId) => {
-  if (!ownsComputer(userId)) return;
+onSignInChange((userId, p) => {
+  if (p !== 'grok' || !ownsComputer(userId)) return;
   const onGrok = db.prepare("SELECT id FROM bots WHERE user_id=? AND engine='managed' AND (central=1 OR provider=?)").all(userId, GROK_PROVIDER) as { id: string }[];
   for (const { id } of onGrok) runInBotQueue(id, () => restartEngine(id)).catch((e) => console.warn('[grok-central] restart after a sign-in change failed', e?.message ?? e));
 });

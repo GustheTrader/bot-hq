@@ -77,10 +77,10 @@ function plan(userId: string, p: ModelProvider): string | null {
 
 // ---------- when an account's sign-ins change ----------
 
-const listeners: ((userId: string) => void)[] = [];
+const listeners: ((userId: string, p: ModelProvider) => void)[] = [];
 /** Called after a sign-in finishes or a sign-out: engine.ts restarts the account's Hermes engines so they link it. */
-export function onSignInChange(fn: (userId: string) => void) { listeners.push(fn); }
-const changed = (userId: string) => { for (const fn of listeners) { try { fn(userId); } catch { /* one listener's failure is its own */ } } };
+export function onSignInChange(fn: (userId: string, p: ModelProvider) => void) { listeners.push(fn); }
+const changed = (userId: string, p: ModelProvider) => { for (const fn of listeners) { try { fn(userId, p); } catch { /* one listener's failure is its own */ } } };
 
 // ---------- sign-ins in progress ----------
 
@@ -155,7 +155,7 @@ function startDevice(userId: string, p: 'codex' | 'grok'): Promise<Pending> {
     child.on('close', (code) => {
       if (devices.get(k) !== d) return; // cancelled or replaced
       clearTimeout(d.timer);
-      if (code === 0) { devices.delete(k); changed(userId); } // signed in: the status reads the file
+      if (code === 0) { devices.delete(k); changed(userId, p); } // signed in: the status reads the file
       else {
         const last = text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
         d.state = { state: 'error', error: `${NAMES[p]} sign-in did not finish${last ? `: ${last.slice(0, 160)}` : '.'}` };
@@ -198,7 +198,7 @@ export async function finishWithCode(userId: string, p: 'claude' | 'gemini', cod
   try {
     if (p === 'gemini') await finishGeminiLogin(`user:${userId}`, code);
     else await finishClaudeLogin(`user:${userId}`, code);
-    changed(userId);
+    changed(userId, p);
   } finally { codeWaiting.delete(key(userId, p)); }
 }
 export const finishClaude = (userId: string, code: string) => finishWithCode(userId, 'claude', code);
@@ -223,7 +223,7 @@ export function signOut(userId: string, p: ModelProvider) {
     if (p === 'gemini') files.push(path.join(geminiDir(geminiHome(userId)), 'google_accounts.json'));
     for (const f of files) fs.rmSync(f, { force: true });
   }
-  changed(userId);
+  changed(userId, p);
 }
 
 /** A Hermes auth.json without its xAI sign-in, everything else kept. */
@@ -306,6 +306,13 @@ export function linkGrokSignIn(engineHome: string, userId: string) {
     console.warn('[engine] this Windows account may not make links, so Grok Central got a copy of the Grok sign-in. Turn on Developer Mode, or it may need signing in again.');
     fs.copyFileSync(grok, auth);
   }
+}
+
+/** Whether the engine's auth.json is that link (or there is no sign-in to link; Windows may only have the copy). */
+export function grokLinked(engineHome: string, userId: string): boolean {
+  const grok = signInFile(userId, 'grok');
+  if (process.platform === 'win32' || !fs.existsSync(grok)) return true;
+  try { return fs.readlinkSync(path.join(engineHome, 'auth.json')) === grok; } catch { return false; }
 }
 
 /**

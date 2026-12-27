@@ -78,6 +78,11 @@ test('its engine uses the Grok sign-in itself, so a refresh is never lost betwee
   if (!fs.lstatSync(path.join(home, 'auth.json')).isSymbolicLink()) { t.skip('this Windows account may not make links'); return; }
   grokFile(owner, { providers: { 'xai-oauth': { tokens: { access_token: 'refreshed' } } } });
   assert.match(fs.readFileSync(path.join(home, 'auth.json'), 'utf8'), /refreshed/);
+  assert.equal(M.grokLinked(home, owner), true);
+  const copied = path.join(tmp, 'engine-copy');
+  fs.mkdirSync(copied);
+  fs.writeFileSync(path.join(copied, 'auth.json'), '{"copy":true}');
+  assert.equal(M.grokLinked(copied, owner), process.platform === 'win32', 'an engine still on a copy is started again to link it');
 });
 
 db.prepare("INSERT INTO spaces(id,user_id,name,kind,created_at,updated_at) VALUES ('elsewhere',?,'Elsewhere','business',?,?)").run(owner, now(), now());

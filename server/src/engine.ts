@@ -14,7 +14,7 @@ import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
-import { claudeDir, codexDir, linkEngineSignIns, linkGrokSignIn, onSignInChange, signedIn, signInFile, withoutGrok } from './user-models.js';
+import { claudeDir, codexDir, linkEngineSignIns, grokLinked, linkGrokSignIn, onSignInChange, signedIn, signInFile, withoutGrok } from './user-models.js';
 import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailHermesBin, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
@@ -522,6 +522,12 @@ function managedKey(botId: string): string {
   return k;
 }
 
+/** Grok Central, and any bot of the computer's owner put on Grok, must run on the computer's Grok sign-in itself, never on a copy. */
+function grokCurrent(botId: string): boolean {
+  const b = botRow(botId);
+  return !(b.central || b.provider === 'xai-oauth') || !ownsComputer(b.user_id) || grokLinked(homeFor(botId), b.user_id);
+}
+
 async function startGateway(botId: string): Promise<void> {
   const b = botRow(botId);
   if (!b || b.engine !== 'managed') throw new Error('not a managed engine');
@@ -531,7 +537,7 @@ async function startGateway(botId: string): Promise<void> {
   const sandboxed = engineSandboxed(botId);
   // A gateway from an earlier run of this server is still good: use it as it is. Not a bot of another account's that
   // runs outside the sandbox (it started before the sandbox was there): that one is restarted inside it.
-  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && grokCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
     if (gatewayPid(botId)) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);
@@ -708,7 +714,7 @@ export async function engineFor(botId: string): Promise<Engine> {
   }
   if (kind === 'primary') return { kind, url: env.hermesUrl, key: primaryKey(), home: env.hermesHome };
   const url = managedUrl(botId);
-  if (!macroRouteCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
+  if (!macroRouteCurrent(botId) || !grokCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
   return { kind, url, key: managedKey(botId), home: homeFor(botId) };
 }
 
