@@ -75,7 +75,7 @@ export function VoiceCallBar() {
 
   const working = v.working.length > 0;
   const status =
-    v.status === 'connecting' ? 'Connecting…'
+    v.status === 'connecting' ? (v.backup ? `Connecting ${v.backup}…` : 'Connecting…')
     : v.status === 'error' ? v.error ?? 'Call ended'
     : v.speaking ? 'Speaking'
     : v.listening ? 'Listening'
@@ -109,6 +109,7 @@ export function VoiceCallBar() {
           <div className="vcall__title">
             <span className="vcall__name">{bot.name}</span>
             {v.status === 'live' && v.startedAt && <span className="vcall__time">{fmt(now - v.startedAt)}</span>}
+            {v.status === 'live' && v.backup && <span className="vcall__time" title="Ollama voice was not heard, so this call is on the backup voice">{v.backup}</span>}
           </div>
           <div className={`vcall__status${working && !v.speaking && !v.listening ? ' vcall__shimmer' : ''}`} aria-live="polite">
             {status}

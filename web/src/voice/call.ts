@@ -6,7 +6,7 @@ import type { ServerEvent } from '@shared/types';
 import { useStore } from '../store';
 import { voiceApi, type CallSubject, type VoiceSession } from './api';
 import { MicCapture, PcmPlayer, base64ToPcm, createAudioContext, micErrorMessage, openMic, pcmToBase64 } from './audio';
-import type { LiveKitLink } from './livekit';
+import type { SelfHostedEvents, SelfHostedLink } from './livekit';
 
 export interface Caption { id: string; role: 'user' | 'assistant'; text: string; final: boolean }
 
@@ -28,12 +28,17 @@ interface VoiceState {
   captions: Caption[];
   error: string | null;
   startedAt: number | null;
+  /** The self-hosted voice was not heard, so this call is on a paid backup: its name. */
+  backup: string | null;
 }
 
 export const useVoice = create<VoiceState>(() => ({
   status: 'idle', botId: null, callId: null, muted: false, speaking: false, listening: false, thinking: false,
-  working: [], captions: [], error: null, startedAt: null,
+  working: [], captions: [], error: null, startedAt: null, backup: null,
 }));
+
+/** How long a self-hosted bot gets for its first words before the backup voice takes over. */
+const FIRST_WORDS_MS = 15_000;
 
 const setV = (p: Partial<VoiceState>) => useVoice.setState(p);
 
@@ -62,7 +67,7 @@ export function callLevels(): { out: number; mic: number } {
 }
 /** The bot's voice spectrum for the orb's sound-wave ring (null while it is quiet). */
 export function callSpectrum(): Uint8Array | null {
-  return current && !current.ended && !current.selfHosted ? current.player.spectrum() : null;
+  return current && !current.ended ? current.player.spectrum() : null;
 }
 export const isCallActive = (s: VoiceState = useVoice.getState()) => s.status === 'connecting' || s.status === 'live';
 
@@ -77,9 +82,12 @@ class VoiceCall {
   readonly player: PcmPlayer;
   private mic: MicCapture | null = null;
   private ws: WebSocket | null = null;
-  /** A self-hosted call (LiveKit); null for xAI and OpenAI realtime calls. */
-  private lk: LiveKitLink | null = null;
+  /** A self-hosted call's connection; null for xAI and OpenAI realtime calls. */
+  private lk: SelfHostedLink | null = null;
   private sess: VoiceSession | null = null;
+  private stream: MediaStream | null = null;
+  /** The bot has been heard on this call. Until then a self-hosted call can still move to the backup voice. */
+  private heard = false;
   private ready = false;
   private responseActive = false;
   private responseSpoke = false;
@@ -120,11 +128,10 @@ class VoiceCall {
   }
 
   micLevel() { return useVoice.getState().muted ? 0 : this.mic?.level ?? 0; }
-  outLevel() { return this.lk ? this.lk.level() : this.player.level(); }
-  get selfHosted() { return !!this.lk; }
+  outLevel() { return this.lk?.level() ?? this.player.level(); }
 
   async start() {
-    setV({ status: 'connecting', botId: this.botId, callId: null, muted: false, speaking: false, listening: false, thinking: false, working: [], captions: [], error: null, startedAt: null });
+    setV({ status: 'connecting', botId: this.botId, callId: null, muted: false, speaking: false, listening: false, thinking: false, working: [], captions: [], error: null, startedAt: null, backup: null });
     window.addEventListener('pagehide', this.onUnload);
     let stream: MediaStream;
     try {
@@ -134,14 +141,44 @@ class VoiceCall {
       return;
     }
     if (this.ended) { stream.getTracks().forEach((t) => t.stop()); return; }
+    this.stream = stream;
     try {
       this.mic = new MicCapture(this.ctx, stream, (pcm) => this.sendAudio(pcm));
       await this.mic.start();
       this.sess = await voiceApi.session(this.botId, this.about);
       if (this.ended) { void voiceApi.end(this.botId, this.sess.callId, [], 'Cancelled'); return; }
       setV({ callId: this.sess.callId });
-      if (this.sess.provider === 'local') await this.connectLiveKit(this.sess, stream);
+      if (this.sess.provider === 'local') await this.connectSelfHosted(this.sess);
       else this.connect(this.sess);
+    } catch (e) {
+      this.fail((e as Error).message || 'Could not start the call');
+    }
+  }
+
+  /** The connection failed. A self-hosted call nobody has heard yet goes on with the backup voice; any other ends. */
+  private fail(reason: string) {
+    if (this.ended) return;
+    if (this.sess?.provider !== 'local' || !this.sess.backup || this.heard) { this.end(reason); return; }
+    console.warn('[voice] self-hosted voice was not heard, moving to the backup:', reason);
+    void this.moveToBackup(this.sess);
+  }
+
+  private async moveToBackup(failed: VoiceSession) {
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+    this.sess = { ...failed, backup: false }; // one move per call
+    this.lk?.close();
+    this.lk = null;
+    this.ready = false;
+    this.unsubStore?.();
+    this.unsubStore = null;
+    this.player.clear();
+    setV({ status: 'connecting', startedAt: null, captions: [], speaking: false, listening: false, thinking: false });
+    try {
+      const next = await voiceApi.session(this.botId, this.about, failed.callId);
+      if (this.ended) return; // hung up meanwhile: end() told the server
+      this.sess = next;
+      setV({ backup: next.provider === 'openai' ? 'OpenAI voice' : 'Grok voice' });
+      this.connect(next);
     } catch (e) {
       this.end((e as Error).message || 'Could not start the call');
     }
@@ -164,29 +201,53 @@ class VoiceCall {
     };
   }
 
-  /** A self-hosted call: join the LiveKit room; the voice worker joins it too and speaks as the bot. */
-  private async connectLiveKit(sess: VoiceSession, stream: MediaStream) {
-    const { LiveKitLink } = await import('./livekit');
-    if (this.ended) return;
-    const lk = new LiveKitLink({
+  /** The bot's voice reached this browser: the call stays where it is. */
+  private hear() {
+    if (this.heard) return;
+    this.heard = true;
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+  }
+
+  /** A self-hosted call: join the LiveKit room (through the bridge, if the server has one); the voice worker joins it too and speaks as the bot. */
+  private async connectSelfHosted(sess: VoiceSession) {
+    let lk: SelfHostedLink | null = null;
+    const gone = () => this.ended || this.lk !== lk; // events of a link this call has left
+    const events: SelfHostedEvents = {
       onAgentJoined: () => {
-        if (this.ready) return;
+        if (gone() || this.ready) return;
         this.ready = true;
         if (this.connectTimer) clearTimeout(this.connectTimer);
+        // It greets first. With a backup, a bot that stays silent is as good as one that never came.
+        if (sess.backup && !this.heard) this.connectTimer = setTimeout(() => { if (!gone()) this.fail('The bot was not heard'); }, FIRST_WORDS_MS);
         setV({ status: 'live', startedAt: Date.now() });
         this.watchTranscript();
       },
-      onClosed: (reason) => { if (!this.ended) this.end(this.ready ? reason : 'Couldn’t connect the call'); },
-      onState: (s) => setV({ listening: s.listening, thinking: s.thinking, speaking: s.speaking }),
-      onCaption: (id, role, text, final, mode) => this.caption(id, role, text, final, mode),
-      onTask: (seq, request) => this.addTask(seq, request),
-    });
-    this.lk = lk;
-    // The worker has to start and load its models, so this waits longer than a realtime socket.
-    this.connectTimer = setTimeout(() => { if (!this.ready) this.end('Couldn’t connect the call (the voice agent did not join)'); }, 25000);
-    const track = stream.getAudioTracks()[0];
+      onClosed: (reason) => {
+        if (gone()) return;
+        if (!reason && this.heard) void this.player.whenIdle(8000).then(() => this.end()); // let the goodbye finish
+        else this.fail(this.ready ? reason || 'The voice agent left the call' : 'Couldn’t connect the call');
+      },
+      onState: (s) => { if (!gone()) setV({ listening: s.listening, thinking: s.thinking, speaking: s.speaking }); },
+      onCaption: (id, role, text, final, mode) => { if (!gone()) this.caption(id, role, text, final, mode); },
+      onTask: (seq, request) => { if (!gone()) this.addTask(seq, request); },
+    };
+    // The worker has to start and load its models, so this waits longer than a realtime socket, unless a backup is ready.
+    this.connectTimer = setTimeout(() => { if (!gone() && !this.ready) this.fail('Couldn’t connect the call (the voice agent did not join)'); }, sess.backup ? 12000 : 25000);
+    if (sess.audioUrl) {
+      const { BridgeLink } = await import('./bridge');
+      if (this.ended) return;
+      const link = new BridgeLink({ ...events, onAudio: (pcm) => { if (!gone()) { this.hear(); this.player.push(pcm); } } });
+      this.lk = lk = link;
+      link.connect(sess.audioUrl, sess.clientSecret);
+      return;
+    }
+    const { LiveKitLink } = await import('./livekit');
+    if (this.ended) return;
+    const track = this.stream?.getAudioTracks()[0];
     if (!track) { this.end('No microphone track'); return; }
-    await lk.connect(sess.websocketUrl, sess.clientSecret, track);
+    const link = new LiveKitLink({ ...events, onHeard: () => { if (!gone()) this.hear(); } });
+    this.lk = lk = link;
+    try { await link.connect(sess.websocketUrl, sess.clientSecret, track); } catch (e) { if (!gone()) throw e; }
   }
 
   /** The record this call is about, as a message of its own: outside text stays out of the agent's instructions. */
@@ -199,7 +260,7 @@ class VoiceCall {
   }
 
   private sendAudio(pcm: Int16Array) {
-    if (this.lk) return; // LiveKit carries the mic itself
+    if (this.lk) { if (!this.ended) this.lk.sendAudio?.(pcm); return; } // over WebRTC, LiveKit carries the mic itself
     if (!this.ready || this.ended || useVoice.getState().muted) return;
     this.send({ type: 'input_audio_buffer.append', audio: pcmToBase64(pcm) });
   }

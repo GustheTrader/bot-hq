@@ -1,5 +1,6 @@
 #!/bin/sh
-# Start one part of the voice stack: `start.sh speech` (speech_server.py) or `start.sh worker` (worker.py).
+# Start one part of the voice stack: `start.sh speech` (speech_server.py), `start.sh worker` (worker.py) or
+# `start.sh bridge` (bridge.py: calls over a WebSocket, where browsers can't reach LiveKit over UDP).
 # Reads settings from $VOICE_ENV (default /etc/bothq-voice/env) when it exists. See README.md.
 set -e
 cd "$(dirname "$0")"
@@ -9,5 +10,6 @@ PY="${VOICE_PYTHON:-.venv/bin/python}"
 case "$1" in
   speech) exec "$PY" speech_server.py ;;
   worker) exec "$PY" worker.py start ;;
-  *) echo "usage: $0 speech|worker" >&2; exit 2 ;;
+  bridge) exec "$PY" bridge.py ;;
+  *) echo "usage: $0 speech|worker|bridge" >&2; exit 2 ;;
 esac

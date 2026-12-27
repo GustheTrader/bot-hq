@@ -16,6 +16,7 @@ import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceC
 import { listMemories } from './engine-memory.js';
 import { complete as completeFree, freeChat, NotSetUp, openModelReady } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
+import { AUDIO_PREFIX, bridgeTarget } from './livekit-proxy.js';
 
 export const voiceApi = new Hono<AuthVars>();
 
@@ -472,9 +473,10 @@ function openAiSession(voice: string, instructions: string, language: string, sp
   };
 }
 
-async function mintSession(bot: any, s: { voice: string; speed: number; language: string; engine: VoiceEngine }, userId: string, why: Why, hasSubject = false, callId = newId('call')): Promise<MintedSession | null> {
+async function mintSession(bot: any, s: { voice: string; speed: number; language: string; engine: VoiceEngine }, userId: string, why: Why, hasSubject = false, callId = newId('call'), skipLocal = false): Promise<MintedSession | null> {
   const instructions = voiceInstructions(userId, bot, s.language, hasSubject);
   for (const provider of voiceProviders('call', s.engine)) {
+    if (skipLocal && provider === 'local') continue;
     if (provider === 'local') {
       // No vendor to ask: the room token is signed here. The worker joins when the browser does.
       const room = `voice-${callId}`;
@@ -552,16 +554,22 @@ voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), langu
 
 voiceApi.post('/session', async (c) => {
   const user = c.get('user');
-  const { botId, about, aboutAsMessage } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false }));
+  const { botId, about, aboutAsMessage, insteadOf } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown; insteadOf?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false, insteadOf: undefined }));
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
   const s = settingsOf(bot);
 
   // A page loaded before the record became a message of its own can't send it, so it gets an ordinary call.
   const subject = aboutAsMessage === true ? callSubject(about) : '';
-  const callId = newId('call');
+  // A self-hosted call the browser could not hear goes on with the next provider, as the same call. Not for a bot put on
+  // one engine: nobody pays for a voice they did not pick.
+  const failed = insteadOf === undefined ? null : calls.get(String(insteadOf));
+  if (failed === undefined || (failed && (failed.botId !== bot.id || failed.userId !== user.id || !failed.agent || s.engine !== 'auto'))) {
+    return c.json({ error: 'This call can’t move to another voice.' }, 409);
+  }
+  const callId = failed?.id ?? newId('call');
   const why: Why = { text: '' };
-  const minted = await mintSession(bot, s, user.actorId ?? user.id, why, !!subject, callId);
+  const minted = await mintSession(bot, s, user.actorId ?? user.id, why, !!subject, callId, !!failed);
   if (!minted) {
     return c.json(
       {
@@ -574,9 +582,10 @@ voiceApi.post('/session', async (c) => {
   const { provider, secret, voice } = minted;
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
-  const startRow = appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' }));
+  if (failed) console.warn(`[voice] a self-hosted call was not heard in the browser; it goes on with ${provider}`);
+  const { startedAt, startSeq } = failed ?? { startedAt: now(), startSeq: appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' })).seq };
   calls.set({
-    id: callId, botId: bot.id, userId: user.id, startedAt: now(), startSeq: startRow.seq, tasks: [],
+    id: callId, botId: bot.id, userId: user.id, startedAt, startSeq, tasks: failed?.tasks ?? [],
     ...(provider === 'local' ? { agent: { instructions, subject: subject || undefined, voice, speed: s.speed, language: s.language, userName: String(user.name || 'the user') } } : {}),
   });
   emitBot(bot.id);
@@ -598,6 +607,9 @@ voiceApi.post('/session', async (c) => {
     tools: VOICE_TOOLS,
     session: minted.session,
     room: minted.room,
+    // Self-hosted: where the sound goes when the browser can't reach LiveKit itself, and whether another voice can take over.
+    audioUrl: provider === 'local' && bridgeTarget() ? `${env.publicWsUrl}${AUDIO_PREFIX}` : undefined,
+    backup: provider === 'local' && s.engine === 'auto' && voiceProviders('call').some((p) => p !== 'local'),
   });
 });
 

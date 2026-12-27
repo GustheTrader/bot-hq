@@ -19,6 +19,7 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 | --- | --- | --- |
 | `LIVEKIT_URL` | calls | `wss://hq.example.com/livekit` (what the browser connects to) |
 | `LIVEKIT_PROXY_TARGET` | calls | `http://127.0.0.1:7880`: Bot HQ passes `/livekit` (signaling only) to a LiveKit on loopback |
+| `VOICE_BRIDGE_TARGET` | calls, where browsers can't reach LiveKit over UDP | `http://127.0.0.1:8898`: the voice bridge |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | calls | the key pair from the LiveKit server's config |
 | `LIVEKIT_AGENT_NAME` | calls | `bothq-voice` (default); the worker registers under this name |
 | `LOCAL_TTS_URL` | voice preview | `http://127.0.0.1:8880/v1` (Kokoro-FastAPI) |
@@ -30,17 +31,20 @@ Sprint 1 of the voice plan: voice calls, the voice preview and dictation with no
 
 Each bot can also be put on one engine (its panel → Voice chat → Engine): **Automatic** follows `VOICE_PROVIDER`, **Grok voice** uses only xAI (paid from the xAI API account, not a SuperGrok plan), and **Ollama voice** uses only this stack for listening and speaking. Its answers come from Bot HQ's free model: Ollama Cloud first, then that model's configured backups (or the worker's own `LLM_URL`, if set).
 
+**When the self-hosted voice is not heard.** On Automatic, a call that doesn't connect within 12 seconds, or whose bot says nothing for 15 seconds after it joined, goes on with the next provider (xAI, then OpenAI) as the same call, and the call bar names it. A bot put on Ollama voice never moves to a paid one.
+
 Each part works on its own. With only `LOCAL_STT_URL` set, dictation is local and calls use whatever else is set up.
 
 ## Running it on a Zo (herb)
 
-A Zo has no spare public port, so LiveKit listens on loopback and Bot HQ carries its signaling at `/livekit`. Audio goes straight to LiveKit's UDP port 7882. herb's NAT keeps the same public port for every peer and lets replies in from any address it has sent to (tested), and LiveKit finds the public address by STUN (`use_external_ip`). A caller behind a strict NAT would need a TURN server; none is set up yet.
+A Zo has no spare public port, so LiveKit listens on loopback and Bot HQ carries its signaling at `/livekit`. Its audio needs UDP, which a Zo's tunnels don't carry, and in tests from outside none of a browser's packets reached LiveKit's UDP port. So the sound goes over a WebSocket on Bot HQ's own address too: `/voice-audio` leads to the voice bridge (`bridge.py`, `VOICE_BRIDGE_TARGET`), which joins the LiveKit room for the browser. Without `VOICE_BRIDGE_TARGET` the browser joins the room itself over WebRTC, for a server with a public UDP port.
 
 | Part | Where | Service |
 | --- | --- | --- |
 | LiveKit 1.13 | `/opt/livekit` (`livekit.yaml`; keys in `/etc/livekit/keys.yaml`) | `livekit` |
 | Speech server (Whisper + Kokoro) | `/opt/bothq-voice/src/agents/voice-worker`, `127.0.0.1:8890` | `bothq-speech` |
 | Voice worker | same folder | `bothq-voice-worker` |
+| Voice bridge | same folder (`start.sh bridge`), `127.0.0.1:8898` | `bothq-voice-bridge` |
 
 Their settings are in `/etc/bothq-voice/env` (root only). To turn it on for production, add to Bot HQ's `.env`: `LIVEKIT_URL=wss://hq.5thdimentionagents.dev/livekit`, `LIVEKIT_PROXY_TARGET=http://127.0.0.1:7880`, the key pair, `LOCAL_TTS_URL` and `LOCAL_STT_URL` (`http://127.0.0.1:8890/v1`), and point the worker's `BOTHQ_URL` at `http://127.0.0.1:8797`. With LiveKit set, calls go self-hosted first (`VOICE_PROVIDER=xai` keeps xAI meanwhile).
 

@@ -10,23 +10,35 @@
 // - bothq.note (browser → worker): a [work_landed] note to say out loud.
 import type { Room, RemoteParticipant, RemoteTrack } from 'livekit-client';
 
-export interface LiveKitEvents {
+export interface SelfHostedEvents {
   /** The worker joined: the call is live. */
   onAgentJoined(): void;
-  /** The worker left or the room closed. */
+  /** The worker left or the room closed. An empty reason: it said goodbye and hung up. */
   onClosed(reason: string): void;
   onState(state: { listening: boolean; thinking: boolean; speaking: boolean }): void;
   onCaption(id: string, role: 'user' | 'assistant', text: string, final: boolean, mode: 'set' | 'append'): void;
   onTask(seq: number, request: string): void;
+  /** The bot's sound arrived here (WebRTC; over the bridge, onAudio tells). */
+  onHeard?(): void;
 }
 
-export class LiveKitLink {
+/** What a call needs from its connection to the self-hosted voice: LiveKitLink here, or BridgeLink (bridge.ts). */
+export interface SelfHostedLink {
+  /** How loud the bot is, when the link plays it itself; null when the call's own player does. */
+  level(): number | null;
+  setMuted(m: boolean): Promise<void> | void;
+  sendAudio?(pcm: Int16Array): void;
+  sendNote(text: string): void;
+  close(reason?: string): void;
+}
+
+export class LiveKitLink implements SelfHostedLink {
   private room: Room | null = null;
   private agent: RemoteParticipant | null = null;
   private audioEls: HTMLMediaElement[] = [];
   private closed = false;
 
-  constructor(private readonly ev: LiveKitEvents) {}
+  constructor(private readonly ev: SelfHostedEvents) {}
 
   async connect(url: string, token: string, mic: MediaStreamTrack) {
     const { Room, RoomEvent, Track } = await import('livekit-client');
@@ -49,6 +61,7 @@ export class LiveKitLink {
       const el = track.attach();
       el.autoplay = true;
       this.audioEls.push(el);
+      el.addEventListener('playing', () => this.ev.onHeard?.(), { once: true }); // subscribed is not yet heard
     });
     room.on(RoomEvent.Disconnected, () => this.close('Call dropped'));
 
@@ -103,7 +116,7 @@ export class LiveKitLink {
     this.audioEls = [];
     const room = this.room;
     this.room = null;
-    void room?.disconnect().catch(() => {});
+    void room?.disconnect(false).catch(() => {}); // the mic is the call's, and a backup voice may still need it
     if (reason) this.ev.onClosed(reason);
   }
 }

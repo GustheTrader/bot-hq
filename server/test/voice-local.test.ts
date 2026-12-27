@@ -176,6 +176,8 @@ test('LiveKit signaling is proxied at /livekit, to a loopback address only', asy
   assert.equal(stripPrefix('/livekit'), '/');
   assert.equal(stripPrefix('/livekitx/rtc'), null);
   assert.equal(stripPrefix('/api/voice/session'), null);
+  assert.equal(stripPrefix('/voice-audio', '/voice-audio'), '/');
+  assert.equal(stripPrefix('/voice-audiox', '/voice-audio'), null);
   for (const [raw, ok] of [['http://127.0.0.1:7880', true], ['http://localhost:7880/', true], ['http://10.0.0.5:7880', false], ['https://127.0.0.1:7880', false], ['http://127.0.0.1:7880/x', false], ['', false]] as const) {
     process.env.LIVEKIT_PROXY_TARGET = raw;
     assert.equal(!!livekitTarget(), ok, raw);
@@ -236,4 +238,62 @@ test('Ollama voice says what is missing when LiveKit is not set up', async () =>
   } finally { process.env.LIVEKIT_URL = url; db.prepare("UPDATE bots SET voice_engine='auto' WHERE id='bot-local'").run(); }
   assert.match(voiceUnavailableMessage('ollama', 'local HTTP 500', 'tts'), /did not answer \(local HTTP 500\)/, 'set up but failing is not "not set up"');
   assert.equal(isVoiceEngine('toString'), false);
+});
+
+test('a self-hosted call nobody heard goes on with xAI, as the same call', async () => {
+  const realFetch = globalThis.fetch;
+  let minted = 0;
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (!String(url).startsWith('https://api.x.ai/')) return realFetch(url, init);
+    minted++;
+    return Response.json({ value: 'secret', expires_at: 1 });
+  }) as typeof fetch;
+  const engine = (v: string) => db.prepare('UPDATE bots SET voice_engine=? WHERE id=?').run(v, 'bot-local');
+  const started = () => (db.prepare("SELECT body FROM rows WHERE bot_id='bot-local' AND kind='event'").all() as any[]).filter((r) => JSON.parse(r.body).call?.phase === 'started').length;
+  try {
+    const first = await (await json('/voice/session', { botId: 'bot-local' })).json() as any;
+    assert.deepEqual([first.provider, first.backup, first.audioUrl], ['local', true, undefined]);
+    assert.equal(minted, 0, 'xAI is not asked until it is needed');
+
+    const rows = started();
+    const next = await (await json('/voice/session', { botId: 'bot-local', insteadOf: first.callId })).json() as any;
+    assert.deepEqual([next.provider, next.callId, next.backup], ['xai', first.callId, false]);
+    assert.equal(started(), rows, 'still one call in the chat');
+    const worker = await app.request(`/voice-agent/${first.callId}/config`, { headers: { authorization: `Bearer ${voiceAgentToken(first.callId)}` } });
+    assert.equal(worker.status, 404, 'a worker that turns up late is not let in');
+
+    assert.equal((await json('/voice/session', { botId: 'bot-local', insteadOf: first.callId })).status, 409, 'only once');
+    assert.equal((await json('/voice/session', { botId: 'bot-local', insteadOf: 'call_unknown' })).status, 409);
+
+    engine('ollama');
+    const pinned = await (await json('/voice/session', { botId: 'bot-local' })).json() as any;
+    assert.equal(pinned.backup, false);
+    assert.equal((await json('/voice/session', { botId: 'bot-local', insteadOf: pinned.callId })).status, 409, 'nobody pays for a voice they did not pick');
+    assert.equal(minted, 1);
+  } finally { globalThis.fetch = realFetch; engine('auto'); }
+});
+
+test('with a voice bridge the sound goes through Bot HQ, to a loopback address only', async () => {
+  const { bridgeTarget, attachLivekitRelay } = await import('../src/livekit-proxy.js');
+  const { WebSocketServer, WebSocket } = await import('ws');
+  process.env.VOICE_BRIDGE_TARGET = 'http://10.0.0.5:8898';
+  assert.equal(bridgeTarget(), null);
+  const bridge = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  bridge.on('connection', (ws, req) => { ws.send(`path ${req.url} cookie ${req.headers.cookie ?? 'none'}`); ws.on('message', (m, binary) => ws.send(m, { binary })); });
+  await new Promise((r) => bridge.on('listening', r));
+  const hq = http.createServer();
+  attachLivekitRelay(hq);
+  await new Promise<void>((r) => hq.listen(0, '127.0.0.1', () => r()));
+  try {
+    process.env.VOICE_BRIDGE_TARGET = `http://127.0.0.1:${(bridge.address() as any).port}`;
+    assert.equal((await (await json('/voice/session', { botId: 'bot-local' })).json() as any).audioUrl, '/voice-audio');
+    const ws = new WebSocket(`ws://127.0.0.1:${(hq.address() as any).port}/voice-audio`, { headers: { cookie: 'session=private' } });
+    const got: [string, boolean][] = [];
+    await new Promise<void>((r, j) => {
+      ws.on('error', j);
+      ws.on('message', (m: Buffer, binary: boolean) => { got.push([m.toString(), binary]); if (got.length === 1) ws.send(Buffer.from('pcm')); else r(); });
+    });
+    ws.terminate();
+    assert.deepEqual(got, [['path / cookie none', false], ['pcm', true]]);
+  } finally { delete process.env.VOICE_BRIDGE_TARGET; bridge.close(); hq.close(); }
 });
