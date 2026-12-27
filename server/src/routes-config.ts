@@ -26,6 +26,7 @@ import { idleConfig, viewerCount } from './idle.js';
 import { listSubscriptions } from './subscriptions.js';
 import { ownsComputer as workspaceOwnsComputer } from './computer-owner.js';
 import { HQ_FREE } from './free-llm.js';
+import { GROK_PROVIDER } from './grok-central.js';
 import { cloudflareStatus, isCloudflareTest, testCloudflare } from './cloudflare-ai.js';
 import { allowDrawing } from './routes-avatars.js';
 import { sandboxUid } from './sandbox.js';
@@ -212,7 +213,7 @@ configApi.patch('/bots/:id/engine', async (c) => {
   const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
   const provider = p.provider !== undefined ? clean(p.provider) : b.provider ?? null;
   // Another account's bots use the free model through Bot HQ (free-llm.ts): no other provider is open to them.
-  if (p.provider !== undefined && provider && provider !== HQ_FREE && env.freeProvider === HQ_FREE && !workspaceOwnsComputer(b.user_id)) {
+  if (p.provider !== undefined && provider && provider !== HQ_FREE && env.freeProvider === HQ_FREE && !workspaceOwnsComputer(b.user_id) && !(b.central && provider === GROK_PROVIDER)) {
     return c.json({ error: 'Bots of this account use the free model.' }, 409);
   }
   // A model belongs to its provider: a new provider without a model of its own goes to that provider's default.

@@ -40,6 +40,7 @@ export function toBot(r: any): Bot {
     avatarColor: r.avatar_color,
     mode: r.mode,
     isPrimary: !!r.is_primary,
+    central: !!r.central,
     kind: r.kind === 'team' ? 'team' : 'agent',
     memberCount: r.kind === 'team' ? (db.prepare('SELECT COUNT(*) n FROM team_members WHERE team_id=?').get(r.id) as any).n : undefined,
     pinned: !!r.pinned,

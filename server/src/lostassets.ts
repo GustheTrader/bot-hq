@@ -28,6 +28,12 @@ export function mayOpenLostassets(personId: string): boolean {
   return !!row?.email && list.includes(row.email.trim().toLowerCase());
 }
 
+/** What the app wants from Bot HQ on each request: the key, and who is asking. */
+export function crmHeaders(personId: string): Record<string, string> {
+  const person = db.prepare('SELECT name, email FROM users WHERE id=?').get(personId) as { name?: string; email?: string } | undefined;
+  return { 'x-lostassets-key': process.env.LOSTASSETS_KEY ?? '', 'x-lostassets-user': encodeURIComponent([...(person?.name || person?.email || '')].slice(0, 80).join('')) };
+}
+
 const page = (text: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lost Assets</title><body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#e5e5e5;background:#071326"><p>${text} <a style="color:#7dd3fc" href="/" target="_top">Go to Bot HQ</a></p></body>`;
 const DROP_REQ = new Set(['host', 'cookie', 'authorization', 'x-api-key', 'x-actor', 'connection', 'content-length', 'accept-encoding']);
 
@@ -45,9 +51,7 @@ export async function proxyLostassets(c: Context): Promise<Response> {
   }
   const headers = new Headers();
   c.req.raw.headers.forEach((v, k) => { if (!DROP_REQ.has(k.toLowerCase()) && !/^x-lostassets-/i.test(k)) headers.set(k, v); });
-  headers.set('x-lostassets-key', process.env.LOSTASSETS_KEY ?? '');
-  const person = db.prepare('SELECT name, email FROM users WHERE id=?').get(user.actorId ?? user.id) as { name?: string; email?: string } | undefined;
-  headers.set('x-lostassets-user', encodeURIComponent([...(person?.name || person?.email || '')].slice(0, 80).join('')));
+  for (const [k, v] of Object.entries(crmHeaders(user.actorId ?? user.id))) headers.set(k, v);
   const res = await forwardTo(c, lostassetsUrl(), path, headers, '/lostassets', 'Lost Assets');
   if (path === '/api/crm/research' && c.req.method === 'POST' && res.ok) kickLostassetsResearch();
   // People's records must not stay in any cache, whatever the app says. Its scripts and styles may.

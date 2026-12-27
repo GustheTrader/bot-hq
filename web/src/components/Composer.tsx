@@ -24,6 +24,12 @@ const setQuotes = (botId: string, change: (quotes: string[]) => string[]) => {
   set({ quotes: { ...quotes, [botId]: change(quotes[botId] ?? []) } });
 };
 
+/** Puts text in a bot's message box for the person to finish and send. */
+export function prefillMessage(botId: string, text: string) {
+  drafts.set(botId, text);
+  window.dispatchEvent(new CustomEvent('grokbot:prefill', { detail: botId }));
+}
+
 let nextFile = 0;
 
 export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
@@ -47,6 +53,16 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   // Per-bot drafts.
   useEffect(() => { setText(drafts.get(bot.id) ?? ''); setCaret(0); setError(null); ref.current?.focus(); }, [bot.id]);
   useEffect(() => { drafts.set(bot.id, text); }, [bot.id, text]);
+
+  useEffect(() => {
+    const fill = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== bot.id) return;
+      setText(drafts.get(bot.id) ?? '');
+      ref.current?.focus();
+    };
+    window.addEventListener('grokbot:prefill', fill);
+    return () => window.removeEventListener('grokbot:prefill', fill);
+  }, [bot.id]);
 
   // Auto-grow.
   useLayoutEffect(() => {
