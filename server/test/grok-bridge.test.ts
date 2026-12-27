@@ -46,3 +46,26 @@ test('a key file is re-read per request, so emptying or deleting it revokes with
   assert.equal((await get(key)).status, 401);
   delete process.env.GROK_INTEGRATION_KEY_SHA256_FILE;
 });
+
+test('a busy bridge port does not stop the server: the bridge waits and takes it once it is free', async () => {
+  const { startGrokBridge } = await import('../src/routes-grok.js');
+  const net = await import('node:net');
+  const { once } = await import('node:events');
+  const other = net.createServer().listen(0, '127.0.0.1');
+  await once(other, 'listening');
+  const { port } = other.address() as { port: number };
+  const before = { GROK_BRIDGE_PORT: process.env.GROK_BRIDGE_PORT, GROK_BRIDGE_HOST: process.env.GROK_BRIDGE_HOST };
+  Object.assign(process.env, { GROK_BRIDGE_PORT: String(port), GROK_BRIDGE_HOST: '127.0.0.1' });
+  const bridge = startGrokBridge(20)!;
+  try {
+    await once(bridge, 'error'); // without the bridge's own listener this error would end the process
+    assert.equal(bridge.listening, false);
+    const up = once(bridge, 'listening');
+    other.close();
+    await up;
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 404);
+  } finally {
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    bridge.close(); other.close();
+  }
+});

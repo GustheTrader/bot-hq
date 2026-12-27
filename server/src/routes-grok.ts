@@ -209,12 +209,21 @@ grokApi.post('/jobs/:id/reply', async (c) => {
 });
 
 /** The bridge's own listener. Off unless GROK_BRIDGE_PORT is set; host defaults to 127.0.0.1 (see grok-guard.ts). */
-export function startGrokBridge() {
+export function startGrokBridge(retryMs = 5000) {
   const port = Number(process.env.GROK_BRIDGE_PORT);
   if (!port) { console.log('[grok bridge] listener off (GROK_BRIDGE_PORT unset)'); return null; }
   const host = process.env.GROK_BRIDGE_HOST || '127.0.0.1';
   const root = new Hono();
   root.route('/api/integrations/grok', grokApi);
   root.all('*', (c) => c.json({ error: 'not found' }, 404));
-  return serve({ fetch: root.fetch, port, hostname: host }, (info) => console.log(`[grok bridge] listening on ${host}:${info.port}`));
+  const server = serve({ fetch: root.fetch, port, hostname: host }, (info) => console.log(`[grok bridge] listening on ${host}:${info.port}`));
+  // Another program can hold the port for a while (an outgoing connection may be given it). The bridge waits its turn:
+  // without a listener here the error would stop all of Bot HQ.
+  server.on('error', (e: NodeJS.ErrnoException) => {
+    if (server.listening) return void console.warn('[grok bridge]', e.message);
+    const again = e.code === 'EADDRINUSE';
+    console.warn(`[grok bridge] not listening on ${host}:${port}: ${e.message}${again ? '; trying again' : ''}`);
+    if (again) setTimeout(() => server.listen(port, host), retryMs).unref();
+  });
+  return server;
 }
