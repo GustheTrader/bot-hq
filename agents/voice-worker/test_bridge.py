@@ -53,10 +53,12 @@ class Places(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(bridge.valid(token(secret="")))
 
     async def test_strangers_take_no_place(self):
-        joined, hold = [], asyncio.Event()
+        joined, full, hold = [], asyncio.Event(), asyncio.Event()
 
         async def run(self, t):
             joined.append(t)
+            if len(joined) == bridge.MAX_CALLS:
+                full.set()
             await hold.wait()
 
         with mock.patch.object(bridge.Bridge, "run", run), mock.patch.object(bridge.Bridge, "close", mock.AsyncMock()):
@@ -67,8 +69,7 @@ class Places(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ws.closed, 1008, first[:30])
             good = json.dumps({"type": "join", "token": token()})
             calls = [asyncio.create_task(bridge.handle(Socket(good))) for _ in range(bridge.MAX_CALLS)]
-            await asyncio.sleep(0.05)
-            self.assertEqual(len(joined), bridge.MAX_CALLS)
+            await asyncio.wait_for(full.wait(), 10)
             late = Socket(good)
             await bridge.handle(late)
             self.assertEqual(late.closed, 1013)

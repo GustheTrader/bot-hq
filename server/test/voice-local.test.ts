@@ -258,7 +258,9 @@ test('a self-hosted call nobody heard goes on with xAI, as the same call', async
     const rows = started();
     const landed = [{ taskSeq: 7, outcome: 'done', note: '[work_landed] ok' }];
     db.prepare('UPDATE voice_calls SET tasks=?, landed=? WHERE id=?').run('["look it up"]', JSON.stringify(landed), first.callId);
-    const next = await (await json('/voice/session', { botId: 'bot-local', insteadOf: first.callId })).json() as any;
+    const both = await Promise.all([1, 2].map(() => json('/voice/session', { botId: 'bot-local', insteadOf: first.callId })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], 'asked twice at once, it moves once');
+    const next = await both.find((r) => r.status === 200)!.json() as any;
     assert.deepEqual([next.provider, next.callId, next.backup], ['xai', first.callId, false]);
     assert.equal(started(), rows, 'still one call in the chat');
     const kept = db.prepare('SELECT tasks, landed FROM voice_calls WHERE id=?').get(first.callId) as any;

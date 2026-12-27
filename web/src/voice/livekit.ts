@@ -42,6 +42,7 @@ export class LiveKitLink implements SelfHostedLink {
   private room: Room | null = null;
   private agent: RemoteParticipant | null = null;
   private audioEls: HTMLMediaElement[] = [];
+  private tracks = new Set<RemoteTrack>();
   private closed = false;
 
   constructor(private readonly ev: SelfHostedEvents) {}
@@ -67,8 +68,10 @@ export class LiveKitLink implements SelfHostedLink {
       const el = track.attach();
       el.autoplay = true;
       this.audioEls.push(el);
+      this.tracks.add(track);
       void this.listen(track);
     });
+    room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => this.tracks.delete(track));
     room.on(RoomEvent.Disconnected, () => this.close('Call dropped'));
 
     room.registerTextStreamHandler('lk.transcription', async (reader, from) => {
@@ -97,7 +100,7 @@ export class LiveKitLink implements SelfHostedLink {
 
   /** Says once that the bot was heard: its sound arrived here and was not silence. A silent track plays too. */
   private async listen(track: RemoteTrack) {
-    while (!this.closed) {
+    while (!this.closed && this.tracks.has(track)) {
       if (loud(await track.getRTCStatsReport().catch(() => undefined))) { this.ev.onHeard?.(); return; }
       await new Promise((r) => setTimeout(r, 250));
     }
