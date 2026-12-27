@@ -287,6 +287,10 @@ test('with a voice bridge the sound goes through Bot HQ, to a loopback address o
   try {
     process.env.VOICE_BRIDGE_TARGET = `http://127.0.0.1:${(bridge.address() as any).port}`;
     assert.equal((await (await json('/voice/session', { botId: 'bot-local' })).json() as any).audioUrl, '/voice-audio');
+    const url = process.env.LIVEKIT_URL;
+    process.env.LIVEKIT_URL = 'wss://hq.example.test/livekit';
+    assert.equal((await (await json('/voice/session', { botId: 'bot-local' })).json() as any).audioUrl, 'wss://hq.example.test/voice-audio');
+    process.env.LIVEKIT_URL = url;
     const ws = new WebSocket(`ws://127.0.0.1:${(hq.address() as any).port}/voice-audio`, { headers: { cookie: 'session=private' } });
     const got: [string, boolean][] = [];
     await new Promise<void>((r, j) => {

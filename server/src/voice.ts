@@ -552,6 +552,9 @@ async function mintSession(bot: any, s: { voice: string; speed: number; language
 }
 voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), languages: LANGUAGES, speeds: SPEEDS, engines: listEngines() }));
 
+/** The bridge on this server's address: the one LIVEKIT_URL already uses for signaling, else the page's own. */
+const audioUrl = () => `${livekit().url.match(/^(.*)\/livekit$/)?.[1] ?? env.publicWsUrl}${AUDIO_PREFIX}`;
+
 voiceApi.post('/session', async (c) => {
   const user = c.get('user');
   const { botId, about, aboutAsMessage, insteadOf } = await c.req.json<{ botId: string; about?: unknown; aboutAsMessage?: unknown; insteadOf?: unknown }>().catch(() => ({ botId: '', about: undefined, aboutAsMessage: false, insteadOf: undefined }));
@@ -608,7 +611,7 @@ voiceApi.post('/session', async (c) => {
     session: minted.session,
     room: minted.room,
     // Self-hosted: where the sound goes when the browser can't reach LiveKit itself, and whether another voice can take over.
-    audioUrl: provider === 'local' && bridgeTarget() ? `${env.publicWsUrl}${AUDIO_PREFIX}` : undefined,
+    audioUrl: provider === 'local' && bridgeTarget() ? audioUrl() : undefined,
     backup: provider === 'local' && s.engine === 'auto' && voiceProviders('call').some((p) => p !== 'local'),
   });
 });
