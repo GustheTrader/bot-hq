@@ -148,7 +148,11 @@ class VoiceCall {
       this.sess = await voiceApi.session(this.botId, this.about);
       if (this.ended) { void voiceApi.end(this.botId, this.sess.callId, [], 'Cancelled'); return; }
       setV({ callId: this.sess.callId });
-      if (this.sess.provider === 'local') await this.connectSelfHosted(this.sess);
+      if (this.sess.provider === 'local') {
+        const sess = this.sess;
+        // Once the call has moved to the backup, whatever happens to the first connection no longer matters.
+        await this.connectSelfHosted(sess).catch((e) => { if (this.sess === sess) throw e; });
+      }
       else this.connect(this.sess);
     } catch (e) {
       this.fail((e as Error).message || 'Could not start the call');
@@ -235,14 +239,14 @@ class VoiceCall {
     this.connectTimer = setTimeout(() => { if (!gone() && !this.ready) this.fail('Couldn’t connect the call (the voice agent did not join)'); }, sess.backup ? 12000 : 25000);
     if (sess.audioUrl) {
       const { BridgeLink } = await import('./bridge');
-      if (this.ended) return;
+      if (this.ended || this.sess !== sess) return; // it took so long to load that the backup took over
       const link = new BridgeLink({ ...events, onAudio: (pcm) => { if (!gone()) { this.hear(); this.player.push(pcm); } } });
       this.lk = lk = link;
       link.connect(sess.audioUrl, sess.clientSecret);
       return;
     }
     const { LiveKitLink } = await import('./livekit');
-    if (this.ended) return;
+    if (this.ended || this.sess !== sess) return;
     const track = this.stream?.getAudioTracks()[0];
     if (!track) { this.end('No microphone track'); return; }
     const link = new LiveKitLink({ ...events, onHeard: () => { if (!gone()) this.hear(); } });

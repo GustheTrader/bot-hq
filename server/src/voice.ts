@@ -383,6 +383,8 @@ const calls = {
     db.prepare('INSERT OR REPLACE INTO voice_calls(id,bot_id,user_id,started_at,start_seq,tasks,agent) VALUES (?,?,?,?,?,?,?)')
       .run(call.id, call.botId, call.userId, call.startedAt, call.startSeq, JSON.stringify(call.tasks), call.agent ? JSON.stringify(call.agent) : null);
   },
+  /** The self-hosted voice was not heard: the worker is let out, and the rest of the call stays. False: it ended meanwhile. */
+  leaveWorker: (id: string) => db.prepare('UPDATE voice_calls SET agent=NULL WHERE id=?').run(id).changes > 0,
   addTask(id: string, task: string) {
     const call = calls.get(id);
     if (call) db.prepare('UPDATE voice_calls SET tasks=? WHERE id=?').run(JSON.stringify([...call.tasks, task]), id);
@@ -585,10 +587,12 @@ voiceApi.post('/session', async (c) => {
   const { provider, secret, voice } = minted;
   const instructions = minted.instructions; // the person on the call, even a workspace member
 
-  if (failed) console.warn(`[voice] a self-hosted call was not heard in the browser; it goes on with ${provider}`);
-  const { startedAt, startSeq } = failed ?? { startedAt: now(), startSeq: appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' })).seq };
-  calls.set({
-    id: callId, botId: bot.id, userId: user.id, startedAt, startSeq, tasks: failed?.tasks ?? [],
+  if (failed) {
+    if (!calls.leaveWorker(callId)) return c.json({ error: 'This call has ended.' }, 409);
+    console.warn(`[voice] a self-hosted call was not heard in the browser; it goes on with ${provider}`);
+  } else calls.set({
+    id: callId, botId: bot.id, userId: user.id, startedAt: now(), tasks: [],
+    startSeq: appendRow(bot.id, 'event', callEvent(`Voice call with ${bot.name} started`, { id: callId, phase: 'started' })).seq,
     ...(provider === 'local' ? { agent: { instructions, subject: subject || undefined, voice, speed: s.speed, language: s.language, userName: String(user.name || 'the user') } } : {}),
   });
   emitBot(bot.id);

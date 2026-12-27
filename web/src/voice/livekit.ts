@@ -32,6 +32,12 @@ export interface SelfHostedLink {
   close(reason?: string): void;
 }
 
+/** Whether a received track has carried sound: totalAudioEnergy stays at (almost) nothing for silence. */
+export function loud(stats: Iterable<[string, any]> | undefined): boolean {
+  for (const [, s] of stats ?? []) if (s.type === 'inbound-rtp' && s.totalAudioEnergy > 1e-5) return true;
+  return false;
+}
+
 export class LiveKitLink implements SelfHostedLink {
   private room: Room | null = null;
   private agent: RemoteParticipant | null = null;
@@ -61,7 +67,7 @@ export class LiveKitLink implements SelfHostedLink {
       const el = track.attach();
       el.autoplay = true;
       this.audioEls.push(el);
-      el.addEventListener('playing', () => this.ev.onHeard?.(), { once: true }); // subscribed is not yet heard
+      void this.listen(track);
     });
     room.on(RoomEvent.Disconnected, () => this.close('Call dropped'));
 
@@ -87,6 +93,14 @@ export class LiveKitLink implements SelfHostedLink {
     await room.connect(url, token, { autoSubscribe: true });
     await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone, name: 'mic' });
     for (const p of room.remoteParticipants.values()) seeAgent(p);
+  }
+
+  /** Says once that the bot was heard: its sound arrived here and was not silence. A silent track plays too. */
+  private async listen(track: RemoteTrack) {
+    while (!this.closed) {
+      if (loud(await track.getRTCStatsReport().catch(() => undefined))) { this.ev.onHeard?.(); return; }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
 
   private readState(attrs: Record<string, string>) {

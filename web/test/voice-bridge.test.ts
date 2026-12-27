@@ -53,3 +53,9 @@ test('a call over the bridge: join, sound both ways, captions, and how it ends',
     assert.deepEqual(log, [['closed', 'Call dropped']]);
   } finally { [g.WebSocket, g.location] = before; }
 });
+
+test('over WebRTC, a bot is heard once its track carried sound, not when silence plays', async () => {
+  const { loud } = await import('../src/voice/livekit');
+  const track = (totalAudioEnergy?: number) => new Map<string, any>([['c', { type: 'codec' }], ['a', { type: 'inbound-rtp', totalAudioEnergy }]]);
+  assert.deepEqual([undefined, track(), track(0), track(1e-8), track(0.002)].map(loud), [false, false, false, false, true]);
+});

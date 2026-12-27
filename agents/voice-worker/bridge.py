@@ -9,16 +9,20 @@ What passes over the socket (web/src/voice/bridge.ts is the other end):
   browser → here   {"type":"join","token":<room token>} first; then binary PCM16 mono 24 kHz (the mic), {"type":"note","text"}
   here → browser   binary PCM16 mono 24 kHz (the bot); {"type":"agent"} the worker joined; "state", "caption", "task"; "closed"
 
-The room token is the caller's pass: LiveKit checks it, so this process holds no key.
-Settings: LIVEKIT_URL (ws://127.0.0.1:7880), VOICE_BRIDGE_PORT (8898, loopback only), VOICE_BRIDGE_MAX (8 calls).
+The room token is the caller's pass. It is checked here first, so only a call Bot HQ started takes one of the places.
+Settings: LIVEKIT_API_SECRET (as Bot HQ's), LIVEKIT_URL (ws://127.0.0.1:7880), VOICE_BRIDGE_PORT (8898, loopback only), VOICE_BRIDGE_MAX (8 calls).
 """
 from __future__ import annotations
 
 import array
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
+import time
 
 from livekit import rtc
 from websockets.asyncio.server import ServerConnection, serve
@@ -27,6 +31,7 @@ from websockets.exceptions import ConnectionClosed
 log = logging.getLogger("bothq-bridge")
 
 LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "ws://127.0.0.1:7880")
+SECRET = os.environ.get("LIVEKIT_API_SECRET", "")
 PORT = int(os.environ.get("VOICE_BRIDGE_PORT", "8898"))
 MAX_CALLS = int(os.environ.get("VOICE_BRIDGE_MAX", "8"))
 RATE = 24000
@@ -46,6 +51,18 @@ def is_agent(p: rtc.RemoteParticipant) -> bool:
 def quiet(pcm: bytes) -> bool:
     samples = array.array("h", pcm)
     return not samples or max(max(samples), -min(samples)) < 40
+
+
+def valid(token: str) -> bool:
+    """A room token Bot HQ signed (server/src/voice-local.ts, livekitToken) that has not run out."""
+    try:
+        head, body, sig = token.split(".")
+        part = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        good = hmac.new(SECRET.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+        claims = json.loads(part(body))
+        return bool(SECRET) and hmac.compare_digest(good, part(sig)) and claims["exp"] > time.time() and claims["video"]["roomJoin"] is True
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 class Bridge:
@@ -139,11 +156,8 @@ class Bridge:
         if pcm and self.mic.queued_duration < MAX_MIC_BACKLOG_S:
             await self.mic.capture_frame(rtc.AudioFrame(pcm, RATE, 1, len(pcm) // 2))
 
-    async def run(self) -> None:
-        first = json.loads(await asyncio.wait_for(self.ws.recv(), 10))
-        if first.get("type") != "join" or not isinstance(first.get("token"), str):
-            return
-        await self.join(first["token"])
+    async def run(self, token: str) -> None:
+        await self.join(token)
         async for m in self.ws:
             if isinstance(m, bytes):
                 await self.hear(m)
@@ -161,13 +175,21 @@ class Bridge:
 
 async def handle(ws: ServerConnection) -> None:
     global calls
+    try:
+        first = json.loads(await asyncio.wait_for(ws.recv(), 10))
+        token = first["token"] if first["type"] == "join" else ""
+    except (ConnectionClosed, asyncio.TimeoutError, ValueError, KeyError, TypeError):
+        token = ""
+    if not isinstance(token, str) or not valid(token):
+        await ws.close(1008, "not a call")
+        return
     if calls >= MAX_CALLS:
         await ws.close(1013, "too many calls")
         return
     calls += 1
     bridge = Bridge(ws)
     try:
-        await bridge.run()
+        await bridge.run(token)
     except (ConnectionClosed, asyncio.TimeoutError, ValueError, AttributeError):
         pass  # the browser left, or never spoke our language
     except Exception as e:  # noqa: BLE001 - a room that can't be joined ends this call, not the others
@@ -182,6 +204,8 @@ async def handle(ws: ServerConnection) -> None:
 
 
 async def main() -> None:
+    if not SECRET:
+        raise SystemExit("LIVEKIT_API_SECRET is not set")
     # Pings keep the socket open through proxies that close quiet ones.
     async with serve(handle, "127.0.0.1", PORT, max_size=64 * 1024, ping_interval=20, ping_timeout=20, compression=None):
         log.info("voice bridge on 127.0.0.1:%s → %s", PORT, LIVEKIT_URL)

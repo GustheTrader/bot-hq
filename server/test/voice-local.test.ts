@@ -256,9 +256,13 @@ test('a self-hosted call nobody heard goes on with xAI, as the same call', async
     assert.equal(minted, 0, 'xAI is not asked until it is needed');
 
     const rows = started();
+    const landed = [{ taskSeq: 7, outcome: 'done', note: '[work_landed] ok' }];
+    db.prepare('UPDATE voice_calls SET tasks=?, landed=? WHERE id=?').run('["look it up"]', JSON.stringify(landed), first.callId);
     const next = await (await json('/voice/session', { botId: 'bot-local', insteadOf: first.callId })).json() as any;
     assert.deepEqual([next.provider, next.callId, next.backup], ['xai', first.callId, false]);
     assert.equal(started(), rows, 'still one call in the chat');
+    const kept = db.prepare('SELECT tasks, landed FROM voice_calls WHERE id=?').get(first.callId) as any;
+    assert.deepEqual([JSON.parse(kept.tasks), JSON.parse(kept.landed)], [['look it up'], landed], 'its work and results stay with it');
     const worker = await app.request(`/voice-agent/${first.callId}/config`, { headers: { authorization: `Bearer ${voiceAgentToken(first.callId)}` } });
     assert.equal(worker.status, 404, 'a worker that turns up late is not let in');
 
@@ -293,10 +297,12 @@ test('with a voice bridge the sound goes through Bot HQ, to a loopback address o
     process.env.LIVEKIT_URL = url;
     const ws = new WebSocket(`ws://127.0.0.1:${(hq.address() as any).port}/voice-audio`, { headers: { cookie: 'session=private' } });
     const got: [string, boolean][] = [];
+    let timer: NodeJS.Timeout | undefined;
     await new Promise<void>((r, j) => {
+      timer = setTimeout(() => j(new Error('the relay did not answer')), 5000);
       ws.on('error', j);
       ws.on('message', (m: Buffer, binary: boolean) => { got.push([m.toString(), binary]); if (got.length === 1) ws.send(Buffer.from('pcm')); else r(); });
-    });
+    }).finally(() => clearTimeout(timer));
     ws.terminate();
     assert.deepEqual(got, [['path / cookie none', false], ['pcm', true]]);
   } finally { delete process.env.VOICE_BRIDGE_TARGET; bridge.close(); hq.close(); }
