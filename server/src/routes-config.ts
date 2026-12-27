@@ -35,7 +35,7 @@ import { setProviderKey } from './provider-apply.js';
 import { routerReport } from './model-router.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
 import { HARNESSES, harnessHidden, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
-import { interrupt } from './agent/loop.js';
+import { interrupt, runInBotQueue } from './agent/loop.js';
 import { checkBot } from './engine-check.js';
 import type { LibraryFile, Skill } from './types.js';
 
@@ -219,6 +219,10 @@ configApi.patch('/bots/:id/engine', async (c) => {
   // A model belongs to its provider: a new provider without a model of its own goes to that provider's default.
   const model = p.model !== undefined ? clean(p.model) : provider !== (b.provider ?? null) ? null : b.model ?? null;
   db.prepare('UPDATE bots SET provider=?, model=?, updated_at=? WHERE id=?').run(provider, model, now(), b.id);
+  // The computer's Grok sign-in is linked in as the engine starts (engine.ts), so a bot moved onto Grok starts again.
+  if (provider === GROK_PROVIDER && b.provider !== GROK_PROVIDER && workspaceOwnsComputer(b.user_id) && engineKind(b.id) === 'managed') {
+    runInBotQueue(b.id, () => restartEngine(b.id)).catch((e) => console.warn('[engine] restart on Grok failed', b.id, e?.message ?? e));
+  }
   emitBot(b.id);
   return c.json({ engine: await engineInfo(b.id) });
 });

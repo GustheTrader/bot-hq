@@ -1,4 +1,4 @@
-import type { ServerEvent, VoiceOption } from '@shared/types';
+import type { ServerEvent, VoiceEngineOption, VoiceOption } from '@shared/types';
 
 export interface VoiceSession {
   callId: string;
@@ -26,7 +26,7 @@ export interface VoiceSession {
 /** The record a call was started about; the server keeps only these fields (server/src/voice.ts, callSubject). */
 export interface CallSubject { kind: 'contact' | 'company'; name?: string | null; email?: string | null; company?: string | null; domain?: string | null; id?: string | null }
 
-export interface VoiceOptions { voices: VoiceOption[]; languages: { code: string; name: string }[]; speeds: number[] }
+export interface VoiceOptions { voices: VoiceOption[]; languages: { code: string; name: string }[]; speeds: number[]; engines?: VoiceEngineOption[] }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`/api/voice${path}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -62,7 +62,7 @@ export const voiceApi = {
   },
   async preview(p: { botId: string; voice?: string; speed?: number; language?: string; text?: string }): Promise<Int16Array> {
     const res = await fetch('/api/voice/preview', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...p, codec: 'pcm' }) });
-    if (!res.ok) throw new Error('Preview unavailable');
+    if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? 'Preview unavailable');
     const buf = await res.arrayBuffer();
     return new Int16Array(buf, 0, buf.byteLength >> 1);
   },

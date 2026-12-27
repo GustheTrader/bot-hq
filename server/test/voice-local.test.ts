@@ -192,3 +192,46 @@ test('LiveKit signaling is proxied at /livekit, to a loopback address only', asy
   delete process.env.LIVEKIT_PROXY_TARGET;
   assert.equal((await app2.request('/livekit/rtc/validate')).status, 404);
 });
+
+test('a bot put on one voice engine uses only that one', async () => {
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  let xaiStatus = 200;
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (!String(url).startsWith('https://api.x.ai/')) return realFetch(url, init);
+    asked.push(String(url));
+    return xaiStatus === 200 ? Response.json({ value: 'secret', expires_at: 1 }) : new Response('{"error":"used all available credits"}', { status: xaiStatus });
+  }) as typeof fetch;
+  const engine = (v: string) => db.prepare('UPDATE bots SET voice_engine=? WHERE id=?').run(v, 'bot-local');
+  try {
+    const { engines } = await (await app.request('/voice/options')).json() as any;
+    assert.deepEqual(engines.map((e: any) => [e.id, e.ready]), [['auto', true], ['grok', true], ['ollama', true]]);
+
+    engine('ollama');
+    assert.equal((await (await json('/voice/session', { botId: 'bot-local' })).json() as any).provider, 'local');
+    assert.equal(asked.length, 0, 'xAI is never asked');
+
+    engine('grok'); // though the self-hosted voice is set up and comes first on Automatic
+    const s = await (await json('/voice/session', { botId: 'bot-local' })).json() as any;
+    assert.deepEqual([s.provider, s.voice], ['xai', 'rex']);
+
+    xaiStatus = 403;
+    const r = await json('/voice/session', { botId: 'bot-local' });
+    assert.equal(r.status, 502, 'no silent switch to another engine');
+    const e = await r.json() as any;
+    assert.deepEqual(e.providersTried, ['xai']);
+    assert.match(e.error, /out of credit.*Ollama voice/);
+  } finally { globalThis.fetch = realFetch; engine('auto'); }
+});
+
+test('Ollama voice says what is missing when LiveKit is not set up', async () => {
+  const { voiceUnavailableMessage, isVoiceEngine } = await import('../src/voice.js');
+  const url = process.env.LIVEKIT_URL;
+  delete process.env.LIVEKIT_URL;
+  try {
+    db.prepare("UPDATE bots SET voice_engine='ollama' WHERE id='bot-local'").run();
+    assert.equal((await json('/voice/session', { botId: 'bot-local' })).status, 502);
+    assert.match(voiceUnavailableMessage('ollama'), /not set up on this server/);
+  } finally { process.env.LIVEKIT_URL = url; db.prepare("UPDATE bots SET voice_engine='auto' WHERE id='bot-local'").run(); }
+  assert.equal(isVoiceEngine('toString'), false);
+});

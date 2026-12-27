@@ -10,6 +10,7 @@ import { useStore } from '../store';
 import { ChatView } from './ChatView';
 import { prefillMessage } from './Composer';
 import { LiveSignal } from './LiveSignal';
+import { VoiceSettings } from './VoiceSettings';
 import { ConfirmButton, Segmented } from './config/ui';
 
 const message = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
@@ -136,6 +137,11 @@ function Workbench({ state, reload }: { state: GrokCentral; reload: () => Promis
   useEffect(() => { if (id && useStore.getState().selectedBotId !== id) useStore.getState().selectBot(id); }, [id]);
   const ready = useStore((s) => !!id && s.selectedBotId === id);
 
+  // A turn that just ended may have found the Grok sign-in refused: checking again brings the sign-in screen back.
+  const running = useStore((s) => !!id && !!s.live[id]?.isRunning);
+  const wasRunning = useRef(false);
+  useEffect(() => { if (wasRunning.current && !running) void reload(); wasRunning.current = running; }, [running, reload]);
+
   if (error) return <main className="chat grok-page"><Notice title="Grok Central isn’t ready" text={error} action="Try again" onAction={() => { void setup(); }} /></main>;
   if (!bot || !ready) return <main className="chat grok-page"><p className="grok-signin__note" role="status">Setting up Grok Central…</p></main>;
 
@@ -204,6 +210,9 @@ function RunSettings({ bot, state, reload }: { bot: Bot; state: GrokCentral; rel
           <button type="button" className="btn btn--primary btn--sm" disabled={saving} onClick={() => run(async () => { setSaving(true); try { await configApi.updateBot(bot.id, { instructions: text }); } finally { setSaving(false); } })}>{saving ? 'Saving…' : 'Save instructions'}</button>
         )}
       </div>
+
+      <h2 className="grok-panel__title">Voice</h2>
+      <VoiceSettings bot={bot} />
 
       <h2 className="grok-panel__title">Crew</h2>
       <p className="grok-panel__hint">Who Grok can hand work to, lowest cost first.</p>

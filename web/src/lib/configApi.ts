@@ -108,7 +108,7 @@ export interface KeyProviderRow { id: string; name: string; keyUrl: string; note
 export interface MyKeys { computer: boolean; manage: boolean; deepseek?: boolean; keys: KeyProviderRow[] }
 export interface KeyList { providers: KeyProviderRow[]; manage?: boolean; failed?: number }
 
-export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode' | 'voice' | 'voiceSpeed' | 'voiceLanguage'>>;
+export type BotPatch =Partial<Pick<Bot, 'name' | 'label' | 'description' | 'instructions' | 'avatarShape' | 'avatarColor' | 'avatarImage' | 'effort' | 'mode' | 'spaceId' | 'codeMode' | 'voice' | 'voiceSpeed' | 'voiceLanguage' | 'voiceEngine'>>;
 
 /** The fields of a persona that can be sent when making or changing one. */
 export type PersonaInput = Partial<Pick<Persona, 'name' | 'label' | 'description' | 'instructions' | 'avatarImage' | 'voice' | 'voiceSpeed' | 'voiceLanguage'>>;

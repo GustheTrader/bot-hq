@@ -183,3 +183,19 @@ test('a newcomer’s Grok Central becomes a regular bot, so a workspace has one 
 });
 
 test.after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref(); });
+
+test('a Grok sign-in xAI has refused counts as signed out, so the page offers the sign-in again', async () => {
+  const pool = (...status: (string | null)[]) => grokFile(owner, { credential_pool: { 'xai-oauth': status.map((last_status) => ({ access_token: 'x', last_status })) } });
+  pool('dead');
+  assert.equal(M.signedIn(owner, 'grok'), false);
+  assert.equal((await (await call(grokCentralApi, owner, '/')).json() as any).signedIn, false);
+  pool('dead', null);
+  assert.equal(M.signedIn(owner, 'grok'), true, 'a new sign-in beside the dead one');
+  grokFile(owner, { providers: { 'xai-oauth': { tokens: {} } } });
+  assert.equal(M.signedIn(owner, 'grok'), false, 'its tokens were taken out');
+});
+
+test('a new bot’s copy of the computer’s sign-ins leaves the Grok one out', () => {
+  const f = M.withoutGrok({ providers: { 'xai-oauth': {}, 'openai-codex': { a: 1 } }, credential_pool: { 'xai-oauth': [{}], openrouter: [{ b: 2 }] } });
+  assert.deepEqual(f, { providers: { 'openai-codex': { a: 1 } }, credential_pool: { openrouter: [{ b: 2 }] } });
+});

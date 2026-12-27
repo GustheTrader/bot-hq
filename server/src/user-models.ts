@@ -54,7 +54,18 @@ export function signedIn(userId: string, p: ModelProvider): boolean {
   if (p === 'claude') return !!f.claudeAiOauth?.accessToken;
   if (p === 'codex') return !!f.tokens?.access_token;
   if (p === 'gemini') return !!(f.refresh_token || f.access_token);
-  return !!(f.providers?.['xai-oauth'] || (Array.isArray(f.credential_pool?.['xai-oauth']) && f.credential_pool['xai-oauth'].length));
+  return grokUsable(f);
+}
+
+/**
+ * Hermes keeps a sign-in xAI has refused in the file for a day, marked "dead" (or with its tokens taken out), so its
+ * being there is not enough: it would leave the page with a bot that cannot answer and no way to sign in again.
+ */
+function grokUsable(f: any): boolean {
+  const t = f.providers?.['xai-oauth']?.tokens;
+  if (t?.access_token || t?.refresh_token) return true;
+  const pool = f.credential_pool?.['xai-oauth'];
+  return Array.isArray(pool) && pool.some((e: any) => e && e.last_status !== 'dead');
 }
 
 /** The plan name, read from the sign-in file (never a token). */
@@ -215,12 +226,18 @@ export function signOut(userId: string, p: ModelProvider) {
   changed(userId);
 }
 
-/** Drops the xAI sign-in from a Hermes auth.json and keeps everything else in it (written whole, then renamed in). */
+/** A Hermes auth.json without its xAI sign-in, everything else kept. */
+export function withoutGrok(f: any): any {
+  if (f?.providers) delete f.providers['xai-oauth'];
+  if (f?.credential_pool) delete f.credential_pool['xai-oauth'];
+  return f;
+}
+
+/** Drops the xAI sign-in from a Hermes auth.json (written whole, then renamed in). */
 function removeGrok(file: string) {
   const f = readJson(file);
   if (!f) return;
-  if (f.providers) delete f.providers['xai-oauth'];
-  if (f.credential_pool) delete f.credential_pool['xai-oauth'];
+  withoutGrok(f);
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(f, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file);

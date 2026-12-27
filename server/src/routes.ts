@@ -39,7 +39,7 @@ import { clearFailures, runRoutine, scheduleRoutine, unscheduleRoutine } from '.
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { mirrorUserPostSoon } from './zulip.js';
-import { voiceAgentApi, voiceApi } from './voice.js';
+import { isVoiceEngine, voiceAgentApi, voiceApi } from './voice.js';
 import { cancelBridgeJobForQuestion, interruptOpenJobs, resumeBridgeJob } from './grok-jobs.js';
 import { TeamError, addMember, listMembers, removeMember, workspaceOf } from './team-members.js';
 import { ownsComputer } from './computer-owner.js';
@@ -434,7 +434,8 @@ api.patch('/bots/:id', async (c) => {
        !(isPortraitPreset(image) || /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image)))) {
     return c.json({ error: 'Choose a portrait or import a smaller image.' }, 400);
   }
-  const cols: Record<string, string> = { name: 'name', label: 'label', description: 'description', instructions: 'instructions', avatarShape: 'avatar_shape', avatarColor: 'avatar_color', mode: 'mode', effort: 'effort', pinned: 'pinned', voice: 'voice', voiceSpeed: 'voice_speed', voiceLanguage: 'voice_language', codeMode: 'code_mode' };
+  if (p.voiceEngine !== undefined && !isVoiceEngine(p.voiceEngine)) return c.json({ error: 'Pick one of the voice engines listed.' }, 400);
+  const cols: Record<string, string> = { name: 'name', label: 'label', description: 'description', instructions: 'instructions', avatarShape: 'avatar_shape', avatarColor: 'avatar_color', mode: 'mode', effort: 'effort', pinned: 'pinned', voice: 'voice', voiceSpeed: 'voice_speed', voiceLanguage: 'voice_language', voiceEngine: 'voice_engine', codeMode: 'code_mode' };
   cols.avatarImage = 'avatar_image';
   // First, so a refused move changes nothing else.
   if (p.spaceId !== undefined) {

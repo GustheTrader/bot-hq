@@ -43,7 +43,7 @@ export function VoiceSettings({ bot }: { bot: Bot }) {
   useEffect(() => { voiceApi.options().then(setOpts).catch(() => {}); }, []);
   useEffect(() => setError(null), [bot.id]);
 
-  const save = async (patch: Partial<Pick<Bot, 'voice' | 'voiceSpeed' | 'voiceLanguage'>>) => {
+  const save = async (patch: Partial<Pick<Bot, 'voice' | 'voiceSpeed' | 'voiceLanguage' | 'voiceEngine'>>) => {
     const prev = useStore.getState().bots.find((b) => b.id === bot.id);
     // Optimistic; the server's `bot` event confirms.
     useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, ...patch } : b)) }));
@@ -52,7 +52,7 @@ export function VoiceSettings({ bot }: { bot: Bot }) {
       const res = await fetch(`/api/bots/${bot.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch {
-      if (prev) useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, voice: prev.voice, voiceSpeed: prev.voiceSpeed, voiceLanguage: prev.voiceLanguage } : b)) }));
+      if (prev) useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, voice: prev.voice, voiceSpeed: prev.voiceSpeed, voiceLanguage: prev.voiceLanguage, voiceEngine: prev.voiceEngine } : b)) }));
       setError('Couldn’t save that setting.');
     }
   };
@@ -70,6 +70,12 @@ export function VoiceSettings({ bot }: { bot: Bot }) {
 
   return (
     <div className="panel-card">
+      {opts.engines && (
+        <div className="panel-row panel-row--setting">
+          <span>Engine</span>
+          <NativeSelect label="Voice engine" value={bot.voiceEngine} options={opts.engines.map((e) => ({ value: e.id, label: e.ready ? e.name : `${e.name} (not set up)` }))} onChange={(voiceEngine) => save({ voiceEngine })} />
+        </div>
+      )}
       <div className="panel-row panel-row--setting">
         <span>Voice</span>
         <span className="voice-setting__right">

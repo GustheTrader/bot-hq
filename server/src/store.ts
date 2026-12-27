@@ -48,6 +48,7 @@ export function toBot(r: any): Bot {
     voice: r.voice ?? 'luna',
     voiceSpeed: r.voice_speed ?? 1,
     voiceLanguage: r.voice_language ?? 'auto',
+    voiceEngine: r.voice_engine ?? 'auto',
     model: r.model ?? null,
     provider: r.provider ?? null,
     harness: r.harness ?? 'hermes',
