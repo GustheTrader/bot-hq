@@ -19,7 +19,7 @@ function useNow(active: boolean): number {
  * The "working signal" for one bot: moving equalizer bars, the bot's live reasoning line, and a running
  * timer. When the bot has stopped to ask the person something, the bars become a steady attention dot and
  * the line shows the question. Renders nothing for an idle bot, so it is safe to drop in anywhere a bot is
- * listed: the sidebar roster, team rosters and the HQ activity board.
+ * listed: the sidebar roster, team rosters and the bot cards in GnoesisWork.
  *
  * It subscribes to the bot's live state itself, so a memoised parent row does not need to re-render when
  * the reasoning line changes.

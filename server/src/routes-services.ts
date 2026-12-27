@@ -9,7 +9,7 @@ import { parseServicesIn, shutdownBackstopMs, Supervisor, SupervisorBusyError } 
 
 /**
  * Bot HQ's side of the service supervisor (supervisor.ts): starts it from SERVICES, stops it cleanly on SIGTERM and
- * SIGINT, and shows it to the computer's owner in HQ activity (GET /api/services). With SERVICES unset none of this
+ * SIGINT, and shows it to the computer's owner in GnoesisWork → All work (GET /api/services). With SERVICES unset none of this
  * does anything: no process, no signal handler, and the route answers { enabled: false }.
  */
 
@@ -30,7 +30,7 @@ export function startServices(e: Record<string, string | undefined> = process.en
     return null;
   }
   sup = new Supervisor(defs, { dir: profile.paths.services, watchdog: true });
-  // HQ activity refreshes its Services panel on this event (owner only).
+  // The web app refreshes its Services panel on this event (owner only).
   const tell = () => { const id = ownerId(); if (id) hub.emit(id, { type: 'services' }); };
   sup.on('change', tell);
   sup.on('event', tell);

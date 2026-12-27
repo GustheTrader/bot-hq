@@ -155,7 +155,7 @@
 .send-to__empty, .send-to__error { font-size: 12px; color: var(--color-text-tertiary); }
 .send-to__error { color: var(--color-danger-text); }
 
-/* Waiting work and routines under the project board (BoardRoutines.tsx). */
+/* Waiting work and routines under All work (BoardRoutines.tsx). */
 .board-routines { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
 .board-routines__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
 .board-routines__hint, .board-routines__empty { font-size: 12px; color: var(--color-text-tertiary); }

@@ -13,7 +13,7 @@ import { openBotChat } from './openBot';
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong');
 
 /**
- * Under the project board: the work waiting behind each bot's current turn (delete it, or send it to other bots to
+ * GnoesisWork → All work, under the tasks: the work waiting behind each bot's current turn (delete it, or send it to other bots to
  * clear a bottleneck), then every bot's routines (run now, pause, send to other bots, delete).
  */
 export function BoardRoutines() {
