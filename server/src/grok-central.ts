@@ -88,19 +88,20 @@ export async function runOpenTasks(userId: string, botId: string, raw: unknown, 
   if (tasks.length > MAX_OPEN_TASKS) return { output: `At most ${MAX_OPEN_TASKS} tasks at once. Send the rest in another call.`, summary: 'Too many tasks' };
   const long = tasks.findIndex((t) => t.length > MAX_TASK_CHARS);
   if (long >= 0) return { output: `Task ${long + 1} is too long (over ${MAX_TASK_CHARS} characters). Split it.`, summary: 'Task too long' };
-  let input = 0;
-  let written = 0;
+  const used = { open: { inputTokens: 0, outputTokens: 0 }, backup: { inputTokens: 0, outputTokens: 0 } };
   const by: string[] = [];
   const done = await Promise.allSettled(tasks.map((t, i) => chat([
     { role: 'system', content: 'You do one self-contained task for a lead agent. Answer with the result only, complete and exact. If something you need is missing, say what instead of guessing.' },
     { role: 'user', content: t },
   ], {
-    onUsage: (n, prompt) => { input += prompt; written += n - prompt; },
+    onUsage: (n, prompt) => { const u = by[i] ? used.backup : used.open; u.inputTokens += prompt; u.outputTokens += n - prompt; },
     // A backup may be another provider's model, so the lead is told when one answered.
     onTarget: (to) => { if (to.name !== 'ollama-cloud') by[i] = `(Answered by the backup, ${to.model} on ${to.name}.)\n`; },
   })));
-  // The tokens are counted; no price is known for them here (the open model has none per token, a backup may).
-  if (input + written) addUsage({ workspaceId: workspaceFor(userId), botId, inputTokens: input, outputTokens: written, usd: 0, kind: 'open-model' });
+  // The open model costs nothing per token. A backup may, so its tokens are priced like a turn's and count toward the limit.
+  const to = { workspaceId: workspaceFor(userId), botId };
+  if (used.open.inputTokens + used.open.outputTokens) addUsage({ ...to, ...used.open, usd: 0, kind: 'open-model' });
+  if (used.backup.inputTokens + used.backup.outputTokens) addUsage({ ...to, ...used.backup, kind: 'open-model-backup' });
   const ok = done.filter((d) => d.status === 'fulfilled').length;
   const output = done.map((d, i) => {
     const head = tasks.length > 1 ? `## Task ${i + 1}\n` : '';

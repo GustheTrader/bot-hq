@@ -781,6 +781,19 @@ export async function restartEngine(botId: string): Promise<void> {
   provisionEngine(botId);
 }
 
+/**
+ * The bot now belongs to another account: its engine lets go of the old one's sign-in (a link to it, or a copy; the
+ * sign-in itself stays where it is) and starts again with the new account's.
+ */
+export async function resetEngineSignIn(botId: string): Promise<void> {
+  if (engineKind(botId) !== 'managed') return;
+  await starting.get(botId)?.catch(() => {});
+  await stopGateway(botId);
+  fs.rmSync(path.join(homeFor(botId), 'auth.json'), { force: true });
+  optionsCache.delete(botId);
+  provisionEngine(botId);
+}
+
 /** The bot is gone: stop its gateway and delete its home. The primary agent is left alone. */
 export async function removeEngine(botId: string): Promise<void> {
   const home = homeFor(botId);

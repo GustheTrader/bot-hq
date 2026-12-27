@@ -23,10 +23,10 @@ import { TemplateError, planFromTemplate, publicTemplates, type Requirement } fr
 import { SpaceError, getSpace, makePrimary, moveBot, spaceIdFrom, unusedBotName } from './spaces.js';
 import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
-import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, waitingBot, waitingFor } from './agent/loop.js';
+import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, runInBotQueue, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
 import { assignBox, BoxAssignError, checkBoxAccount, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
-import { assignEngine, provisionEngine, removeEngine, syncPersona } from './engine.js';
+import { assignEngine, provisionEngine, removeEngine, resetEngineSignIn, syncPersona } from './engine.js';
 import { deleteMemory, listMemories, memoryBot } from './engine-memory.js';
 import { cancelClaudeLogin } from './engine-login.js';
 import { HARNESSES, harnessInstalled, harnessRefusalFor, retireHarness } from './harness.js';
@@ -264,8 +264,10 @@ api.post('/team-members', async (c) => {
   if (u.actorId !== u.id) return c.json({ error: 'Only the workspace owner can add people.' }, 403);
   const { email } = await c.req.json<{ email: string }>().catch(() => ({ email: '' }));
   try {
-    const r = addMember(db, u.id, email);
+    const { lead, ...r } = addMember(db, u.id, email);
     hub.emit(u.id, { type: 'roster' });
+    // Their Grok Central ran on their own Grok plan: it moves to this workspace's sign-in once any turn under way is done.
+    if (lead) runInBotQueue(lead, () => resetEngineSignIn(lead)).catch((e) => console.warn('[grok-central] moving to the workspace’s sign-in failed', e?.message ?? e));
     return c.json(r);
   } catch (e) {
     if (e instanceof TeamError) return c.json({ error: e.message }, 400);

@@ -121,11 +121,13 @@ test('only Grok Central is briefed to lead and offered ask_open_model', async ()
 
 test('open-model tasks: one failure keeps the other answers, and the tokens are recorded at no cost', async () => {
   const lead = G.centralBotId(owner)!;
-  const chat = async (m: any, o: any) => { if (m[1].content === 'bad') throw new Error('busy'); o.onUsage(10, 7); if (m[1].content === 'c') o.onTarget({ name: 'modal', model: 'other-model' }); return `did ${m[1].content}`; };
+  const chat = async (m: any, o: any) => { if (m[1].content === 'bad') throw new Error('busy'); if (m[1].content === 'c') o.onTarget({ name: 'modal', model: 'other-model' }); o.onUsage(10, 7); return `did ${m[1].content}`; };
   const r = await G.runOpenTasks(owner, lead, ['a', 'bad', 'c'], chat as any);
   assert.match(r.output, /Task 1\ndid a[\s\S]*Task 2\nFAILED: busy[\s\S]*Task 3\n\(Answered by the backup, other-model on modal\.\)\ndid c/);
   assert.equal(r.summary, '2 of 3 tasks done');
-  assert.deepEqual(db.prepare("SELECT input_tokens i, output_tokens o, usd FROM usage_events WHERE bot_id=? AND kind='open-model'").get(lead), { i: 14, o: 6, usd: 0 });
+  assert.deepEqual(db.prepare("SELECT input_tokens i, output_tokens o, usd FROM usage_events WHERE bot_id=? AND kind='open-model'").get(lead), { i: 7, o: 3, usd: 0 });
+  const backup = db.prepare("SELECT input_tokens i, usd FROM usage_events WHERE bot_id=? AND kind='open-model-backup'").get(lead) as any;
+  assert.ok(backup.i === 7 && backup.usd > 0, 'a backup may cost money, so it counts toward the limit');
   assert.match((await G.runOpenTasks(owner, lead, Array(7).fill('x'), chat as any)).output, /At most 6/);
   assert.match((await G.runOpenTasks(owner, lead, [], chat as any)).output, /at least one/);
 });
@@ -145,6 +147,8 @@ test('an outside account’s models come from its own engine, not the computer�
   const { grokModelIds } = await import('../src/engine.js');
   db.prepare("UPDATE bots SET engine='managed', engine_port=9877 WHERE id=?").run(G.centralBotId(outside));
   assert.deepEqual(await grokModelIds(outside), ['grok-theirs']);
+  assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: null })).status, 200);
+  assert.equal(row(G.centralBotId(outside)!).model, 'grok-theirs', 'the default is one this plan lists');
   assert.ok(asked.length === 1 && !asked[0].startsWith('http://127.0.0.1:9/'), asked.join());
 });
 
@@ -154,14 +158,27 @@ test('Grok Central can share a team chat with bots of any workspace', async () =
   assert.equal(teamSpace([lead, 'Writer']), 'elsewhere');
   assert.deepEqual(outsiders([lead, 'Writer'], 'elsewhere'), []);
   assert.deepEqual(outsiders(['Coder', 'Writer'], 'elsewhere'), ['Coder']);
+  const { createTeam } = await import('../src/agent/rooms.js');
+  const { banksForBot } = await import('../src/memory-banks.js');
+  createTeam(owner, 'Launch', { botIds: [lead, 'Writer'] });
+  assert.ok(banksForBot(owner, lead).some((b) => b.layer === 'team' && b.label === 'Team Launch'), 'and use that team’s memory');
 });
 
 test('a newcomer’s Grok Central becomes a regular bot, so a workspace has one lead', async () => {
   const { addMember } = await import('../src/team-members.js');
   const [lead, theirs] = [G.centralBotId(owner)!, G.centralBotId(outside)!];
-  addMember(db, owner, 'out@example.com');
+  const { resetEngineSignIn } = await import('../src/engine.js');
+  const auth = path.join(tmp, 'engines', theirs, 'auth.json');
+  fs.mkdirSync(path.dirname(auth), { recursive: true });
+  M.linkGrokSignIn(path.dirname(auth), outside);
+  assert.equal(addMember(db, owner, 'out@example.com').lead, theirs);
   assert.equal(G.centralBotId(owner), lead);
   assert.deepEqual([row(theirs).user_id, row(theirs).central, row(theirs).provider], [owner, 0, null]);
+  fs.writeFileSync(M.signInFile(outside, 'grok'), '{"theirs":true}');
+  await resetEngineSignIn(theirs);
+  const now_ = fs.existsSync(auth) ? fs.readFileSync(auth, 'utf8') : '';
+  assert.ok(!now_.includes('theirs') && (!now_ || !fs.lstatSync(auth).isSymbolicLink() || fs.realpathSync(auth) !== fs.realpathSync(M.signInFile(outside, 'grok'))), 'its engine lets go of their sign-in');
+  assert.ok(fs.existsSync(M.signInFile(outside, 'grok')), 'which itself is kept');
   assert.throws(() => db.prepare('UPDATE bots SET central=1 WHERE id=?').run(theirs), /UNIQUE/);
 });
 

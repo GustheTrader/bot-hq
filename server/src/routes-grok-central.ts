@@ -36,6 +36,9 @@ grokCentralApi.get('/', async (c) => {
   });
 });
 
+/** The server's Grok model when this plan lists it, else the plan's first. Never none: the turn would then ask Grok for the engine's own default model. */
+const defaultModel = (models: string[]) => (models.includes(env.xaiModel) ? env.xaiModel : models[0] ?? env.xaiModel);
+
 /** Makes the workspace's Grok bot, or returns the one there is. */
 grokCentralApi.post('/setup', async (c) => {
   const userId = c.get('user').id;
@@ -47,8 +50,7 @@ grokCentralApi.post('/setup', async (c) => {
   try {
     return c.json({ bot: createBot(userId, {
       name: 'Grok Central', label: 'Lead', description: 'Plans the work, hands it to the agents and open models that cost less, and checks what comes back.',
-      avatarShape: 'sparkle', avatarColor: 'black', central: { provider: GROK_PROVIDER, // Always a Grok model by name: with none, the turn would ask Grok for the engine's own default model.
-      model: models.includes(env.xaiModel) || !models.length ? env.xaiModel : models[0] },
+      avatarShape: 'sparkle', avatarColor: 'black', central: { provider: GROK_PROVIDER, model: defaultModel(models) },
     }) });
   } catch (e) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
@@ -62,8 +64,9 @@ grokCentralApi.patch('/model', async (c) => {
   const botId = centralBotId(userId);
   if (!botId) return c.json({ error: 'Grok Central is not set up yet.' }, 404);
   const { model } = ((await c.req.json().catch(() => null)) ?? {}) as { model?: unknown };
-  if (model !== null && (typeof model !== 'string' || !(await grokModelIds(userId)).includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);
-  db.prepare("UPDATE bots SET harness='hermes', provider=?, model=?, updated_at=? WHERE id=?").run(GROK_PROVIDER, model ?? env.xaiModel, now(), botId);
+  const models = await grokModelIds(userId);
+  if (model !== null && (typeof model !== 'string' || !models.includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);
+  db.prepare("UPDATE bots SET harness='hermes', provider=?, model=?, updated_at=? WHERE id=?").run(GROK_PROVIDER, model ?? defaultModel(models), now(), botId);
   emitBot(botId);
   return c.json({ bot: getBot(botId) });
 });
