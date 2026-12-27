@@ -1,0 +1,48 @@
+/* Grok Central: the sign-in Bot HQ opens on, and the run settings beside the lead's chat. */
+.grok-page { align-items: center; justify-content: center; overflow-y: auto; padding: 32px 24px; }
+
+.grok-signin, .grok-notice { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; max-width: 460px; margin: auto; text-align: center; }
+.grok-signin__mark { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; background: var(--color-primary); color: var(--color-on-primary); }
+.grok-signin__title, .grok-notice__title { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.2px; color: var(--color-text-primary); text-wrap: balance; }
+.grok-signin__lead, .grok-notice__text { font-size: 15px; line-height: 22px; color: var(--color-text-secondary); text-wrap: pretty; }
+.grok-signin__go { gap: 6px; min-height: 44px; margin-top: 8px; padding: 10px 22px; }
+.grok-signin__note { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); text-wrap: pretty; }
+
+.grok-code { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 20px; border-radius: 16px; border: 0.5px solid var(--color-border-secondary); background: var(--color-bg-pane); }
+.grok-code__label, .grok-code__wait { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); }
+.grok-code__value { display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 10px; font-family: var(--font-mono-stack); font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: 0.06em; color: var(--color-text-primary); user-select: all; }
+.grok-code__value:hover { background: var(--color-bg-hover); }
+
+.grok-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.grok-starter { padding: 8px 14px; border-radius: var(--radius-full); border: 0.5px solid var(--color-border-secondary); background: var(--color-bg-pane); font-size: 13px; line-height: 18px; color: var(--color-text-primary); }
+.grok-starter:hover { background: var(--color-bg-elevated-hover); }
+
+.grok-panel { flex: none; display: flex; flex-direction: column; gap: 14px; width: 320px; height: 100%; overflow-y: auto; padding: 20px 18px; border-left: 0.5px solid var(--color-border-secondary); background: var(--color-bg-pane); }
+.grok-panel > * { flex: none; }
+.grok-panel__title { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--color-text-primary); }
+.grok-panel__title:not(:first-child) { margin-top: 10px; }
+.grok-panel__field { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.grok-panel__field .btn { align-self: flex-start; }
+.grok-panel__label { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--color-text-secondary); }
+.grok-panel__text { height: auto; min-height: 96px; resize: vertical; line-height: 20px; }
+.grok-panel__hint { margin-top: -10px; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+.grok-panel__warn { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 18px; background: var(--color-warn-bg); color: var(--color-warn-text); }
+.grok-panel__foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 14px; font-size: 13px; color: var(--color-text-secondary); }
+
+.grok-crew { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; padding: 0; list-style: none; }
+.grok-crew__row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: 10px; text-align: left; }
+button.grok-crew__row:hover { background: var(--color-bg-hover); }
+.grok-crew__open { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--color-bg-tertiary); color: var(--color-text-primary); }
+.grok-crew__text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.grok-crew__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--color-text-primary); }
+.grok-crew__model { overflow-wrap: anywhere; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+.grok-crew__tier { flex: none; padding: 1px 8px; border-radius: var(--radius-full); font-size: 11px; line-height: 17px; font-weight: 500; background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
+.grok-crew__tier.is-open { background: var(--color-success-bg); color: var(--color-success-text); }
+
+.sidebar-island { position: relative; }
+.sidebar-island__dot { position: static; margin-left: auto; }
+.sidebar.is-collapsed .sidebar-island__dot { position: absolute; right: 6px; top: 6px; }
+
+@media (max-width: 1080px) {
+  .grok-panel { position: absolute; right: 0; top: 60px; bottom: 0; height: auto; z-index: 6; box-shadow: var(--shadow-modal); }
+}

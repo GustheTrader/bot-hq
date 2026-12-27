@@ -52,6 +52,7 @@ import { mcpApi } from './mcp.js';
 import { auditApi } from './routes-audit.js';
 import { pillarsApi } from './routes-pillars.js';
 import { initEngines } from './engine.js';
+import { grokCentralApi } from './routes-grok-central.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
@@ -138,6 +139,7 @@ app.route('/api/services', servicesApi);
 app.route('/api/workspace', workspaceApi);
 // Read-only view of the Grok Bot bridge, for its owner (see routes-grok-panel.ts).
 app.route('/api/grok-panel', grokPanelApi);
+app.route('/api/grok-central', grokCentralApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api/audit', auditApi);

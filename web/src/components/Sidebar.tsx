@@ -1,4 +1,4 @@
-import { Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { CODE_LINKS, CODE_TABS } from './CodeView';
@@ -109,9 +109,10 @@ export function Sidebar() {
   const [lostAssetsOn, setLostAssetsOn] = useState(false);
   useEffect(() => { void api.lostAssetsAccess().then((r) => setLostAssetsOn(r.allowed)).catch(() => {}); }, []);
   const primary = bots.find((b) => b.isPrimary);
+  const central = bots.find((b) => b.central);
   const activeSpace = useStore(shownSpace);
   // The collapsed rail has no switcher, so it shows every bot rather than hiding some without saying so.
-  const others = bots.filter((b) => !b.isPrimary && (collapsed || inSpace(b, activeSpace))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  const others = bots.filter((b) => !b.isPrimary && !b.central && (collapsed || inSpace(b, activeSpace))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 
   return (
     <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
@@ -138,6 +139,11 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar__scroll">
+        <button type="button" className={`sidebar-island${view === 'grok' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('grok')} title="Grok Central" aria-pressed={view === 'grok'}>
+          <span className="sidebar-island__icon"><Orbit size={18} aria-hidden /></span>
+          <span className="sidebar-island__label">Grok Central</span>
+          {central && (live[central.id]?.isRunning || live[central.id]?.awaiting) && <span className={`status-dot sidebar-island__dot ${live[central.id]?.awaiting ? 'is-attention' : 'is-working'}`} aria-label={live[central.id]?.awaiting ? 'Needs attention' : 'Working'} />}
+        </button>
         <button type="button" className={`sidebar-island${view === 'hq' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('hq')} title={needs > 0 ? `HQ activity: ${needs} need you` : 'HQ activity'} aria-pressed={view === 'hq'}>
           <span className="sidebar-island__icon"><Activity size={18} aria-hidden /></span>
           <span className="sidebar-island__label">HQ activity</span>

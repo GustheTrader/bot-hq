@@ -145,10 +145,10 @@ function setSpace(botId: string, spaceId: string | null) {
   db.prepare(`UPDATE bots SET space_id=?, updated_at=? WHERE id=?${helpers ? ' OR parent_bot_id=?' : ''}`).run(spaceId, now(), botId, ...(helpers ? [botId] : []));
 }
 
-interface Placed { space_id?: string | null; is_primary?: number | boolean | null }
+interface Placed { space_id?: string | null; is_primary?: number | boolean | null; central?: number | boolean | null }
 
-/** Whether one bot may message another or share a chat with it. The primary bot reaches everyone. */
-export const canReach = (a: Placed, b: Placed) => !!a.is_primary || !!b.is_primary || (a.space_id ?? null) === (b.space_id ?? null);
+/** Whether one bot may message another or share a chat with it. The primary bot and Grok Central reach everyone. */
+export const canReach = (a: Placed, b: Placed) => !!a.is_primary || !!b.is_primary || !!a.central || !!b.central || (a.space_id ?? null) === (b.space_id ?? null);
 
 /** Whether a bot may sit on a team of the given workspace. */
 export const fitsSpace = (bot: Placed, spaceId: string | null | undefined) => !!bot.is_primary || (bot.space_id ?? null) === (spaceId ?? null);

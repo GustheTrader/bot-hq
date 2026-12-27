@@ -64,11 +64,11 @@ function hashPick<T>(id: string, list: T[]): T {
 }
 
 /** Thrown for things the user can fix; the message is shown to them. */
-class UserError extends Error {}
+export class UserError extends Error {}
 
 const agentCount = () => (db.prepare("SELECT COUNT(*) n FROM bots WHERE COALESCE(kind,'agent')<>'team' AND COALESCE(hidden,0)=0").get() as any).n as number;
 
-function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown }) {
+export function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown; central?: { provider: string; model: string | null } }) {
   const spaceId = b.isPrimary ? null : spaceIdFrom(userId, b.spaceId);
   // Every bot needs a screen of its own on the one shared computer.
   if (agentCount() >= env.maxBots) throw new UserError(`The team is full: the computer has room for ${env.maxBots} bots. Remove one to add another.`);
@@ -84,6 +84,8 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   // Every bot of an account that does not own the computer runs on the free open-weight model with Code Mode on
   // (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
   if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
+  // Before its engine starts: that is when the engine is given the Grok sign-in.
+  if (b.central) db.prepare('UPDATE bots SET central=1, provider=?, model=? WHERE id=?').run(b.central.provider, b.central.model, id);
   if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;
@@ -410,7 +412,7 @@ api.post('/bots', async (c) => {
   if (!body.template && typeof body.name !== 'string') return c.json({ error: 'Give the bot a name' }, 400);
   try {
     const userId = c.get('user').id;
-    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, body) });
+    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, { ...body, central: undefined }) }); // only its own route makes a Grok Central
   } catch (e: any) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
     if (e instanceof TemplateError) return c.json({ error: e.message }, 400);

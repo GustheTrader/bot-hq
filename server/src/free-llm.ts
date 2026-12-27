@@ -72,6 +72,9 @@ export async function fallbackTarget(): Promise<Target | null> {
   return null;
 }
 
+/** Whether anything is set up to answer as the free model (not whether it answers right now). */
+export const openModelReady = async () => !!(ollamaKey() || (await fallbackTarget()) || (await backupTarget()));
+
 /** Set when neither Ollama Cloud nor any backup is set up: a configuration problem (503), not a failed answer (502). */
 export class NotSetUp extends Error {}
 

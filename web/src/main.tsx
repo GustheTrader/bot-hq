@@ -19,6 +19,7 @@ import './styles/gnoesis.css';
 import './styles/gnoesis-org.css';
 import './styles/gtm.css';
 import './styles/spaces.css';
+import './styles/grok-central.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -14,7 +14,7 @@ import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
-import { claudeDir, codexDir, linkEngineSignIns, onSignInChange, signInFile } from './user-models.js';
+import { claudeDir, codexDir, linkEngineSignIns, linkGrokSignIn, onSignInChange, signInFile } from './user-models.js';
 import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailHermesBin, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
@@ -210,7 +210,8 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     cfg.providers = { [HQ_FREE]: served };
     cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
   }
-  if (served && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {
+  // Grok Central stays on the account's own Grok sign-in.
+  if (served && !b.central && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {
     db.prepare('UPDATE bots SET provider=?, model=? WHERE id=?').run(HQ_FREE, env.freeModel, botId);
   }
   cfg.platform_toolsets = { ...(cfg.platform_toolsets ?? {}), api_server: ['hermes-api-server', ...(display ? ['computer_use'] : [])] };
@@ -557,6 +558,8 @@ async function startGateway(botId: string): Promise<void> {
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
   if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
+  // Grok Central runs on the computer's Grok sign-in itself, not on the copy the owner's other engines start with.
+  else if (b.central) linkGrokSignIn(home, b.user_id);
 
   // Another account's engine runs as that account's own unprivileged user, seeing only its own paths (sandbox.ts).
   let command = env.hermesBin;
@@ -825,6 +828,24 @@ export async function primaryProviderAuth(): Promise<Record<string, boolean> | n
   if (!data) return null;
   const list: any[] = Array.isArray(data?.providers) ? data.providers : [];
   return Object.fromEntries(list.filter((p) => p?.slug).map((p) => [String(p.slug), !!p.authenticated]));
+}
+
+/** The Grok models a signed-in Grok plan can run, as the primary agent lists them; empty when it does not answer. */
+export async function grokModelIds(): Promise<string[]> {
+  const data = await modelOptions(primaryBotId() ?? '__primary__', { url: env.hermesUrl, key: primaryKey() });
+  const p = (Array.isArray(data?.providers) ? data.providers : []).find((x: any) => x?.slug === 'xai-oauth');
+  const all = [...(Array.isArray(p?.featured_models) ? p.featured_models : []), ...(Array.isArray(p?.models) ? p.models : [])];
+  return [...new Set(all.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0))];
+}
+
+/** The provider and model a bot's engine uses when none is picked for the bot, from its settings file. */
+export function engineDefault(botId: string): { provider: string | null; model: string | null } | null {
+  const home = engineHome(botId);
+  if (!home) return null;
+  const m = readYaml(path.join(home, 'config.yaml'))?.model;
+  if (typeof m === 'string') return { provider: null, model: m };
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return { provider: str(m?.provider), model: str(m?.default) };
 }
 
 export function toProviders(data: any): EngineProvider[] {

@@ -12,6 +12,7 @@ import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes
 import { MAX_CHECKIN_INSTRUCTIONS, setCheckins } from '../proactive.js';
 import { createRoom, outsiders, postToRoom, teamSpace } from './rooms.js';
 import { canReach } from '../spaces.js';
+import { MAX_OPEN_TASKS, centralBotId, runOpenTasks } from '../grok-central.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 import { dataGrep, dataList, dataRead, dataSearch, DataError, defaultConfig, warmCatalog } from '../dataplane/fs.js';
@@ -58,7 +59,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 
 /** The bots one bot can see: its own workspace and the main bot; the main bot sees all (spaces.ts). */
 function reachable(userId: string, fromBotId: string): any[] {
-  const from = db.prepare('SELECT space_id, is_primary FROM bots WHERE id=? AND user_id=?').get(fromBotId, userId) as any;
+  const from = db.prepare('SELECT space_id, is_primary, central FROM bots WHERE id=? AND user_id=?').get(fromBotId, userId) as any;
   if (!from) return [];
   const all = db.prepare('SELECT * FROM bots WHERE user_id=? ORDER BY (space_id IS ?) DESC, created_at').all(userId, from.space_id ?? null) as any[];
   return all.filter((b) => canReach(from, b));
@@ -898,6 +899,17 @@ export const TOOLS: ToolDef[] = [
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
       ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
       return { output: `Sent to ${target.name}. Their reply will come back to you as a message.`, summary: `Messaged ${target.name}` };
+    },
+  },
+  {
+    name: 'ask_open_model',
+    description: `Hand self-contained text work (drafts, summaries, extraction, classification, first-pass analysis) to the free open-weight model. It has no tools or memory and sees only the text of its task. Up to ${MAX_OPEN_TASKS} independent tasks run at once; the results come back here for you to check.`,
+    parameters: obj({ tasks: { type: 'array', items: { type: 'string' }, description: 'Each task in full: the goal, all the material it needs, and the shape of the answer.' } }, ['tasks']),
+    activity: 'working',
+    label: 'Asking an open model',
+    impl: async (a, ctx) => {
+      if (centralBotId(ctx.userId) !== ctx.botId) return { output: 'Only Grok Central has this tool.' };
+      return runOpenTasks(ctx.userId, ctx.botId, a.tasks);
     },
   },
   {

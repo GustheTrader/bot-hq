@@ -44,6 +44,8 @@ export interface Bot {
   avatarColor: AvatarColor;
   mode: 'personal' | 'teammate';
   isPrimary: boolean;
+  /** Grok Central: the lead on the account's own Grok sign-in, with a page of its own. */
+  central?: boolean;
   /** 'team' = a team channel (its members answer instead of the bot itself). */
   kind?: 'agent' | 'team';
   /** Team channels only: how many members are on the team. */
