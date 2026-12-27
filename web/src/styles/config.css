@@ -383,3 +383,11 @@
   .persona-row { flex-wrap: wrap; }
   .persona-row__actions { max-width: none; justify-content: flex-start; }
 }
+
+/* Settings → Secrets and Access tokens */
+.cfg-row__sub--wrap { white-space: normal; }
+.cfg-secret { flex-wrap: wrap; }
+.cfg-secret > .text-input { flex: 1 1 180px; min-width: 0; }
+.cfg-drop.is-dragging { outline: 2px dashed var(--color-text-tertiary); outline-offset: 2px; }
+.cfg-names { flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--color-text-tertiary); }
+.cfg-token { display: block; margin-top: 6px; overflow-wrap: anywhere; user-select: all; }

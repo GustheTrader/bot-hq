@@ -262,3 +262,37 @@ test('CODE_ALLOWED_EMAILS lets named accounts in as themselves; off the list, th
     if (saved === undefined) delete process.env.CODE_ALLOWED_EMAILS; else process.env.CODE_ALLOWED_EMAILS = saved;
   }
 });
+
+test('Pi Roam signs in with its own owner link, and only a link to this machine counts', async () => {
+  const app = { id: 'roam' as const, name: 'Pi Roam', target: new URL('http://127.0.0.1:8799') };
+  assert.equal(C.roamLinkPath('Open:\n  http://127.0.0.1:8799/_pi-roam/x#token=abc\n', app), '/_pi-roam/x#token=abc');
+  for (const no of ['http://evil.test:8799/x#t', 'http://127.0.0.1:9999/x#t', 'https://pi.example/x#t', 'http://127.0.0.1:8799/', 'http://127.0.0.1:8799//evil.test/#t', 'nothing here']) assert.equal(C.roamLinkPath(no, app), null, no);
+});
+
+test('CODE_LOCAL opens tools at their localhost address, for the owner, only while Bot HQ listens on loopback', async () => {
+  const saved = { d: process.env.CODE_DOMAIN, a: process.env.CODE_APPS, h: process.env.HOST };
+  try {
+    process.env.CODE_APPS = `roam=http://127.0.0.1:${port}`;
+    process.env.CODE_LOCAL = '1';
+    process.env.HOST = '127.0.0.1';
+    assert.deepEqual([C.codeLocal(), C.codeApps().length], [false, 0], 'a domain wins, and Roam is never proxied');
+    delete process.env.CODE_DOMAIN;
+    C.setRoamPairerForTests(async () => '/_pi-roam/x#token=abc');
+    const a = new Hono();
+    a.get('/in/:id', (c) => { createSession(c, c.req.param('id')); return c.text('ok'); });
+    a.route('/api/code', C.codeApi);
+    const enter = async (id: string) => a.request('/api/code/apps/roam/enter', { method: 'POST', headers: { cookie: (await a.request(`/in/${id}`)).headers.get('set-cookie')!.split(';')[0] } });
+    const ok = await enter('u-owner');
+    assert.deepEqual(await ok.json(), { url: `http://127.0.0.1:${port}/_pi-roam/x#token=abc` });
+    process.env.CODE_APPS = '';
+    assert.equal(C.codeApps().find((x) => x.id === 'roam')?.target.href, 'http://127.0.0.1:8799/', 'a default on a laptop');
+    process.env.CODE_APPS = `roam=http://127.0.0.1:${port}`;
+    db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u-local-other', 'lo@example.com', 'Other', now());
+    assert.equal((await enter('u-local-other')).status, 403);
+    for (const h of ['0.0.0.0', '']) { process.env.HOST = h; assert.deepEqual([C.codeLocal(), C.codeApps().length], [false, 0], `HOST=${h}`); }
+  } finally {
+    delete process.env.CODE_LOCAL;
+    process.env.CODE_DOMAIN = saved.d; process.env.CODE_APPS = saved.a;
+    if (saved.h === undefined) delete process.env.HOST; else process.env.HOST = saved.h;
+  }
+});

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Space, Subscription, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
-import { configApi, type AccessState, type ComputerDetails, type KeyList, type PolicyItem, type PolicyMode, type Privacy, type SpaceSecret, type TraceMode } from '../../lib/configApi';
+import { configApi, type AccessState, type ComputerDetails, type KeyList, type PolicyItem, type PolicyMode, type Privacy, type TraceMode } from '../../lib/configApi';
 import { api } from '../../lib/api';
 import { relativeShort } from '../../lib/time';
 import type { CSSProperties } from 'react';
@@ -23,6 +23,8 @@ import { GrokPanelSection } from './GrokPanelSection';
 import { AuditSection } from './AuditSection';
 import { MySignIns } from './MySignIns';
 import { MyKeys } from './MyKeys';
+import { SecretsSection } from './SecretsSection';
+import { TokensSection } from './TokensSection';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -37,6 +39,8 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'access', label: 'Access and spending' },
   { id: 'privacy', label: 'Privacy' },
   { id: 'boundaries', label: 'Boundaries' },
+  { id: 'secrets', label: 'Secrets' },
+  { id: 'tokens', label: 'Access tokens' },
   { id: 'apps', label: 'Connected apps' },
   { id: 'backups', label: 'Backups' },
   { id: 'audit', label: 'Activity log' },
@@ -82,6 +86,8 @@ export function AppSettings() {
           {section === 'access' && <AccessSection />}
           {section === 'privacy' && <PrivacySection />}
           {section === 'boundaries' && <BoundariesSection />}
+          {section === 'secrets' && <><PageHead title="Secrets" sub="API keys and other values your Bots can ask for, kept out of chat." /><SecretsSection /></>}
+          {section === 'tokens' && <><PageHead title="Access tokens" sub="Let a script or another app reach your Bots without your sign-in." /><TokensSection /></>}
           {section === 'apps' && <AppsSection />}
           {section === 'backups' && <><PageHead title="Backups" sub="Your bots’ memory, Hindsight banks, threads and skills, saved to a private GitHub repo in your own account." /><BackupsSection /></>}
           {section === 'audit' && <><PageHead title="Activity log" sub="Everything your bots did: each run, tool call, approval, message between bots, subagent and Grok Bot job." /><AuditSection /></>}
@@ -353,11 +359,8 @@ function BoundariesSection() {
   const [spaceId, setSpaceId] = useState('');
   const [apps, setApps] = useState<Toolkit[]>([]);
   const [allowed, setAllowed] = useState<string[] | null>(null);
-  const [secrets, setSecrets] = useState<SpaceSecret[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [value, setValue] = useState('');
-  const [note, setNote] = useState('');
+  const openSecretsFor = useConfigUI((s) => s.openSecretsFor);
 
   useEffect(() => {
     api.spaces().then((r) => { setSpaces(r.spaces); setSpaceId(r.spaces[0]?.id ?? ''); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -365,9 +368,9 @@ function BoundariesSection() {
   }, []);
 
   const load = useCallback(() => {
-    if (!spaceId) { setAllowed(null); setSecrets(null); return; }
-    Promise.all([configApi.spaceApps(spaceId), configApi.spaceSecrets(spaceId)])
-      .then(([a, s]) => { setAllowed(a.apps); setSecrets(s.secrets); setError(null); })
+    if (!spaceId) { setAllowed(null); return; }
+    configApi.spaceApps(spaceId)
+      .then((a) => { setAllowed(a.apps); setError(null); })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [spaceId]);
   useEffect(() => { load(); }, [load]);
@@ -395,18 +398,9 @@ function BoundariesSection() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  const add = async () => {
-    if (!name.trim() || !value) return;
-    try {
-      await configApi.addSpaceSecret(spaceId, { name: name.trim(), value, note: note.trim() });
-      setName(''); setValue(''); setNote('');
-      load();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  };
-
   return (
     <>
-      <PageHead title="Boundaries" sub="Which apps a workspace’s Bots may touch, and secrets only its Bots can read." />
+      <PageHead title="Boundaries" sub="Which apps a workspace’s Bots may touch." />
       <section className="cfg-section">
         <div className="cfg-card">
           <div className="cfg-row">
@@ -442,30 +436,10 @@ function BoundariesSection() {
         </div>
       </section>
       <section className="cfg-section">
-        <div className="cfg-section__label">Secrets for this workspace</div>
         <div className="cfg-card">
           <div className="cfg-row">
-            <div className="cfg-row__text">
-              <div className="cfg-row__title">{secrets === null ? 'Loading…' : secrets.length ? `${secrets.length} secret${secrets.length === 1 ? '' : 's'}` : 'No secrets yet'}</div>
-              <div className="cfg-row__sub">A Bot reads one by name with its space_secret tool. The value is never sent back to this page.</div>
-            </div>
-          </div>
-          {(secrets ?? []).map((s) => (
-            <div key={s.id} className="cfg-row">
-              <div className="cfg-row__text">
-                <div className="cfg-row__title"><code className="cfg-code">{s.name}</code></div>
-                <div className="cfg-row__sub">{s.note || 'No note'} · set {relativeShort(s.updatedAt)}</div>
-              </div>
-              <ConfirmButton confirmLabel="Delete" onConfirm={async () => { await configApi.deleteSpaceSecret(spaceId, s.id); load(); }}>Delete</ConfirmButton>
-            </div>
-          ))}
-          <div className="cfg-row">
-            <div className="cfg-row__text" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input className="text-input" placeholder="NAME" value={name} onChange={(e) => setName(e.target.value)} aria-label="Secret name" style={{ maxWidth: 160 }} />
-              <input className="text-input" placeholder="value" type="password" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Secret value" style={{ maxWidth: 220 }} />
-              <input className="text-input" placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Secret note" style={{ maxWidth: 200 }} />
-            </div>
-            <button type="button" className="cfg-btn cfg-btn--secondary" disabled={!name.trim() || !value} onClick={() => void add()}>Add secret</button>
+            <div className="cfg-row__text"><div className="cfg-row__title">Secrets</div><div className="cfg-row__sub">Keys only this workspace’s Bots can read.</div></div>
+            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => openSecretsFor(spaceId)}>Open Secrets</button>
           </div>
         </div>
       </section>

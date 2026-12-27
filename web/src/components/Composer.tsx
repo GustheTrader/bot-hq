@@ -1,3 +1,5 @@
+import { useConfigUI } from '../configStore';
+import { isEnvFile, MAX_ENV_TEXT } from '@shared/lib/dotenv';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bot, Toolkit } from '@shared/types';
 import { api } from '../lib/api';
@@ -157,9 +159,19 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
 
   // Files go into the bot's Library (uploads/) at once; the message then says where, so the bot can open them.
   const upload = async (list: FileList | File[] | null, folders = 0) => {
-    const target = bot.id;
-    const { take, note } = pickFiles(Array.from(list ?? []), useStore.getState().attachments[target]?.length ?? 0);
+    const all = Array.from(list ?? []);
     if (fileRef.current) fileRef.current.value = '';
+    // A .env file is keys: uploaded, it would sit readable in the bot's Library. It goes to Settings → Secrets instead.
+    const keys = all.filter((f) => isEnvFile(f.name));
+    if (keys.length) {
+      if (all.length > 1) { setError('A .env file holds keys, so it can’t be uploaded to a chat. Drop it on its own to save it in Secrets.'); return; }
+      if (keys[0].size > MAX_ENV_TEXT) { setError('That .env file is too large for a list of keys.'); return; }
+      setError(null);
+      try { useConfigUI.getState().openSecretsWith(await keys[0].text()); } catch { setError('Couldn’t read that file.'); }
+      return;
+    }
+    const target = bot.id;
+    const { take, note } = pickFiles(all, useStore.getState().attachments[target]?.length ?? 0);
     setError(note ?? (folders ? 'Folders can’t be added. Drop the files inside instead.' : null));
     if (!take.length) return;
     const added: Attachment[] = take.map((f) => ({ id: `file-${nextFile++}`, name: f.name, size: f.size, preview: isPicture(f.type) ? URL.createObjectURL(f) : undefined }));

@@ -327,7 +327,7 @@ test('secrets: names validated, values encrypted and never listed, readable only
   assert.deepEqual(SS.readSecretForBot(alphaBot, 'STRIPE_KEY'), { value: 'sk_test_123', space: 'Alpha' });
   assert.deepEqual(SS.secretNamesForBot(alphaBot), ['STRIPE_KEY']);
   assert.deepEqual(SS.secretNamesForBot(soloBot), []);
-  assert.throws(() => SS.readSecretForBot(soloBot, 'STRIPE_KEY'), /not in a workspace/);
+  assert.throws(() => SS.readSecretForBot(soloBot, 'STRIPE_KEY'), /No secret named “STRIPE_KEY” in the general secrets/);
   assert.throws(() => SS.readSecretForBot(betaBot, 'STRIPE_KEY'), /No secret named/);
   assert.throws(() => SS.readSecretForBot(alphaBot, 'MISSING'), /No secret named/);
 

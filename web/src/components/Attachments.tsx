@@ -30,6 +30,8 @@ export function Attachments({ files, onRemove }: { files: Attachment[]; onRemove
 
 /** Files over the chat. Over an open dialog they are refused, or the browser would leave the page to open them; a file field still takes its own. */
 function overChat(e: DragEvent): boolean {
+  // Already taken by a drop area of its own, such as the one in Settings → Secrets.
+  if (e.defaultPrevented) return false;
   if (!e.dataTransfer?.types.includes('Files')) return false;
   if ((e.target as Element | null)?.closest?.('input[type="file"]')) return false;
   e.preventDefault();

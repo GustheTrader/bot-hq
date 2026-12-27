@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { env } from './env.js';
 import { box, boxFor } from './box.js';
 import { ensureComputer } from './computer.js';
@@ -28,6 +29,17 @@ export function libraryName(raw: string): string | null {
   const base = raw.split(/[\\/]/).pop() ?? '';
   const name = base.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 180);
   return name && name !== '.' && name !== '..' ? name : null;
+}
+
+/**
+ * Where an open file really is. Linux's kernel is asked. Elsewhere (a laptop on Windows or macOS) there is no /proc:
+ * the path is resolved through every link, and counts only if it leads to this same open file.
+ */
+function openedAt(fd: number, file: string): string {
+  if (process.platform === 'linux') return fs.readlinkSync(`/proc/self/fd/${fd}`);
+  const real = fs.realpathSync(file);
+  const open = fs.fstatSync(fd, { bigint: true }), there = fs.lstatSync(real, { bigint: true });
+  return open.ino === there.ino && open.dev === there.dev ? real : '';
 }
 
 const FOLDER = /^[a-z][a-z0-9-]{0,30}$/;
@@ -75,8 +87,8 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
   try { fs.mkdirSync(dir); } catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
   const st = fs.lstatSync(dir);
   const realRoot = fs.realpathSync(root);
-  if (realRoot !== `${fs.realpathSync(LIB_ROOT)}/${bot.id}`) throw new LibraryWriteError(NOT_PLAIN);
-  const realDir = `${realRoot}/${folder}`;
+  if (realRoot !== path.join(fs.realpathSync(LIB_ROOT), bot.id)) throw new LibraryWriteError(NOT_PLAIN);
+  const realDir = path.join(realRoot, folder);
   if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== realDir) throw new LibraryWriteError(NOT_PLAIN);
   const uid = engineSandboxed(bot.id) ? sandboxUid(bot.user_id) : null;
   if (uid !== null) {
@@ -91,7 +103,7 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
   let chosen = name;
   for (let n = 1; n < 100 && fd === null; n++) {
     chosen = numbered(n);
-    try { fd = fs.openSync(`${realDir}/${chosen}`, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644); }
+    try { fd = fs.openSync(path.join(realDir, chosen), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644); }
     catch (e: any) { if (e?.code !== 'EEXIST') throw e; }
   }
   if (fd === null) throw new LibraryWriteError(`Too many files named ${name}.`);
@@ -99,8 +111,8 @@ export async function saveToLibrary(bot: { id: string; user_id: string }, folder
     // The folder could have been swapped for a link after the check above, and O_NOFOLLOW guards only the last part
     // of the path. If the open file is not in the Library's folder, the empty file just made (O_EXCL, so nothing was
     // replaced) is removed and nothing is written.
-    const where = fs.readlinkSync(`/proc/self/fd/${fd}`);
-    if (where !== `${realDir}/${chosen}`) {
+    const where = openedAt(fd, path.join(realDir, chosen));
+    if (where !== path.join(realDir, chosen)) {
       try { fs.unlinkSync(where); } catch { /* already gone */ }
       throw new LibraryWriteError(NOT_PLAIN);
     }

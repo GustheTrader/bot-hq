@@ -51,6 +51,7 @@ import { startScreenSleeper } from './screen-sleep.js';
 import { mcpApi } from './mcp.js';
 import { auditApi } from './routes-audit.js';
 import { pillarsApi } from './routes-pillars.js';
+import { credentialsApi } from './routes-credentials.js';
 import { initEngines } from './engine.js';
 import { grokCentralApi } from './routes-grok-central.js';
 import { startGrokBridge } from './routes-grok.js';
@@ -144,6 +145,7 @@ app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api/audit', auditApi);
 app.route('/api/pillars', pillarsApi);
+app.route('/api/credentials', credentialsApi);
 app.route('/api', api);
 app.route('/api', configApi);
 
