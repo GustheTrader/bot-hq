@@ -5,8 +5,8 @@
 .logo { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-primary); }
 .logo__mark { flex: none; }
 .logo__name { width: 96px; aspect-ratio: 720 / 112; background: currentColor; -webkit-mask: url('/logo-name.webp') center / contain no-repeat; mask: url('/logo-name.webp') center / contain no-repeat; }
-.logo--stacked { flex-direction: column; gap: 14px; }
-.logo--stacked .logo__name { width: 200px; }
+.logo--stacked { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+.logo--stacked .logo__name { width: min(200px, 100%); }
 .sidebar__titlebar .logo { position: absolute; left: 16px; top: 16px; }
 .sidebar.is-collapsed .sidebar__titlebar .logo { left: 30px; top: 4px; }
 .sidebar.is-collapsed .logo__name { display: none; }
