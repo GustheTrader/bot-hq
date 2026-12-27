@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { BotAvatarFor } from '../avatar/BotAvatar';
 import { api } from '../lib/api';
 import { useStore } from '../store';
-import { TrafficLights } from './Sidebar';
+import { Logo } from './Logo';
 
 export function SignIn() {
   const devLogin = useStore((s) => s.devLogin);
@@ -41,11 +40,8 @@ export function SignIn() {
   return (
     <div className="signin">
       <div className="signin__wall" aria-hidden />
-      <div className="signin__chrome"><TrafficLights /></div>
       <div className="signin__card">
-        <div className="signin__hero">
-          <BotAvatarFor bot={{ avatarShape: 'blob', avatarColor: 'black', name: 'GnoesisBots', isPrimary: true }} size={84} />
-        </div>
+        <div className="signin__hero"><Logo size={112} stacked /></div>
         <h1 className="signin__title">GnoesisBots + SMB Xicute</h1>
         <p className="signin__sub">AI teammates with their own computers. Hand them a task and they get it done.</p>
         <a className="btn btn--primary signin__google" href="/api/auth/google/start">

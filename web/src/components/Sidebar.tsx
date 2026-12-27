@@ -1,6 +1,7 @@
 import { Pi, Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
+import { Logo } from './Logo';
 import { CODE_LINKS, CODE_TABS } from './CodeView';
 import { TasksIsland } from './config/TasksView';
 import type { Bot } from '@shared/types';
@@ -24,15 +25,6 @@ function initials(name: string) {
 
 /** The Code tools' sidebar icons; their names and order come from CODE_TABS. */
 const CODE_ICONS: Record<CodeAppId, typeof Braces> = { t3: PanelsTopLeft, opencode: Braces, herdr: SquareTerminal, cloudroom: Cloud, roam: Pi };
-export function TrafficLights() {
-  return (
-    <div className="traffic-lights" aria-hidden>
-      <span style={{ background: '#FF5F57' }} />
-      <span style={{ background: '#FEBC2E' }} />
-      <span style={{ background: '#28C840' }} />
-    </div>
-  );
-}
 
 function previewFor(bot: Bot, running: boolean, awaiting: string | null) {
   if (awaiting) return `Waiting for you: ${awaiting}`;
@@ -117,7 +109,7 @@ export function Sidebar() {
   return (
     <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
       <div className="sidebar__titlebar">
-        <TrafficLights />
+        <Logo size={28} />
         <div className="sidebar__controls">
           <button type="button" className="icon-btn icon-btn--plain" onClick={() => set({ sidebarCollapsed: !collapsed })} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title="Toggle sidebar (⌘B)">
             <Icon name="sidebar" opacity={0.66} />
