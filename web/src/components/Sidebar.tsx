@@ -1,4 +1,4 @@
-import { Pi, Activity, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { Logo } from './Logo';
@@ -16,6 +16,7 @@ import { popOut } from '../lib/popout';
 import { PopOutIcon } from './PopOutIcon';
 import { useActiveBotCount } from './HqView';
 import { researchAllowed } from '../lib/researchApi';
+import { grokCentral } from '../lib/grokCentral';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -100,6 +101,8 @@ export function Sidebar() {
   useEffect(() => { void researchAllowed().then(setResearchOn); }, []);
   const [lostAssetsOn, setLostAssetsOn] = useState(false);
   useEffect(() => { void api.lostAssetsAccess().then((r) => setLostAssetsOn(r.allowed)).catch(() => {}); }, []);
+  const [grokBotUrl, setGrokBotUrl] = useState('https://grok.com/');
+  useEffect(() => { void grokCentral.botLink().then((r) => setGrokBotUrl(r.url)).catch(() => {}); }, []);
   const primary = bots.find((b) => b.isPrimary);
   const central = bots.find((b) => b.central);
   const activeSpace = useStore(shownSpace);
@@ -136,6 +139,12 @@ export function Sidebar() {
           <span className="sidebar-island__label">Grok Central</span>
           {central && (live[central.id]?.isRunning || live[central.id]?.awaiting) && <span className={`status-dot sidebar-island__dot ${live[central.id]?.awaiting ? 'is-attention' : 'is-working'}`} aria-label={live[central.id]?.awaiting ? 'Needs attention' : 'Working'} />}
         </button>
+        {/* Grok Bot is on Grok's site, which refuses to be embedded, so it opens in a new tab like Google AI Studio. */}
+        <a className="sidebar-island is-sub is-under" href={grokBotUrl} target="_blank" rel="noreferrer noopener" title="Grok Bot, on Grok’s site (opens a new tab)">
+          <span className="sidebar-island__icon"><BotIcon size={16} aria-hidden /></span>
+          <span className="sidebar-island__label">Grok Bot</span>
+          <ExternalLink size={12} aria-hidden className="sidebar-island__ext" />
+        </a>
         <button type="button" className={`sidebar-island${view === 'hq' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('hq')} title={needs > 0 ? `HQ activity: ${needs} need you` : 'HQ activity'} aria-pressed={view === 'hq'}>
           <span className="sidebar-island__icon"><Activity size={18} aria-hidden /></span>
           <span className="sidebar-island__label">HQ activity</span>

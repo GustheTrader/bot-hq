@@ -18,6 +18,24 @@ import { onSignInChange, signedIn } from './user-models.js';
 export const grokCentralApi = new Hono<AuthVars>();
 grokCentralApi.use('*', requireUser);
 
+/** Where "Grok Bot" under Grok Central goes when no bot of one's own is set. */
+export const GROK_HOME = 'https://grok.com/';
+
+/** GROK_BOT_URL, the owner's own bot on grok.com, when it is an https address on Grok's sites; else Grok's home page. */
+export function grokBotUrl(raw = process.env.GROK_BOT_URL): string {
+  try {
+    const url = new URL((raw ?? '').trim());
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port && /^(www\.)?(grok\.com|x\.ai)$/.test(url.hostname)) return url.href;
+  } catch { /* unset, or not an address */ }
+  return GROK_HOME;
+}
+
+/** The sidebar's Grok Bot link. The set bot is in the owner's Grok account, so only the owner is sent to it. */
+grokCentralApi.get('/bot-link', (c) => {
+  const user = c.get('user');
+  return c.json({ url: ownsComputer(user.actorId ?? user.id) ? grokBotUrl() : GROK_HOME });
+});
+
 grokCentralApi.get('/', async (c) => {
   const user = c.get('user');
   const botId = centralBotId(user.id);
