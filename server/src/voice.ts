@@ -109,7 +109,8 @@ const noteProviderError = (why: Why, provider: VoiceProvider, status: number, de
     const j = JSON.parse(detail);
     cleaned = String(j?.error?.message ?? j?.error ?? j?.message ?? cleaned);
   } catch { /* not json */ }
-  why.text = `${provider} HTTP ${status}${cleaned ? ` — ${cleaned.slice(0, 180)}` : ''}`;
+  // Every provider that failed, in the order tried: a backup's error does not hide the first one's.
+  why.text += `${why.text ? '; ' : ''}${provider} HTTP ${status}${cleaned ? ` — ${cleaned.slice(0, 180)}` : ''}`;
 };
 
 /** Human-readable reason voice is unavailable, shown in the call dialog. */
@@ -117,20 +118,20 @@ export function voiceUnavailableMessage(engine: VoiceEngine = 'auto', why = '', 
   if (engine === 'ollama') {
     if (!localReady(part)) return 'Ollama voice is not set up on this server yet (docs/VOICE-LOCAL.md). Pick another voice engine for now.';
     if (part === 'call' && !openModelReady()) return 'Ollama voice needs an open model: add an Ollama Cloud key in Settings, or pick another voice engine.';
-    return `Ollama voice did not answer${why ? ` (${why.slice(0, 200)})` : ''}. Try again, or pick another voice engine.`;
+    return `Ollama voice did not answer${why ? ` (${why.slice(0, 400)})` : ''}. Try again, or pick another voice engine.`;
   }
   if (engine === 'grok') {
     if (!env.xaiKey) return 'Grok voice needs an xAI API key on this server. Pick another voice engine for now.';
     const other = engineReady('ollama') ? ' or switch this Bot to Ollama voice' : '';
     return /credit|quota|billing|spend/i.test(why)
       ? `Grok voice is out of credit. It is paid from the xAI API account, not a SuperGrok plan: add credit at console.x.ai${other}.`
-      : `Grok voice did not answer${why ? ` (${why.slice(0, 200)})` : ''}. Try again${other}.`;
+      : `Grok voice did not answer${why ? ` (${why.slice(0, 400)})` : ''}. Try again${other}.`;
   }
   // XAI_API_KEY may be missing only with DATA_DIR set: name the pinned provider's missing key, not both.
   if (env.voiceProvider === 'xai' && !env.xaiKey) return 'Voice is unavailable: VOICE_PROVIDER=xai is set but XAI_API_KEY is not configured on this server.';
   if (env.voiceProvider === 'local' && !localReady('call')) return 'Voice is unavailable: VOICE_PROVIDER=local is set but LiveKit (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET) is not configured on this server.';
   if (!voiceProviders('call').length) return 'Voice is unavailable: no self-hosted voice (LiveKit), XAI_API_KEY or OPENAI_API_KEY is configured on this server.';
-  const detail = why ? ` (${why.slice(0, 200)})` : '';
+  const detail = why ? ` (${why.slice(0, 400)})` : '';
   const hint = /credit|quota|billing|spend/i.test(why) ? ' Add credits or set OPENAI_API_KEY to use the OpenAI fallback.' : ' Check the provider credits and keys.';
   return `Voice is unavailable right now${detail}.${hint}`;
 }
