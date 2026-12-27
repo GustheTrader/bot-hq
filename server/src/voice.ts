@@ -12,9 +12,9 @@ import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, update
 import { enqueue, onTurnEnd, type TurnEnd } from './agent/loop.js';
 import { hub } from './lib/hub.js';
 import { computerState } from './computer.js';
-import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceCallRecord, VoiceOption } from './types.js';
+import type { ActivityKind, EventBody, MessageBody, RowBody, ServerEvent, VoiceCallRecord, VoiceEngine, VoiceEngineOption, VoiceOption } from './types.js';
 import { listMemories } from './engine-memory.js';
-import { complete as completeFree, freeChat, NotSetUp } from './free-llm.js';
+import { complete as completeFree, freeChat, NotSetUp, openModelReady } from './free-llm.js';
 import { anyLocal, kokoroVoice, livekit, livekitToken, localHeaders, localReady, localStt, localTts, voiceAgentToken, voiceAgentTokenOk, type LocalPart } from './voice-local.js';
 
 export const voiceApi = new Hono<AuthVars>();
@@ -66,10 +66,21 @@ export const LANGUAGES: { code: string; name: string }[] = [
 ];
 export const SPEEDS = [0.7, 0.85, 1, 1.15, 1.3, 1.5];
 
-/** Providers to try, in order. A pinned VOICE_PROVIDER wins; otherwise xAI first, OpenAI as the net. */
-function voiceProviders(part?: LocalPart): VoiceProvider[] {
+// A bot can also be put on one engine: Grok voice (xAI) or Ollama voice (self-hosted listening and speaking around the
+// open model on Ollama). Then only that one is tried, so nobody pays for a voice they did not pick.
+const VOICE_ENGINES: Record<VoiceEngine, string> = { auto: 'Automatic', grok: 'Grok voice', ollama: 'Ollama voice' };
+export const isVoiceEngine = (v: unknown): v is VoiceEngine => typeof v === 'string' && Object.hasOwn(VOICE_ENGINES, v);
+const engineReady = (e: VoiceEngine): boolean =>
+  e === 'grok' ? !!env.xaiKey : e === 'ollama' ? localReady('call') && openModelReady() : voiceProviders('call').length > 0;
+const listEngines = (): VoiceEngineOption[] =>
+  (Object.keys(VOICE_ENGINES) as VoiceEngine[]).map((id) => ({ id, name: VOICE_ENGINES[id], ready: engineReady(id) }));
+
+/** Providers to try, in order: the bot's own engine if it has one, else a pinned VOICE_PROVIDER, else self-hosted, xAI, OpenAI. */
+function voiceProviders(part?: LocalPart, engine: VoiceEngine = 'auto'): VoiceProvider[] {
   const pinned = env.voiceProvider;
   const local = part ? localReady(part) : anyLocal();
+  if (engine === 'grok') return env.xaiKey ? ['xai'] : [];
+  if (engine === 'ollama') return local && (part !== 'call' || openModelReady()) ? ['local'] : [];
   if (pinned === 'local') return local ? ['local'] : [];
   if (pinned === 'openai') return env.openaiKey ? ['openai'] : [];
   if (pinned === 'xai') return env.xaiKey ? ['xai'] : [];
@@ -89,25 +100,39 @@ function providerVoice(provider: VoiceProvider, voice: string, language = 'auto'
   return OPENAI_VOICE_BY_XAI[wanted] ?? 'marin';
 }
 
-let lastProviderError = '';
-const noteProviderError = (provider: VoiceProvider, status: number, detail: string) => {
+/** What a vendor said when it failed, kept with the request that asked: another request's failure is not this one's reason. */
+interface Why { text: string }
+const noteProviderError = (why: Why, provider: VoiceProvider, status: number, detail: string) => {
   // Vendors wrap the useful sentence in JSON; show that instead of the envelope.
   let cleaned = detail.replace(/\s+/g, ' ').trim();
   try {
     const j = JSON.parse(detail);
     cleaned = String(j?.error?.message ?? j?.error ?? j?.message ?? cleaned);
   } catch { /* not json */ }
-  lastProviderError = `${provider} HTTP ${status}${cleaned ? ` — ${cleaned.slice(0, 180)}` : ''}`;
+  // Every provider that failed, in the order tried: a backup's error does not hide the first one's.
+  why.text += `${why.text ? '; ' : ''}${provider} HTTP ${status}${cleaned ? ` — ${cleaned.slice(0, 180)}` : ''}`;
 };
 
 /** Human-readable reason voice is unavailable, shown in the call dialog. */
-export function voiceUnavailableMessage(): string {
+export function voiceUnavailableMessage(engine: VoiceEngine = 'auto', why = '', part: 'call' | 'tts' = 'call'): string {
+  if (engine === 'ollama') {
+    if (!localReady(part)) return 'Ollama voice is not set up on this server yet (docs/VOICE-LOCAL.md). Pick another voice engine for now.';
+    if (part === 'call' && !openModelReady()) return 'Ollama voice needs an open model: add an Ollama Cloud key in Settings, or pick another voice engine.';
+    return `Ollama voice did not answer${why ? ` (${why.slice(0, 400)})` : ''}. Try again, or pick another voice engine.`;
+  }
+  if (engine === 'grok') {
+    if (!env.xaiKey) return 'Grok voice needs an xAI API key on this server. Pick another voice engine for now.';
+    const other = engineReady('ollama') ? ' or switch this Bot to Ollama voice' : '';
+    return /credit|quota|billing|spend/i.test(why)
+      ? `Grok voice is out of credit. It is paid from the xAI API account, not a SuperGrok plan: add credit at console.x.ai${other}.`
+      : `Grok voice did not answer${why ? ` (${why.slice(0, 400)})` : ''}. Try again${other}.`;
+  }
   // XAI_API_KEY may be missing only with DATA_DIR set: name the pinned provider's missing key, not both.
   if (env.voiceProvider === 'xai' && !env.xaiKey) return 'Voice is unavailable: VOICE_PROVIDER=xai is set but XAI_API_KEY is not configured on this server.';
   if (env.voiceProvider === 'local' && !localReady('call')) return 'Voice is unavailable: VOICE_PROVIDER=local is set but LiveKit (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET) is not configured on this server.';
   if (!voiceProviders('call').length) return 'Voice is unavailable: no self-hosted voice (LiveKit), XAI_API_KEY or OPENAI_API_KEY is configured on this server.';
-  const detail = lastProviderError ? ` (${lastProviderError.slice(0, 200)})` : '';
-  const hint = /credit|quota|billing|spend/i.test(lastProviderError) ? ' Add credits or set OPENAI_API_KEY to use the OpenAI fallback.' : ' Check the provider credits and keys.';
+  const detail = why ? ` (${why.slice(0, 400)})` : '';
+  const hint = /credit|quota|billing|spend/i.test(why) ? ' Add credits or set OPENAI_API_KEY to use the OpenAI fallback.' : ' Check the provider credits and keys.';
   return `Voice is unavailable right now${detail}.${hint}`;
 }
 
@@ -150,7 +175,8 @@ const clampSpeed = (s: unknown) => {
 const langName = (code: string) => LANGUAGES.find((l) => l.code.toLowerCase() === code?.toLowerCase())?.name;
 function settingsOf(bot: any) {
   const language = langName(bot.voice_language) ? String(bot.voice_language) : 'auto';
-  return { voice: String(bot.voice || 'luna'), speed: clampSpeed(bot.voice_speed ?? 1), language };
+  const engine: VoiceEngine = isVoiceEngine(bot.voice_engine) ? bot.voice_engine : 'auto';
+  return { voice: String(bot.voice || 'luna'), speed: clampSpeed(bot.voice_speed ?? 1), language, engine };
 }
 
 // ---------- helpers ----------
@@ -446,9 +472,9 @@ function openAiSession(voice: string, instructions: string, language: string, sp
   };
 }
 
-async function mintSession(bot: any, s: { voice: string; speed: number; language: string }, userId: string, hasSubject = false, callId = newId('call')): Promise<MintedSession | null> {
+async function mintSession(bot: any, s: { voice: string; speed: number; language: string; engine: VoiceEngine }, userId: string, why: Why, hasSubject = false, callId = newId('call')): Promise<MintedSession | null> {
   const instructions = voiceInstructions(userId, bot, s.language, hasSubject);
-  for (const provider of voiceProviders('call')) {
+  for (const provider of voiceProviders('call', s.engine)) {
     if (provider === 'local') {
       // No vendor to ask: the room token is signed here. The worker joins when the browser does.
       const room = `voice-${callId}`;
@@ -472,7 +498,7 @@ async function mintSession(bot: any, s: { voice: string; speed: number; language
       if (!r.ok) {
         const detail = await r.text().catch(() => '');
         console.warn('[voice] xai client secret mint failed', r.status, detail.slice(0, 300));
-        noteProviderError(provider, r.status, detail);
+        noteProviderError(why, provider, r.status, detail);
         if (isProviderDown(r.status)) continue; // a bad request is our bug, not a dead provider
         return null;
       }
@@ -502,6 +528,7 @@ async function mintSession(bot: any, s: { voice: string; speed: number; language
       if (!r.ok) {
         const detail = await r.text().catch(() => '');
         console.warn(`[voice] openai ${path} failed`, r.status, detail.slice(0, 300));
+        noteProviderError(why, provider, r.status, detail);
         continue;
       }
       const j = (await r.json()) as { value?: string; client_secret?: { value: string; expires_at: number }; expires_at?: number };
@@ -521,7 +548,7 @@ async function mintSession(bot: any, s: { voice: string; speed: number; language
   }
   return null;
 }
-voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), languages: LANGUAGES, speeds: SPEEDS }));
+voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), languages: LANGUAGES, speeds: SPEEDS, engines: listEngines() }));
 
 voiceApi.post('/session', async (c) => {
   const user = c.get('user');
@@ -533,12 +560,13 @@ voiceApi.post('/session', async (c) => {
   // A page loaded before the record became a message of its own can't send it, so it gets an ordinary call.
   const subject = aboutAsMessage === true ? callSubject(about) : '';
   const callId = newId('call');
-  const minted = await mintSession(bot, s, user.actorId ?? user.id, !!subject, callId);
+  const why: Why = { text: '' };
+  const minted = await mintSession(bot, s, user.actorId ?? user.id, why, !!subject, callId);
   if (!minted) {
     return c.json(
       {
-        error: voiceUnavailableMessage(),
-        providersTried: voiceProviders('call'),
+        error: voiceUnavailableMessage(s.engine, why.text),
+        providersTried: voiceProviders('call', s.engine),
       },
       502,
     );
@@ -782,13 +810,14 @@ voiceApi.post('/preview', async (c) => {
   const user = c.get('user');
   const p = await c.req.json<{ botId?: string; voice?: string; speed?: number; language?: string; text?: string; codec?: 'mp3' | 'pcm' }>().catch(() => ({} as any));
   const bot = ownBot(user.id, p.botId);
-  const s = bot ? settingsOf(bot) : { voice: 'luna', speed: 1, language: 'auto' };
+  const s = bot ? settingsOf(bot) : { voice: 'luna', speed: 1, language: 'auto', engine: 'auto' as const };
   const voice = String(p.voice || s.voice).slice(0, 80);
   const language = p.language && langName(p.language) ? p.language : s.language;
   const text = String(p.text || `Hi, I'm ${bot?.name ?? 'your Bot'}. This is how I'll sound when we talk.`).slice(0, 400);
   const codec = p.codec === 'pcm' ? 'pcm' : 'mp3';
   const speed = clampSpeed(p.speed ?? s.speed);
-  for (const provider of voiceProviders('tts')) {
+  const why: Why = { text: '' };
+  for (const provider of voiceProviders('tts', s.engine)) {
     const r = provider === 'local'
       ? await fetch(`${localTts().url}/audio/speech`, {
           method: 'POST',
@@ -818,10 +847,10 @@ voiceApi.post('/preview', async (c) => {
     }
     const detail = (await r?.text().catch(() => '')) ?? '';
     console.warn(`[voice] ${provider} tts failed`, r?.status, detail.slice(0, 200));
-    noteProviderError(provider, r?.status ?? 0, detail);
+    noteProviderError(why, provider, r?.status ?? 0, detail);
     if (r && !isProviderDown(r.status)) break;
   }
-  return c.json({ error: 'Preview unavailable' }, 502);
+  return c.json({ error: s.engine === 'auto' ? 'Preview unavailable' : voiceUnavailableMessage(s.engine, why.text, 'tts') }, 502);
 });
 
 voiceApi.post('/stt', async (c) => {
@@ -831,6 +860,7 @@ voiceApi.post('/stt', async (c) => {
   if (file.size > 25 * 1024 * 1024) return c.json({ error: 'recording too long' }, 413);
   if (file.size < 200) return c.json({ text: '' });
   const lang = String(form?.get('language') ?? '');
+  const why: Why = { text: '' };
   for (const provider of voiceProviders('stt')) {
     const out = new FormData();
     out.append('model', provider === 'local' ? localStt().model : provider === 'xai' ? STT_MODEL : OPENAI_STT_MODEL);
@@ -849,7 +879,7 @@ voiceApi.post('/stt', async (c) => {
     }
     const detail = (await r?.text().catch(() => '')) ?? '';
     console.warn(`[voice] ${provider} stt failed`, r?.status, detail.slice(0, 200));
-    noteProviderError(provider, r?.status ?? 0, detail);
+    noteProviderError(why, provider, r?.status ?? 0, detail);
     if (r && !isProviderDown(r.status)) break;
   }
   return c.json({ error: 'Transcription failed' }, 502);

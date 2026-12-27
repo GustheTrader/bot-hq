@@ -37,24 +37,29 @@ function NativeSelect<T extends string | number>({ label, value, options, onChan
 export function VoiceSettings({ bot }: { bot: Bot }) {
   const [opts, setOpts] = useState<VoiceOptions>(FALLBACK);
   const [previewing, setPreviewing] = useState(false);
+  /** Saves under way: a preview or call started before they land would use the old settings. */
+  const [saving, setSaving] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const inCall = useVoice((s) => isCallActive(s) && s.botId === bot.id);
 
   useEffect(() => { voiceApi.options().then(setOpts).catch(() => {}); }, []);
   useEffect(() => setError(null), [bot.id]);
 
-  const save = async (patch: Partial<Pick<Bot, 'voice' | 'voiceSpeed' | 'voiceLanguage'>>) => {
+  const save = async (patch: Partial<Pick<Bot, 'voice' | 'voiceSpeed' | 'voiceLanguage' | 'voiceEngine'>>) => {
     const prev = useStore.getState().bots.find((b) => b.id === bot.id);
     // Optimistic; the server's `bot` event confirms.
     useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, ...patch } : b)) }));
     setError(null);
+    setSaving((n) => n + 1);
     try {
       const res = await fetch(`/api/bots/${bot.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch {
-      if (prev) useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, voice: prev.voice, voiceSpeed: prev.voiceSpeed, voiceLanguage: prev.voiceLanguage } : b)) }));
+      // Only what this save changed: another one may have gone through meanwhile.
+      const undo = prev && Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k as keyof typeof patch]]));
+      if (undo) useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === bot.id ? { ...b, ...undo } : b)) }));
       setError('Couldn’t save that setting.');
-    }
+    } finally { setSaving((n) => n - 1); }
   };
 
   const preview = async () => {
@@ -70,10 +75,16 @@ export function VoiceSettings({ bot }: { bot: Bot }) {
 
   return (
     <div className="panel-card">
+      {opts.engines && (
+        <div className="panel-row panel-row--setting">
+          <span>Engine</span>
+          <NativeSelect label="Voice engine" value={bot.voiceEngine} options={opts.engines.map((e) => ({ value: e.id, label: e.ready ? e.name : `${e.name} (not set up)` }))} onChange={(voiceEngine) => save({ voiceEngine })} />
+        </div>
+      )}
       <div className="panel-row panel-row--setting">
         <span>Voice</span>
         <span className="voice-setting__right">
-          <button type="button" className="voice-preview" onClick={preview} disabled={previewing} title={`Hear ${bot.name}'s voice`}>{previewing ? 'Playing…' : 'Preview'}</button>
+          <button type="button" className="voice-preview" onClick={preview} disabled={previewing || saving > 0} title={`Hear ${bot.name}'s voice`}>{previewing ? 'Playing…' : 'Preview'}</button>
           <NativeSelect label="Voice" value={bot.voice} options={voices.map((v) => ({ value: v.id, label: v.name }))} onChange={(voice) => save({ voice })} />
         </span>
       </div>
@@ -85,7 +96,7 @@ export function VoiceSettings({ bot }: { bot: Bot }) {
         <span>Language</span>
         <NativeSelect label="Language" value={bot.voiceLanguage} options={opts.languages.map((l) => ({ value: l.code, label: l.name }))} onChange={(voiceLanguage) => save({ voiceLanguage })} />
       </div>
-      <button type="button" className={`panel-row panel-row--action panel-row--call${inCall ? ' is-active' : ''}`} onClick={() => (inCall ? endCall() : startCall(bot.id))}>
+      <button type="button" className={`panel-row panel-row--action panel-row--call${inCall ? ' is-active' : ''}`} disabled={!inCall && saving > 0} onClick={() => (inCall ? endCall() : startCall(bot.id))}>
         <Icon name="voice_a" size={14} opacity={inCall ? 1 : 0.56} /> {inCall ? 'End voice chat' : 'Start voice chat'}
       </button>
       {error && <div className="voice-error">{error}</div>}

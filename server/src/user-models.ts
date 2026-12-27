@@ -54,7 +54,18 @@ export function signedIn(userId: string, p: ModelProvider): boolean {
   if (p === 'claude') return !!f.claudeAiOauth?.accessToken;
   if (p === 'codex') return !!f.tokens?.access_token;
   if (p === 'gemini') return !!(f.refresh_token || f.access_token);
-  return !!(f.providers?.['xai-oauth'] || (Array.isArray(f.credential_pool?.['xai-oauth']) && f.credential_pool['xai-oauth'].length));
+  return grokUsable(f);
+}
+
+/**
+ * Hermes keeps a sign-in xAI has refused in the file for a day, marked "dead" (or with its tokens taken out), so its
+ * being there is not enough: it would leave the page with a bot that cannot answer and no way to sign in again.
+ */
+function grokUsable(f: any): boolean {
+  const t = f.providers?.['xai-oauth']?.tokens;
+  if (t?.access_token || t?.refresh_token) return true;
+  const pool = f.credential_pool?.['xai-oauth'];
+  return Array.isArray(pool) && pool.some((e: any) => e && e.last_status !== 'dead');
 }
 
 /** The plan name, read from the sign-in file (never a token). */
@@ -66,10 +77,10 @@ function plan(userId: string, p: ModelProvider): string | null {
 
 // ---------- when an account's sign-ins change ----------
 
-const listeners: ((userId: string) => void)[] = [];
+const listeners: ((userId: string, p: ModelProvider) => void)[] = [];
 /** Called after a sign-in finishes or a sign-out: engine.ts restarts the account's Hermes engines so they link it. */
-export function onSignInChange(fn: (userId: string) => void) { listeners.push(fn); }
-const changed = (userId: string) => { for (const fn of listeners) { try { fn(userId); } catch { /* one listener's failure is its own */ } } };
+export function onSignInChange(fn: (userId: string, p: ModelProvider) => void) { listeners.push(fn); }
+const changed = (userId: string, p: ModelProvider) => { for (const fn of listeners) { try { fn(userId, p); } catch { /* one listener's failure is its own */ } } };
 
 // ---------- sign-ins in progress ----------
 
@@ -144,7 +155,7 @@ function startDevice(userId: string, p: 'codex' | 'grok'): Promise<Pending> {
     child.on('close', (code) => {
       if (devices.get(k) !== d) return; // cancelled or replaced
       clearTimeout(d.timer);
-      if (code === 0) { devices.delete(k); changed(userId); } // signed in: the status reads the file
+      if (code === 0) { devices.delete(k); changed(userId, p); } // signed in: the status reads the file
       else {
         const last = text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
         d.state = { state: 'error', error: `${NAMES[p]} sign-in did not finish${last ? `: ${last.slice(0, 160)}` : '.'}` };
@@ -187,7 +198,7 @@ export async function finishWithCode(userId: string, p: 'claude' | 'gemini', cod
   try {
     if (p === 'gemini') await finishGeminiLogin(`user:${userId}`, code);
     else await finishClaudeLogin(`user:${userId}`, code);
-    changed(userId);
+    changed(userId, p);
   } finally { codeWaiting.delete(key(userId, p)); }
 }
 export const finishClaude = (userId: string, code: string) => finishWithCode(userId, 'claude', code);
@@ -212,15 +223,21 @@ export function signOut(userId: string, p: ModelProvider) {
     if (p === 'gemini') files.push(path.join(geminiDir(geminiHome(userId)), 'google_accounts.json'));
     for (const f of files) fs.rmSync(f, { force: true });
   }
-  changed(userId);
+  changed(userId, p);
 }
 
-/** Drops the xAI sign-in from a Hermes auth.json and keeps everything else in it (written whole, then renamed in). */
+/** A Hermes auth.json without its xAI sign-in, everything else kept. */
+export function withoutGrok(f: any): any {
+  if (f?.providers) delete f.providers['xai-oauth'];
+  if (f?.credential_pool) delete f.credential_pool['xai-oauth'];
+  return f;
+}
+
+/** Drops the xAI sign-in from a Hermes auth.json (written whole, then renamed in). */
 function removeGrok(file: string) {
   const f = readJson(file);
   if (!f) return;
-  if (f.providers) delete f.providers['xai-oauth'];
-  if (f.credential_pool) delete f.credential_pool['xai-oauth'];
+  withoutGrok(f);
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(f, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file);
@@ -289,6 +306,13 @@ export function linkGrokSignIn(engineHome: string, userId: string) {
     console.warn('[engine] this Windows account may not make links, so Grok Central got a copy of the Grok sign-in. Turn on Developer Mode, or it may need signing in again.');
     fs.copyFileSync(grok, auth);
   }
+}
+
+/** Whether the engine's auth.json is that link (or there is no sign-in to link; Windows may only have the copy). */
+export function grokLinked(engineHome: string, userId: string): boolean {
+  const grok = signInFile(userId, 'grok');
+  if (process.platform === 'win32' || !fs.existsSync(grok)) return true;
+  try { return fs.readlinkSync(path.join(engineHome, 'auth.json')) === grok; } catch { return false; }
 }
 
 /**

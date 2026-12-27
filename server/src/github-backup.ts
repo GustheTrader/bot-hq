@@ -212,7 +212,7 @@ function uniqueName(base: string, id: unknown, used: Set<string>): string {
 }
 
 /** The bot settings that reproduce it (never keys or tokens: those live elsewhere and are not exported). */
-const SETTINGS = ['mode', 'is_primary', 'effort', 'harness', 'harness_model', 'model', 'provider', 'code_mode', 'voice', 'voice_speed', 'voice_language', 'avatar_shape', 'avatar_color', 'space_id', 'pinned'] as const;
+const SETTINGS = ['mode', 'is_primary', 'effort', 'harness', 'harness_model', 'model', 'provider', 'code_mode', 'voice', 'voice_speed', 'voice_language', 'voice_engine', 'avatar_shape', 'avatar_color', 'space_id', 'pinned'] as const;
 
 /**
  * The files for every bot, keyed by path under the repo: bots/<name>/bot.md, memories.md, skills/<name>.md and

@@ -161,6 +161,8 @@ addColumn('routines', 'failure_count', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('routines', 'failing_since', 'INTEGER');
 addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
+// Who runs its voice calls: 'auto', 'grok' or 'ollama' (voice.ts).
+addColumn('bots', 'voice_engine', "TEXT NOT NULL DEFAULT 'auto'");
 // Hermes engine: per-bot model choice, which engine runs the bot ('primary' = the existing agent,
 // 'managed' = a gateway we start), and the managed gateway's port.
 addColumn('bots', 'model', 'TEXT');

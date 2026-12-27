@@ -56,6 +56,7 @@ export interface Bot {
   voice: string;
   voiceSpeed: number;
   voiceLanguage: string;
+  voiceEngine: VoiceEngine;
   /** Hermes engine: model id and provider for this bot; null = the engine's default. */
   model: string | null;
   provider: string | null;
@@ -265,6 +266,10 @@ export interface VoiceCallRecord {
   tasks?: string[];
 }
 
+/** Who runs a bot's voice calls: xAI's Grok voice, the self-hosted stack answering with the Ollama model, or whichever works. */
+export type VoiceEngine = 'auto' | 'grok' | 'ollama';
+/** `ready`: this server is set up for it. */
+export interface VoiceEngineOption { id: VoiceEngine; name: string; ready: boolean }
 export interface VoiceOption { id: string; name: string; gender?: string }
 
 export interface NoticeBody { type: 'notice'; text: string; tone?: 'info' | 'warn' | 'error' }

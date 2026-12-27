@@ -14,7 +14,7 @@ import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
-import { claudeDir, codexDir, linkEngineSignIns, linkGrokSignIn, onSignInChange, signInFile } from './user-models.js';
+import { claudeDir, codexDir, linkEngineSignIns, grokLinked, linkGrokSignIn, onSignInChange, signedIn, signInFile, withoutGrok } from './user-models.js';
 import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailHermesBin, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
 
 /**
@@ -239,9 +239,10 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   if (!fs.existsSync(path.join(home, 'SOUL.md'))) writeOwnFile(path.join(home, 'SOUL.md'), soul(b));
 
   // Subscription sign-ins live in auth.json. Start from the primary agent's; later sign-ins are this bot's own.
+  // Not the Grok one: its refresh tokens work once, so a bot refreshing a copy signs the computer itself out of Grok.
   const auth = path.join(home, 'auth.json');
   if (!outside && !fs.existsSync(auth)) {
-    try { writePrivate(auth, fs.readFileSync(path.join(env.hermesHome, 'auth.json'), 'utf8')); } catch { /* the primary agent has none */ }
+    try { writePrivate(auth, JSON.stringify(withoutGrok(JSON.parse(fs.readFileSync(path.join(env.hermesHome, 'auth.json'), 'utf8'))), null, 2)); } catch { /* the primary agent has none */ }
   }
 
   // .env is ours entirely: the API server plus inherited model keys. Keys the user added by hand are kept.
@@ -521,6 +522,12 @@ function managedKey(botId: string): string {
   return k;
 }
 
+/** Grok Central, and any bot of the computer's owner put on Grok, must run on the computer's Grok sign-in itself, never on a copy. */
+function grokCurrent(botId: string): boolean {
+  const b = botRow(botId);
+  return !(b.central || b.provider === 'xai-oauth') || !ownsComputer(b.user_id) || grokLinked(homeFor(botId), b.user_id);
+}
+
 async function startGateway(botId: string): Promise<void> {
   const b = botRow(botId);
   if (!b || b.engine !== 'managed') throw new Error('not a managed engine');
@@ -530,7 +537,7 @@ async function startGateway(botId: string): Promise<void> {
   const sandboxed = engineSandboxed(botId);
   // A gateway from an earlier run of this server is still good: use it as it is. Not a bot of another account's that
   // runs outside the sandbox (it started before the sandbox was there): that one is restarted inside it.
-  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && grokCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
   if (await healthy(url)) {
     if (gatewayPid(botId)) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);
@@ -558,8 +565,8 @@ async function startGateway(botId: string): Promise<void> {
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
   if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
-  // Grok Central runs on the computer's Grok sign-in itself, not on the copy the owner's other engines start with.
-  else if (b.central) linkGrokSignIn(home, b.user_id);
+  // Grok Central, and any bot put on Grok, runs on the computer's Grok sign-in itself, never on a copy of it.
+  else if (b.central || b.provider === 'xai-oauth') linkGrokSignIn(home, b.user_id);
 
   // Another account's engine runs as that account's own unprivileged user, seeing only its own paths (sandbox.ts).
   let command = env.hermesBin;
@@ -707,7 +714,7 @@ export async function engineFor(botId: string): Promise<Engine> {
   }
   if (kind === 'primary') return { kind, url: env.hermesUrl, key: primaryKey(), home: env.hermesHome };
   const url = managedUrl(botId);
-  if (!macroRouteCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
+  if (!macroRouteCurrent(botId) || !grokCurrent(botId) || !(await healthy(url, 1500)) || !managedKey(botId)) await ensureManaged(botId);
   return { kind, url, key: managedKey(botId), home: homeFor(botId) };
 }
 
@@ -916,13 +923,15 @@ export async function engineInfo(botId: string): Promise<EngineInfo> {
   if (kind === 'managed' && starting.has(botId)) return { ...base, status: 'starting' };
 
   const data = await modelOptions(botId, e);
+  // The computer's Grok sign-in is open to every bot of its owner: one picked for Grok is linked to it on its next start.
+  const grokOn = ownsComputer(b.user_id) && signedIn(b.user_id, 'grok');
   return {
     ...base,
     status: 'ready',
     version: typeof health.version === 'string' && health.version !== 'unknown' ? health.version : null,
     model: b.model ?? data?.model ?? null,
     provider: b.provider ?? data?.provider ?? null,
-    providers: toProviders(data),
+    providers: toProviders(data).map((p) => (grokOn && p.id === 'xai-oauth' ? { ...p, connected: true } : p)),
   };
 }
 
