@@ -23,7 +23,7 @@ grokCentralApi.get('/', async (c) => {
   const botId = centralBotId(user.id);
   const row = botId ? getBotRow(botId) : null;
   const on = signedIn(user.id, 'grok');
-  const [models, openReady] = on ? await Promise.all([grokModelIds(), openModelReady()]) : [[], false];
+  const models = on ? await grokModelIds(user.id) : [];
   return c.json({
     signedIn: on,
     // A team member sees the owner's Grok but may not sign it in or out.
@@ -31,7 +31,7 @@ grokCentralApi.get('/', async (c) => {
     botId,
     onGrok: row ? row.provider === GROK_PROVIDER && (row.harness ?? 'hermes') === 'hermes' : null,
     models,
-    openModel: { id: env.freeModel, ready: openReady },
+    openModel: { id: env.freeModel, ready: on && openModelReady() },
     crew: botId ? crewFor(user.id, botId) : [],
   });
 });
@@ -40,14 +40,15 @@ grokCentralApi.get('/', async (c) => {
 grokCentralApi.post('/setup', async (c) => {
   const userId = c.get('user').id;
   if (!signedIn(userId, 'grok')) return c.json({ error: 'Sign in to Grok first.' }, 409);
-  const models = centralBotId(userId) ? [] : await grokModelIds();
+  const models = centralBotId(userId) ? [] : await grokModelIds(userId);
   // Nothing is awaited between this check and the insert, so two open tabs cannot make two.
   const have = centralBotId(userId);
   if (have) return c.json({ bot: getBot(have) });
   try {
     return c.json({ bot: createBot(userId, {
       name: 'Grok Central', label: 'Lead', description: 'Plans the work, hands it to the agents and open models that cost less, and checks what comes back.',
-      avatarShape: 'sparkle', avatarColor: 'black', central: { provider: GROK_PROVIDER, model: models.includes(env.xaiModel) ? env.xaiModel : models[0] ?? null },
+      avatarShape: 'sparkle', avatarColor: 'black', central: { provider: GROK_PROVIDER, // Always a Grok model by name: with none, the turn would ask Grok for the engine's own default model.
+      model: models.includes(env.xaiModel) || !models.length ? env.xaiModel : models[0] },
     }) });
   } catch (e) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
@@ -57,11 +58,12 @@ grokCentralApi.post('/setup', async (c) => {
 
 /** Picks the Grok model; also puts the bot back on Grok if its engine was changed elsewhere. */
 grokCentralApi.patch('/model', async (c) => {
-  const botId = centralBotId(c.get('user').id);
+  const userId = c.get('user').id;
+  const botId = centralBotId(userId);
   if (!botId) return c.json({ error: 'Grok Central is not set up yet.' }, 404);
   const { model } = ((await c.req.json().catch(() => null)) ?? {}) as { model?: unknown };
-  if (model !== null && (typeof model !== 'string' || !(await grokModelIds()).includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);
-  db.prepare("UPDATE bots SET harness='hermes', provider=?, model=?, updated_at=? WHERE id=?").run(GROK_PROVIDER, model, now(), botId);
+  if (model !== null && (typeof model !== 'string' || !(await grokModelIds(userId)).includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);
+  db.prepare("UPDATE bots SET harness='hermes', provider=?, model=?, updated_at=? WHERE id=?").run(GROK_PROVIDER, model ?? env.xaiModel, now(), botId);
   emitBot(botId);
   return c.json({ bot: getBot(botId) });
 });

@@ -903,7 +903,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'ask_open_model',
-    description: `Hand self-contained text work (drafts, summaries, extraction, classification, first-pass analysis) to the free open-weight model. It has no tools or memory and sees only the text of its task. Up to ${MAX_OPEN_TASKS} independent tasks run at once; the results come back here for you to check.`,
+    description: `Hand self-contained text work (drafts, summaries, extraction, classification, first-pass analysis) to the low-cost open model (${env.freeModel}, or a backup the owner set up when that is down; the answer then says which). It has no tools or memory and sees only the text of its task. Up to ${MAX_OPEN_TASKS} independent tasks run at once; the results come back here for you to check.`,
     parameters: obj({ tasks: { type: 'array', items: { type: 'string' }, description: 'Each task in full: the goal, all the material it needs, and the shape of the answer.' } }, ['tasks']),
     activity: 'working',
     label: 'Asking an open model',

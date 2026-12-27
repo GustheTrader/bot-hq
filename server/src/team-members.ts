@@ -87,6 +87,11 @@ export function addMember(db: Database.Database, workspaceId: string, email: str
   let botsMoved = 0;
   db.transaction(() => {
     if (tableHas(db, 'spaces', 'user_id')) mergeSpaceNames(db, workspaceId, u.id);
+    // One Grok Central per workspace: the newcomer's becomes a regular teammate on its engine's own default model.
+    // Before the move, so there are never two.
+    if (tableHas(db, 'bots', 'central') && db.prepare('SELECT 1 FROM bots WHERE user_id=? AND central=1').get(workspaceId)) {
+      db.prepare('UPDATE bots SET central=0, provider=NULL, model=NULL WHERE user_id=? AND central=1').run(u.id);
+    }
     for (const t of MOVE) {
       if (!tableHas(db, t, 'user_id')) continue;
       const r = db.prepare(`UPDATE ${t} SET user_id=? WHERE user_id=?`).run(workspaceId, u.id);

@@ -130,9 +130,9 @@ export function makePrimary(userId: string, botId: string): void {
     `SELECT b.name AS bot, t.name AS team FROM bots b
      JOIN team_members tm ON tm.member_kind='bot' AND tm.member_id=b.id
      JOIN bots t ON t.id = tm.team_id
-     WHERE b.user_id=? AND b.is_primary=1 AND b.id<>? AND t.space_id IS NOT b.space_id`,
+     WHERE b.user_id=? AND b.is_primary=1 AND COALESCE(b.central,0)=0 AND b.id<>? AND t.space_id IS NOT b.space_id`,
   ).all(userId, botId) as { bot: string; team: string }[];
-  if (stuck.length) throw new SpaceError(`Take ${stuck[0].bot} off ${stuck.map((s) => s.team).join(', ')} first: only the main bot can be on another workspace's team.`, 409);
+  if (stuck.length) throw new SpaceError(`Take ${stuck[0].bot} off ${stuck.map((s) => s.team).join(', ')} first: only the main bot and Grok Central can be on another workspace's team.`, 409);
   db.transaction(() => {
     db.prepare('UPDATE bots SET is_primary = (id = ?) WHERE user_id=?').run(botId, userId);
     if (next.kind !== 'team') setSpace(botId, null);
@@ -150,8 +150,8 @@ interface Placed { space_id?: string | null; is_primary?: number | boolean | nul
 /** Whether one bot may message another or share a chat with it. The primary bot and Grok Central reach everyone. */
 export const canReach = (a: Placed, b: Placed) => !!a.is_primary || !!b.is_primary || !!a.central || !!b.central || (a.space_id ?? null) === (b.space_id ?? null);
 
-/** Whether a bot may sit on a team of the given workspace. */
-export const fitsSpace = (bot: Placed, spaceId: string | null | undefined) => !!bot.is_primary || (bot.space_id ?? null) === (spaceId ?? null);
+/** Whether a bot may sit on a team of the given workspace. The primary bot and Grok Central may sit on any. */
+export const fitsSpace = (bot: Placed, spaceId: string | null | undefined) => !!bot.is_primary || !!bot.central || (bot.space_id ?? null) === (spaceId ?? null);
 
 /**
  * Moves a bot or a team to another workspace (null = General). A bot keeps its own memory, which goes with it.
@@ -159,17 +159,17 @@ export const fitsSpace = (bot: Placed, spaceId: string | null | undefined) => !!
  */
 export function moveBot(userId: string, botId: string, raw: unknown): void {
   const target = spaceIdFrom(userId, raw);
-  const bot = db.prepare('SELECT id, name, kind, space_id, is_primary FROM bots WHERE id=? AND user_id=?').get(botId, userId) as any;
+  const bot = db.prepare('SELECT id, name, kind, space_id, is_primary, central FROM bots WHERE id=? AND user_id=?').get(botId, userId) as any;
   if (!bot) throw new SpaceError('Bot not found.', 404);
   if ((bot.space_id ?? null) === target) return;
   if (bot.is_primary) throw new SpaceError('Your main bot stays in General, so it can reach every workspace.', 409);
   if (bot.kind === 'team') {
     const members = db.prepare(
-      "SELECT b.name, b.space_id, b.is_primary FROM team_members tm JOIN bots b ON b.id = tm.member_id WHERE tm.team_id=? AND tm.member_kind='bot'",
+      "SELECT b.name, b.space_id, b.is_primary, b.central FROM team_members tm JOIN bots b ON b.id = tm.member_id WHERE tm.team_id=? AND tm.member_kind='bot'",
     ).all(botId) as any[];
     const outside = members.filter((m) => !fitsSpace(m, target)).map((m) => m.name);
     if (outside.length) throw new SpaceError(`Move ${outside.join(', ')} to that workspace first, or take them off this team.`, 409);
-  } else {
+  } else if (!bot.central) {
     const teams = db.prepare(
       "SELECT t.name, t.space_id FROM team_members tm JOIN bots t ON t.id = tm.team_id WHERE tm.member_kind='bot' AND tm.member_id=?",
     ).all(botId) as any[];

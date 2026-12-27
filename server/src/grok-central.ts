@@ -11,7 +11,7 @@ import { canReach } from './spaces.js';
  * xai-oauth), plans and checks, and hands the volume of the work to agents and models that cost less:
  *
  *   send_to_bot      work that needs an agent (tools, files, a screen)
- *   ask_open_model   work that is only reading and writing text, on the free open-weight model (free-llm.ts)
+ *   ask_open_model   work that is only reading and writing text, on the open model or its backups (free-llm.ts)
  *
  * It is an ordinary bot with bots.central=1, one per workspace, made by routes-grok-central.ts once Grok is signed in.
  */
@@ -33,7 +33,8 @@ const CLOSED_PROVIDERS = new Set(['anthropic', 'openai-codex', 'openai-api', 'xa
 export function costTier(b: { harness?: string | null; provider?: string | null; model?: string | null }): CostTier {
   const harness = b.harness || 'hermes';
   if (harness === 'claude-code' || harness === 'codex' || harness === 'gemini') return 'plan';
-  if (b.provider === HQ_FREE || b.provider === HQ_AUTO) return 'open';
+  if (b.provider === HQ_FREE) return 'open';
+  if (b.provider === HQ_AUTO) return 'unknown'; // picks a model per call, and its hard calls may go to a paid one
   if (b.provider && CLOSED_PROVIDERS.has(b.provider)) return 'plan';
   const model = b.model ?? '';
   if (CLOSED.test(model)) return 'plan';
@@ -68,7 +69,7 @@ export function centralPrompt(userId: string, botId: string, owner: string): str
   return `
 ## You are Grok Central
 You run on ${owner}'s Grok plan and lead the team. Your thinking is the expensive part, so spend it on understanding the request, planning, deciding and checking. Hand the volume of the work to what costs less:
-- ask_open_model: drafting, summarizing, extracting, classifying, rewriting and first-pass analysis of text you already have. It runs on ${env.freeModel}, has no tools and no memory, and sees only what you send, so include everything a task needs. Send independent pieces together in one call. Do not put passwords, keys or other secrets in it.
+- ask_open_model: drafting, summarizing, extracting, classifying, rewriting and first-pass analysis of text you already have. It runs on ${env.freeModel} (or, when that is down, a backup the owner set up; the answer then says which), has no tools and no memory, and sees only what you send, so include everything a task needs. Send independent pieces together in one call. Do not put passwords, keys or other secrets in it.
 - send_to_bot: work that needs an agent's tools, files, apps or screen. Pick the lowest-cost agent whose role fits; use one on a subscription only when the job needs it.
 - Do it yourself when it is short, when handing it over takes longer than doing it, or when it needs your judgment. Avoid delegate_task for bulk work: its subagents run on Grok too.
 Give each piece a clear goal, the material it needs and what a finished answer looks like. Read what comes back before you use it: correct it, send it back or redo it if it is wrong, and never pass on a claim you have not checked as if you had. Then give ${owner} one answer, and say in a line who did what when you handed work over.
@@ -80,24 +81,30 @@ ${crew ? `\n### Your crew, lowest cost first\n${crew}\n` : '\nThere are no other
 export const MAX_OPEN_TASKS = 6;
 const MAX_TASK_CHARS = 100_000;
 
-/** Runs up to six self-contained text tasks at once on the free open-weight model. One failing never loses the others. */
+/** Runs up to six self-contained text tasks at once on the open model. One failing never loses the others. */
 export async function runOpenTasks(userId: string, botId: string, raw: unknown, chat: typeof freeChat = freeChat): Promise<{ output: string; summary: string }> {
   const tasks = (Array.isArray(raw) ? raw : [raw]).map((t) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean);
   if (!tasks.length) return { output: 'Give at least one task, as text.', summary: 'No task given' };
   if (tasks.length > MAX_OPEN_TASKS) return { output: `At most ${MAX_OPEN_TASKS} tasks at once. Send the rest in another call.`, summary: 'Too many tasks' };
   const long = tasks.findIndex((t) => t.length > MAX_TASK_CHARS);
   if (long >= 0) return { output: `Task ${long + 1} is too long (over ${MAX_TASK_CHARS} characters). Split it.`, summary: 'Task too long' };
-  let tokens = 0;
-  const done = await Promise.allSettled(tasks.map((t) => chat([
+  let input = 0;
+  let written = 0;
+  const by: string[] = [];
+  const done = await Promise.allSettled(tasks.map((t, i) => chat([
     { role: 'system', content: 'You do one self-contained task for a lead agent. Answer with the result only, complete and exact. If something you need is missing, say what instead of guessing.' },
     { role: 'user', content: t },
-  ], { onUsage: (n) => { tokens += n; } })));
-  // The provider reports one total, so it is recorded as such; the free model costs nothing per token.
-  if (tokens) addUsage({ workspaceId: workspaceFor(userId), botId, outputTokens: tokens, usd: 0, kind: 'open-model' });
+  ], {
+    onUsage: (n, prompt) => { input += prompt; written += n - prompt; },
+    // A backup may be another provider's model, so the lead is told when one answered.
+    onTarget: (to) => { if (to.name !== 'ollama-cloud') by[i] = `(Answered by the backup, ${to.model} on ${to.name}.)\n`; },
+  })));
+  // The tokens are counted; no price is known for them here (the open model has none per token, a backup may).
+  if (input + written) addUsage({ workspaceId: workspaceFor(userId), botId, inputTokens: input, outputTokens: written, usd: 0, kind: 'open-model' });
   const ok = done.filter((d) => d.status === 'fulfilled').length;
   const output = done.map((d, i) => {
     const head = tasks.length > 1 ? `## Task ${i + 1}\n` : '';
-    return head + (d.status === 'fulfilled' ? d.value : `FAILED: ${String((d.reason as any)?.message ?? d.reason).slice(0, 300)}`);
+    return head + (d.status === 'fulfilled' ? (by[i] ?? '') + d.value : `FAILED: ${String((d.reason as any)?.message ?? d.reason).slice(0, 300)}`);
   }).join('\n\n');
   return { output, summary: ok === tasks.length ? `${ok} ${ok === 1 ? 'task' : 'tasks'} done` : `${ok} of ${tasks.length} tasks done` };
 }

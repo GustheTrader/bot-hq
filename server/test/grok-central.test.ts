@@ -56,6 +56,8 @@ test('once signed in, setup makes one bot on Grok, and only one', async () => {
     const [x, y] = [await a.json() as any, await b.json() as any];
     assert.equal(x.bot.id, y.bot.id, 'two tabs get the same bot');
     assert.equal(x.bot.central, true);
+    assert.match(row(x.bot.id).model, /^grok/, 'a Grok model by name, even when no list of models could be read');
+    assert.equal(row(x.bot.id).code_mode, 0, 'its tools are offered directly');
     assert.equal(row(x.bot.id).provider, 'xai-oauth', 'an outside account’s too, though its other bots use the free model');
   }
   assert.equal(row((db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(outside) as any).id).provider, 'hq-free');
@@ -99,7 +101,8 @@ test('cost tiers', () => {
   assert.equal(tier('openrouter', 'openai/gpt-oss-120b'), 'open');
   assert.equal(tier('openrouter', 'openai/gpt-6.1'), 'plan');
   assert.equal(tier('openrouter', 'anthropic/claude-sonnet-5-6'), 'plan');
-  assert.equal(tier('hq-auto', null), 'open');
+  assert.equal(tier('hq-free', null), 'open');
+  assert.equal(tier('hq-auto', null), 'unknown', 'its hard calls may go to a paid model');
   assert.equal(tier('xai-oauth', 'grok-4.6'), 'plan');
   assert.equal(tier(null, null), 'unknown');
 });
@@ -118,11 +121,11 @@ test('only Grok Central is briefed to lead and offered ask_open_model', async ()
 
 test('open-model tasks: one failure keeps the other answers, and the tokens are recorded at no cost', async () => {
   const lead = G.centralBotId(owner)!;
-  const chat = async (m: any, o: any) => { if (m[1].content === 'bad') throw new Error('busy'); o.onUsage(10); return `did ${m[1].content}`; };
+  const chat = async (m: any, o: any) => { if (m[1].content === 'bad') throw new Error('busy'); o.onUsage(10, 7); if (m[1].content === 'c') o.onTarget({ name: 'modal', model: 'other-model' }); return `did ${m[1].content}`; };
   const r = await G.runOpenTasks(owner, lead, ['a', 'bad', 'c'], chat as any);
-  assert.match(r.output, /Task 1\ndid a[\s\S]*Task 2\nFAILED: busy[\s\S]*Task 3\ndid c/);
+  assert.match(r.output, /Task 1\ndid a[\s\S]*Task 2\nFAILED: busy[\s\S]*Task 3\n\(Answered by the backup, other-model on modal\.\)\ndid c/);
   assert.equal(r.summary, '2 of 3 tasks done');
-  assert.deepEqual(db.prepare("SELECT output_tokens t, usd FROM usage_events WHERE bot_id=? AND kind='open-model'").get(lead), { t: 20, usd: 0 });
+  assert.deepEqual(db.prepare("SELECT input_tokens i, output_tokens o, usd FROM usage_events WHERE bot_id=? AND kind='open-model'").get(lead), { i: 14, o: 6, usd: 0 });
   assert.match((await G.runOpenTasks(owner, lead, Array(7).fill('x'), chat as any)).output, /At most 6/);
   assert.match((await G.runOpenTasks(owner, lead, [], chat as any)).output, /at least one/);
 });
@@ -130,6 +133,36 @@ test('open-model tasks: one failure keeps the other answers, and the tokens are 
 test('the model can only be one Grok lists', async () => {
   assert.equal((await call(grokCentralApi, owner, '/model', 'PATCH', { model: 'gpt-6.1' })).status, 400);
   assert.equal((await call(grokCentralApi, owner, '/model', 'PATCH', { model: null })).status, 200);
+  assert.match(row(G.centralBotId(owner)!).model, /^grok/, 'never left without one');
+});
+
+test('an outside account’s models come from its own engine, not the computer’s', async (t) => {
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify({ providers: [{ slug: 'xai-oauth', models: ['grok-theirs'] }] }));
+  });
+  const { grokModelIds } = await import('../src/engine.js');
+  db.prepare("UPDATE bots SET engine='managed', engine_port=9877 WHERE id=?").run(G.centralBotId(outside));
+  assert.deepEqual(await grokModelIds(outside), ['grok-theirs']);
+  assert.ok(asked.length === 1 && !asked[0].startsWith('http://127.0.0.1:9/'), asked.join());
+});
+
+test('Grok Central can share a team chat with bots of any workspace', async () => {
+  const { outsiders, teamSpace } = await import('../src/agent/rooms.js');
+  const lead = G.centralBotId(owner)!;
+  assert.equal(teamSpace([lead, 'Writer']), 'elsewhere');
+  assert.deepEqual(outsiders([lead, 'Writer'], 'elsewhere'), []);
+  assert.deepEqual(outsiders(['Coder', 'Writer'], 'elsewhere'), ['Coder']);
+});
+
+test('a newcomer’s Grok Central becomes a regular bot, so a workspace has one lead', async () => {
+  const { addMember } = await import('../src/team-members.js');
+  const [lead, theirs] = [G.centralBotId(owner)!, G.centralBotId(outside)!];
+  addMember(db, owner, 'out@example.com');
+  assert.equal(G.centralBotId(owner), lead);
+  assert.deepEqual([row(theirs).user_id, row(theirs).central, row(theirs).provider], [owner, 0, null]);
+  assert.throws(() => db.prepare('UPDATE bots SET central=1 WHERE id=?').run(theirs), /UNIQUE/);
 });
 
 test.after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref(); });

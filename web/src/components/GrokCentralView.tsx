@@ -23,7 +23,9 @@ export function GrokCentralView() {
   const [error, setError] = useState<string | null>(null);
   const roster = useVersion('roster');
   const load = useCallback(() => grokCentral.state().then((s) => { setState(s); setError(null); }).catch((e) => setError(message(e))), []);
-  useEffect(() => { void load(); }, [load, roster]);
+  // A bot's engine or name changed (here or in another tab). Only what the crew list shows, so a busy bot's messages don't reload it.
+  const engines = useStore((s) => s.bots.map((b) => [b.id, b.name, b.label, b.harness, b.provider, b.model, b.harnessModel].join('|')).join('\n'));
+  useEffect(() => { void load(); }, [load, roster, engines]);
 
   if (!state) {
     return (
@@ -58,6 +60,7 @@ function GrokSignIn({ manage, onSignedIn }: { manage: boolean; onSignedIn: () =>
   const check = useCallback(async () => {
     try {
       const grok = (await configApi.myModels()).models.find((m) => m.provider === 'grok');
+      setError(null);
       if (grok?.signedIn) { await onSignedIn(); return; }
       setPending(grok?.pending ?? null);
     } catch (e) { setError(message(e)); }

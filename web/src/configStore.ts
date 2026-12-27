@@ -116,10 +116,11 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   openBuildflow: (path = '/') => set({ view: 'buildflow', buildflowPath: path.startsWith('/') ? path : `/${path}` }),
   setWorkTab: (workTab) => set({ workTab }),
   openChat: () => {
-    if (get().view === 'tasks') { set({ workTab: 'chat' }); return; }
-    // Grok Central's chat lives on its own page.
+    // Grok Central's chat lives on its own page, with its run settings and crew.
     const { bots, selectedBotId } = useStore.getState();
-    set({ view: bots.find((b) => b.id === selectedBotId)?.central ? 'grok' : 'chat' });
+    if (bots.find((b) => b.id === selectedBotId)?.central) set({ view: 'grok' });
+    else if (get().view === 'tasks') set({ workTab: 'chat' });
+    else set({ view: 'chat' });
   },
   setTheme: (theme) => {
     try { localStorage.setItem(LS_THEME, theme); } catch { /* ignore */ }

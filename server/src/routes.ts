@@ -85,7 +85,7 @@ export function createBot(userId: string, b: { name: string; label?: string; des
   // (its engine gets none of the owner's keys or sign-ins: see engine.ts writeHome).
   if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
   // Before its engine starts: that is when the engine is given the Grok sign-in.
-  if (b.central) db.prepare('UPDATE bots SET central=1, provider=?, model=? WHERE id=?').run(b.central.provider, b.central.model, id);
+  if (b.central) db.prepare('UPDATE bots SET central=1, provider=?, model=?, code_mode=0 WHERE id=?').run(b.central.provider, b.central.model, id);
   if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;

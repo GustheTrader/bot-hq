@@ -830,9 +830,17 @@ export async function primaryProviderAuth(): Promise<Record<string, boolean> | n
   return Object.fromEntries(list.filter((p) => p?.slug).map((p) => [String(p.slug), !!p.authenticated]));
 }
 
-/** The Grok models a signed-in Grok plan can run, as the primary agent lists them; empty when it does not answer. */
-export async function grokModelIds(): Promise<string[]> {
-  const data = await modelOptions(primaryBotId() ?? '__primary__', { url: env.hermesUrl, key: primaryKey() });
+/**
+ * The Grok models the account's Grok plan can run; empty when its agent does not answer. The computer's owner is signed in
+ * through the primary agent, any other account through its own bots' engines, so one of those is asked.
+ */
+export async function grokModelIds(userId: string): Promise<string[]> {
+  let data: any | null = null;
+  if (ownsComputer(userId)) data = await modelOptions(primaryBotId() ?? '__primary__', { url: env.hermesUrl, key: primaryKey() });
+  else {
+    const id = (db.prepare("SELECT id FROM bots WHERE user_id=? AND engine='managed' AND engine_port IS NOT NULL ORDER BY central DESC, is_primary DESC, created_at LIMIT 1").get(userId) as any)?.id;
+    if (id) data = await modelOptions(id, { url: managedUrl(id), key: managedKey(id) });
+  }
   const p = (Array.isArray(data?.providers) ? data.providers : []).find((x: any) => x?.slug === 'xai-oauth');
   const all = [...(Array.isArray(p?.featured_models) ? p.featured_models : []), ...(Array.isArray(p?.models) ? p.models : [])];
   return [...new Set(all.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0))];

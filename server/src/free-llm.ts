@@ -54,14 +54,19 @@ function runKeyCmd(cmd: string): Promise<string> {
   });
 }
 
+/** The backup's entry in the computer's Hermes settings, and its model. Throws when the settings can't be read. */
+function fallbackSettings(): { p: any; model: unknown } {
+  const cfg: any = YAML.parse(fs.readFileSync(path.join(env.hermesHome, 'config.yaml'), 'utf8'));
+  const p = cfg?.providers?.[FREE_FALLBACK];
+  const models = p?.models;
+  return { p, model: p?.default_model ?? (Array.isArray(models) ? models[0] : models && typeof models === 'object' ? Object.keys(models)[0] : undefined) };
+}
+
 export async function fallbackTarget(): Promise<Target | null> {
   if (!FREE_FALLBACK || FREE_FALLBACK === 'none') return null;
   if (fallbackCache && Date.now() - fallbackCache.at < 10 * 60_000) return fallbackCache.target;
   try {
-    const cfg: any = YAML.parse(fs.readFileSync(path.join(env.hermesHome, 'config.yaml'), 'utf8'));
-    const p = cfg?.providers?.[FREE_FALLBACK];
-    const models = p?.models;
-    const model = p?.default_model ?? (Array.isArray(models) ? models[0] : models && typeof models === 'object' ? Object.keys(models)[0] : undefined);
+    const { p, model } = fallbackSettings();
     // key_cmd first, as Hermes does, so a key that rotates is the one used.
     const key = p?.key_cmd ? await runKeyCmd(String(p.key_cmd)) : p?.api_key ? String(p.api_key) : '';
     if (p?.api && model && key) {
@@ -72,8 +77,12 @@ export async function fallbackTarget(): Promise<Target | null> {
   return null;
 }
 
-/** Whether anything is set up to answer as the free model (not whether it answers right now). */
-export const openModelReady = async () => !!(ollamaKey() || (await fallbackTarget()) || (await backupTarget()));
+/** Whether anything is set up to answer as the free model (not whether it answers right now). Never runs a key_cmd: pages ask this. */
+export function openModelReady(): boolean {
+  if (ollamaKey() || backupTarget()) return true;
+  if (!FREE_FALLBACK || FREE_FALLBACK === 'none') return false;
+  try { const { p, model } = fallbackSettings(); return !!(p?.api && model && (p.key_cmd || p.api_key)); } catch { return false; }
+}
 
 /** Set when neither Ollama Cloud nor any backup is set up: a configuration problem (503), not a failed answer (502). */
 export class NotSetUp extends Error {}
@@ -92,7 +101,7 @@ const failed = (up: Response | Error) => up instanceof Error || [401, 402, 403, 
  * Ollama Cloud first, then FREE_FALLBACK, then an open model on Cloudflare (docs/CLOUDFLARE.md). A backup is looked up
  * only once everything before it has failed, so a healthy request never waits on a backup's key_cmd.
  */
-export async function complete(body: any, accept: string): Promise<Response | Error> {
+export async function complete(body: any, accept: string, onTarget?: (t: { name: string; model: string }) => void): Promise<Response | Error> {
   const key = ollamaKey();
   const targets: (() => Promise<Target | null> | Target | null)[] = [
     () => (key ? { name: 'ollama-cloud', url: OLLAMA_CLOUD_URL, key, model: env.freeModel } : null),
@@ -108,7 +117,7 @@ export async function complete(body: any, accept: string): Promise<Response | Er
       if (!(last.up instanceof Error)) await last.up.body?.cancel().catch(() => {});
     }
     last = { name: t.name, up: await callModel(t, body, accept) };
-    if (!failed(last.up)) break;
+    if (!failed(last.up)) { onTarget?.({ name: t.name, model: t.model }); break; }
   }
   return last?.up ?? new NotSetUp('No Ollama Cloud key is saved on this server (Settings → Subscriptions), and no backup is set up.');
 }
@@ -120,16 +129,16 @@ export class OutOfRoom extends Error {}
  * One chat completion on the free model, for Bot HQ's own work (the Research Lab). Returns the reply text.
  * `json` asks for a JSON object back.
  */
-export async function freeChat(messages: { role: 'system' | 'user' | 'assistant'; content: string }[], opts: { json?: boolean; maxTokens?: number; onUsage?: (tokens: number) => void } = {}): Promise<string> {
+export async function freeChat(messages: { role: 'system' | 'user' | 'assistant'; content: string }[], opts: { json?: boolean; maxTokens?: number; onUsage?: (tokens: number, promptTokens: number) => void; onTarget?: (t: { name: string; model: string }) => void } = {}): Promise<string> {
   const body: any = { messages, stream: false, max_tokens: opts.maxTokens ?? 8000, temperature: 0.2 };
   if (opts.json) body.response_format = { type: 'json_object' };
-  const up = await complete(body, 'application/json');
+  const up = await complete(body, 'application/json', opts.onTarget);
   if (up instanceof Error) throw up;
   const data: any = await up.json().catch(() => null);
   if (!up.ok) throw new Error(`The model failed (${up.status}): ${String(data?.error?.message ?? '').slice(0, 200)}`);
   // Tokens are spent even when the answer comes back empty, so they are counted first.
   const used = Number(data?.usage?.total_tokens) || 0;
-  if (used) opts.onUsage?.(used);
+  if (used) opts.onUsage?.(used, Math.min(used, Number(data?.usage?.prompt_tokens) || 0));
   const choice = data?.choices?.[0];
   const text = String(choice?.message?.content ?? '');
   // Reasoning models can spend the whole token budget thinking and return no answer: say so instead of returning ''.
