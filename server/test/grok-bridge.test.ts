@@ -54,7 +54,8 @@ test('a busy bridge port does not stop the server: the bridge waits and takes it
   const other = net.createServer().listen(0, '127.0.0.1');
   await once(other, 'listening');
   const { port } = other.address() as { port: number };
-  process.env.GROK_BRIDGE_PORT = String(port);
+  const before = { GROK_BRIDGE_PORT: process.env.GROK_BRIDGE_PORT, GROK_BRIDGE_HOST: process.env.GROK_BRIDGE_HOST };
+  Object.assign(process.env, { GROK_BRIDGE_PORT: String(port), GROK_BRIDGE_HOST: '127.0.0.1' });
   const bridge = startGrokBridge(20)!;
   try {
     await once(bridge, 'error'); // without the bridge's own listener this error would end the process
@@ -63,5 +64,8 @@ test('a busy bridge port does not stop the server: the bridge waits and takes it
     other.close();
     await up;
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 404);
-  } finally { delete process.env.GROK_BRIDGE_PORT; bridge.close(); other.close(); }
+  } finally {
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    bridge.close(); other.close();
+  }
 });
