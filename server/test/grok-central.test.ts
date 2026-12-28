@@ -63,7 +63,7 @@ test('once signed in, setup makes one bot on Grok, and only one', async () => {
   assert.equal(row((db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(outside) as any).id).provider, 'hq-free');
 });
 
-test('nobody can make a Grok Central, or pick a provider, through the ordinary bot route', async () => {
+test('nobody can make a Bot Central, or pick a provider, through the ordinary bot route', async () => {
   const r = await (await call(api, outside, '/bots', 'POST', { name: 'Sneaky', central: { provider: 'anthropic', model: 'x' } })).json() as any;
   assert.equal(r.bot.central, false);
   assert.equal(row(r.bot.id).provider, 'hq-free');
@@ -112,10 +112,10 @@ test('cost tiers', () => {
   assert.equal(tier(null, null), 'unknown');
 });
 
-test('only Grok Central is briefed to lead and offered ask_open_model', async () => {
+test('only Bot Central is briefed to lead and offered ask_open_model', async () => {
   const lead = G.centralBotId(owner)!;
-  assert.match(await instructionsFor(owner, lead), /You are Grok Central[\s\S]*Writer: qwen3\.5-coder, low cost/);
-  assert.doesNotMatch(await instructionsFor(owner, 'Writer'), /You are Grok Central/);
+  assert.match(await instructionsFor(owner, lead), /You are Bot Central[\s\S]*Writer: qwen3\.5-coder, low cost/);
+  assert.doesNotMatch(await instructionsFor(owner, 'Writer'), /You are Bot Central/);
   const tools = async (id: string) => {
     const r = await mcpApi.request(`/${id}`, { method: 'POST', headers: { authorization: `Bearer ${mcpToken(id)}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
     return ((await r.json()) as any).result.tools.map((x: any) => x.name) as string[];
@@ -157,7 +157,7 @@ test('an outside account’s models come from its own engine, not the computer�
   assert.ok(asked.length === 1 && !asked[0].startsWith('http://127.0.0.1:9/'), asked.join());
 });
 
-test('Grok Central can share a team chat with bots of any workspace', async () => {
+test('Bot Central can share a team chat with bots of any workspace', async () => {
   const { outsiders, teamSpace } = await import('../src/agent/rooms.js');
   const lead = G.centralBotId(owner)!;
   assert.equal(teamSpace([lead, 'Writer']), 'elsewhere');
@@ -169,7 +169,7 @@ test('Grok Central can share a team chat with bots of any workspace', async () =
   assert.ok(banksForBot(owner, lead).some((b) => b.layer === 'team' && b.label === 'Team Launch'), 'and use that team’s memory');
 });
 
-test('a newcomer’s Grok Central becomes a regular bot, so a workspace has one lead', async () => {
+test('a newcomer’s Bot Central becomes a regular bot, so a workspace has one lead', async () => {
   const { addMember } = await import('../src/team-members.js');
   const [lead, theirs] = [G.centralBotId(owner)!, G.centralBotId(outside)!];
   const { resetEngineSignIn } = await import('../src/engine.js');

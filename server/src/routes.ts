@@ -12,6 +12,7 @@ import { appLimit } from './lib/paging.js';
 import { jsonObject } from './lib/json.js';
 import { hub } from './lib/hub.js';
 import { checkPassword, passwordLoginOn } from './password-login.js';
+import { stopJobsOf } from './pi-durable.js';
 import { freeLlm } from './free-llm.js';
 import { hqRouter } from './model-router.js';
 import { mcpToken } from './engine.js';
@@ -68,7 +69,7 @@ export class UserError extends Error {}
 
 const agentCount = () => (db.prepare("SELECT COUNT(*) n FROM bots WHERE COALESCE(kind,'agent')<>'team' AND COALESCE(hidden,0)=0").get() as any).n as number;
 
-export function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown; central?: { provider: string; model: string | null } }) {
+export function createBot(userId: string, b: { name: string; label?: string; description?: string; instructions?: string; avatarShape?: string; avatarColor?: string; avatarImage?: string; mode?: string; isPrimary?: boolean; spaceId?: unknown; central?: { provider: string; model: string | null }; piDurable?: boolean }) {
   const spaceId = b.isPrimary ? null : spaceIdFrom(userId, b.spaceId);
   // Every bot needs a screen of its own on the one shared computer.
   if (agentCount() >= env.maxBots) throw new UserError(`The team is full: the computer has room for ${env.maxBots} bots. Remove one to add another.`);
@@ -86,6 +87,7 @@ export function createBot(userId: string, b: { name: string; label?: string; des
   if (!ownsComputer(userId)) db.prepare('UPDATE bots SET provider=?, model=?, code_mode=1 WHERE id=?').run(env.freeProvider, env.freeModel, id);
   // Before its engine starts: that is when the engine is given the Grok sign-in.
   if (b.central) db.prepare('UPDATE bots SET central=1, provider=?, model=?, code_mode=0 WHERE id=?').run(b.central.provider, b.central.model, id);
+  if (b.piDurable) db.prepare('UPDATE bots SET pi_durable=1, code_mode=0 WHERE id=?').run(id);
   if (engine === 'managed') provisionEngine(id);
   hub.emit(userId, { type: 'roster' });
   return getBot(id)!;
@@ -266,7 +268,7 @@ api.post('/team-members', async (c) => {
   try {
     const { lead, ...r } = addMember(db, u.id, email);
     hub.emit(u.id, { type: 'roster' });
-    // Their Grok Central ran on their own Grok plan: it moves to this workspace's sign-in once any turn under way is done.
+    // Their Bot Central ran on their own Grok plan: it moves to this workspace's sign-in once any turn under way is done.
     if (lead) runInBotQueue(lead, () => resetEngineSignIn(lead)).catch((e) => console.warn('[grok-central] moving to the workspace’s sign-in failed', e?.message ?? e));
     return c.json(r);
   } catch (e) {
@@ -414,7 +416,7 @@ api.post('/bots', async (c) => {
   if (!body.template && typeof body.name !== 'string') return c.json({ error: 'Give the bot a name' }, 400);
   try {
     const userId = c.get('user').id;
-    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, { ...body, central: undefined }) }); // only its own route makes a Grok Central
+    return c.json({ bot: body?.template ? createFromTemplate(c.get('user'), body) : createBot(userId, { ...body, central: undefined, piDurable: undefined }) }); // only their own routes make a Bot Central or a Hermes + Pi
   } catch (e: any) {
     if (e instanceof UserError) return c.json({ error: e.message }, 409);
     if (e instanceof TemplateError) return c.json({ error: e.message }, 400);
@@ -467,6 +469,7 @@ api.delete('/bots/:id', async (c) => {
   interrupt(b.id);
   interruptOpenJobs(b.id, 'bot removed'); // bridge jobs on this bot end with a callback instead of hanging
   cancelClaudeLogin(b.id); // a sign-in left waiting must not outlive the bot's home
+  await stopJobsOf(b.id); // durable jobs run apart from its turns
   retireHarness(b.id); // and no queued turn may start one again while the bot is removed
   for (const r of listRoutines(b.id)) {
     unscheduleRoutine(r.id);

@@ -7,7 +7,7 @@ import { addUsage, workspaceFor } from './access.js';
 import { canReach } from './spaces.js';
 
 /**
- * Grok Central: the account's Grok bot, which leads. It runs on the account's own Grok sign-in (Hermes provider
+ * Bot Central's lead: the account's Grok bot (the page was called Grok Central, which these files keep). It runs on the account's own Grok sign-in (Hermes provider
  * xai-oauth), plans and checks, and hands the volume of the work to agents and models that cost less:
  *
  *   send_to_bot      work that needs an agent (tools, files, a screen)
@@ -67,7 +67,7 @@ const TIER_WORDS: Record<CostTier, string> = { open: 'low cost', plan: 'uses a s
 export function centralPrompt(userId: string, botId: string, owner: string): string {
   const crew = crewFor(userId, botId).map((m) => `- ${m.name}${m.label ? ` (${m.label})` : ''}: ${m.model ?? 'default model'}${m.harness === 'hermes' ? '' : ` in ${m.harness}`}, ${TIER_WORDS[m.tier]}`).join('\n');
   return `
-## You are Grok Central
+## You are Bot Central
 You run on ${owner}'s Grok plan and lead the team. Your thinking is the expensive part, so spend it on understanding the request, planning, deciding and checking. Hand the volume of the work to what costs less:
 - ask_open_model: drafting, summarizing, extracting, classifying, rewriting and first-pass analysis of text you already have. It runs on ${env.freeModel} (or, when that is down, a backup the owner set up; the answer then says which), has no tools and no memory, and sees only what you send, so include everything a task needs. Send independent pieces together in one call. Do not put passwords, keys or other secrets in it.
 - send_to_bot: work that needs an agent's tools, files, apps or screen. Pick the lowest-cost agent whose role fits; use one on a subscription only when the job needs it.

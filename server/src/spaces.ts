@@ -132,7 +132,7 @@ export function makePrimary(userId: string, botId: string): void {
      JOIN bots t ON t.id = tm.team_id
      WHERE b.user_id=? AND b.is_primary=1 AND COALESCE(b.central,0)=0 AND b.id<>? AND t.space_id IS NOT b.space_id`,
   ).all(userId, botId) as { bot: string; team: string }[];
-  if (stuck.length) throw new SpaceError(`Take ${stuck[0].bot} off ${stuck.map((s) => s.team).join(', ')} first: only the main bot and Grok Central can be on another workspace's team.`, 409);
+  if (stuck.length) throw new SpaceError(`Take ${stuck[0].bot} off ${stuck.map((s) => s.team).join(', ')} first: only the main bot and Bot Central can be on another workspace's team.`, 409);
   db.transaction(() => {
     db.prepare('UPDATE bots SET is_primary = (id = ?) WHERE user_id=?').run(botId, userId);
     if (next.kind !== 'team') setSpace(botId, null);
@@ -147,10 +147,10 @@ function setSpace(botId: string, spaceId: string | null) {
 
 interface Placed { space_id?: string | null; is_primary?: number | boolean | null; central?: number | boolean | null }
 
-/** Whether one bot may message another or share a chat with it. The primary bot and Grok Central reach everyone. */
+/** Whether one bot may message another or share a chat with it. The primary bot and Bot Central reach everyone. */
 export const canReach = (a: Placed, b: Placed) => !!a.is_primary || !!b.is_primary || !!a.central || !!b.central || (a.space_id ?? null) === (b.space_id ?? null);
 
-/** Whether a bot may sit on a team of the given workspace. The primary bot and Grok Central may sit on any. */
+/** Whether a bot may sit on a team of the given workspace. The primary bot and Bot Central may sit on any. */
 export const fitsSpace = (bot: Placed, spaceId: string | null | undefined) => !!bot.is_primary || !!bot.central || (bot.space_id ?? null) === (spaceId ?? null);
 
 /**

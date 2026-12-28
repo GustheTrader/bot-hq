@@ -100,7 +100,7 @@ function addMember(teamId: string, kind: 'bot' | 'human' | 'user', id: string, r
   ).run(teamId, kind, id, role, teamId, kind, id, now());
 }
 
-/** The workspace a set of bots shares, ignoring the primary bot and Grok Central (General when there is no other). */
+/** The workspace a set of bots shares, ignoring the primary bot and Bot Central (General when there is no other). */
 export function teamSpace(botIds: string[]): string | null {
   for (const id of botIds) {
     const b = db.prepare('SELECT space_id, is_primary, central FROM bots WHERE id=?').get(id) as { space_id: string | null; is_primary: number; central: number } | undefined;

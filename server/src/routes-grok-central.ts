@@ -12,13 +12,13 @@ import { UserError, createBot } from './routes.js';
 import { onSignInChange, signedIn } from './user-models.js';
 
 /**
- * Grok Central's page: whether Grok is signed in, its bot, the Grok models it can run on and the crew it leads.
+ * Bot Central's page: whether Grok is signed in, its bot, the Grok models it can run on and the crew it leads.
  * The sign-in itself is the one under Settings → Subscriptions (/api/me/models/grok/…).
  */
 export const grokCentralApi = new Hono<AuthVars>();
 grokCentralApi.use('*', requireUser);
 
-/** Where "Grok Bot" under Grok Central goes when no bot of one's own is set. */
+/** Where "Grok Bot" under Bot Central goes when no bot of one's own is set. */
 export const GROK_HOME = 'https://grok.com/';
 
 /** GROK_BOT_URL, the owner's own bot on grok.com, when it is an https address on Grok's sites; else Grok's home page. */
@@ -67,7 +67,7 @@ grokCentralApi.post('/setup', async (c) => {
   if (have) return c.json({ bot: getBot(have) });
   try {
     return c.json({ bot: createBot(userId, {
-      name: 'Grok Central', label: 'Lead', description: 'Plans the work, hands it to the agents and open models that cost less, and checks what comes back.',
+      name: 'Bot Central', label: 'Lead', description: 'Plans the work, hands it to the agents and open models that cost less, and checks what comes back.',
       avatarShape: 'sparkle', avatarColor: 'black', central: { provider: GROK_PROVIDER, model: defaultModel(models) },
     }) });
   } catch (e) {
@@ -80,7 +80,7 @@ grokCentralApi.post('/setup', async (c) => {
 grokCentralApi.patch('/model', async (c) => {
   const userId = c.get('user').id;
   const botId = centralBotId(userId);
-  if (!botId) return c.json({ error: 'Grok Central is not set up yet.' }, 404);
+  if (!botId) return c.json({ error: 'Bot Central is not set up yet.' }, 404);
   const { model } = ((await c.req.json().catch(() => null)) ?? {}) as { model?: unknown };
   const models = await grokModelIds(userId);
   if (model !== null && (typeof model !== 'string' || !models.includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);

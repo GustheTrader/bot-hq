@@ -6,6 +6,7 @@ import { testFlag } from '../grok-guard.js';
 import { macroEnabled } from '../macro.js';
 import { canReach } from '../spaces.js';
 import { centralPrompt } from '../grok-central.js';
+import { durablePrompt, piDurableAllowed } from '../pi-durable.js';
 import { activeSkillsFor, activeSkillsPrompt } from '../bot-skills.js';
 import { lessonsPrompt } from '../learnings.js';
 
@@ -61,7 +62,7 @@ export async function instructionsFor(userId: string, botId: string): Promise<st
 
   return `# Team app
 ${who}${workspace}
-${bot.central ? centralPrompt(userId, botId, owner) : ''}
+${bot.central ? centralPrompt(userId, botId, owner) : ''}${bot.pi_durable && piDurableAllowed(userId) ? durablePrompt(owner) : ''}
 ## The app's tools
 The app gives you extra tools through its MCP server "hq"; their names carry that prefix (save_file appears as mcp_hq_save_file or mcp__hq__save_file).
 ${appToolLines(owner)}${macroEnabled() ? `- Macro (macro.com) is the team's CRM, email, docs and tasks, reached through the MCP server "macro" (ReadCodeDocs and DescribeCodeTools to find the SDK methods, then ExecuteCode). In team channels and RevOpt tasks, look up the company or contact being discussed there (their email history, notes and deal status) and keep their CRM record up to date. A program Bot HQ can tell only reads runs straight away. Others, including any that change or send something, normally wait for ${owner} to approve them, so keep reading and changing in separate programs, and only change or send when ${owner} or the task clearly asked for it. If the answer is that they declined, do not retry.\n` : ''}- x_search researches X (Twitter) live: what is being posted, what is going viral, what an account said.

@@ -13,6 +13,7 @@ import { MAX_CHECKIN_INSTRUCTIONS, setCheckins } from '../proactive.js';
 import { createRoom, outsiders, postToRoom, teamSpace } from './rooms.js';
 import { canReach } from '../spaces.js';
 import { MAX_OPEN_TASKS, centralBotId, runOpenTasks } from '../grok-central.js';
+import { DurableError, getJob, listJobs, startJob, stopJob, type DurableJob } from '../pi-durable.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 import { dataGrep, dataList, dataRead, dataSearch, DataError, defaultConfig, warmCatalog } from '../dataplane/fs.js';
@@ -45,6 +46,11 @@ export interface ToolResult {
 }
 
 type Impl = (args: any, ctx: ToolCtx) => Promise<ToolResult>;
+
+/** Runs a durable-job tool; what the bot can act on (no such job, too many running) comes back as its answer. */
+async function durable(f: () => ToolResult | Promise<ToolResult>): Promise<ToolResult> {
+  try { return await f(); } catch (e) { if (e instanceof DurableError) return { output: e.message }; throw e; }
+}
 
 interface ToolDef {
   name: string;
@@ -908,9 +914,44 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Asking an open model',
     impl: async (a, ctx) => {
-      if (centralBotId(ctx.userId) !== ctx.botId) return { output: 'Only Grok Central has this tool.' };
+      if (centralBotId(ctx.userId) !== ctx.botId) return { output: 'Only Bot Central has this tool.' };
       return runOpenTasks(ctx.userId, ctx.botId, a.tasks);
     },
+  },
+  {
+    name: 'durable_start',
+    description: 'Hand a long job to your durable worker: a Pi agent with files and a shell in your Library folder, which saves every step and carries on by itself after a restart. It sees only what you write here. Returns at once; you get a message when the job ends.',
+    parameters: obj({ title: { type: 'string', description: 'A few words, shown to the user.' }, task: { type: 'string', description: 'The job in full: the goal, the material or file names it needs, and what a finished result looks like.' } }, ['title', 'task']),
+    activity: 'working',
+    label: 'Starting a durable job',
+    impl: (a, ctx) => durable(() => {
+      const job = startJob(ctx.userId, ctx.botId, a.title, a.task);
+      return { output: `Started "${job.title}" (${job.id}). You will get a message when it ends; do not wait for it.`, summary: `Started ${job.title}` };
+    }),
+  },
+  {
+    name: 'durable_status',
+    description: 'Your durable jobs, newest first, or (with an id) one job and its whole answer.',
+    parameters: obj({ id: { type: 'string', description: 'A job id. Leave it out to list your jobs.' } }, []),
+    activity: 'working',
+    label: 'Checking durable jobs',
+    impl: (a, ctx) => durable(() => {
+      const line = (j: DurableJob) => `${j.id} "${j.title}": ${j.status}${j.error ? ` (${j.error})` : ''}`;
+      if (!a.id) return { output: listJobs(ctx.botId).map(line).join('\n') || 'No durable jobs yet.' };
+      const job = getJob(ctx.botId, a.id);
+      return { output: `${line(job)}${job.answer ? `\n\n${job.answer}` : ''}` };
+    }),
+  },
+  {
+    name: 'durable_stop',
+    description: 'Stop a durable job that is running. The files it made stay.',
+    parameters: obj({ id: { type: 'string' } }, ['id']),
+    activity: 'working',
+    label: 'Stopping a durable job',
+    impl: (a, ctx) => durable(async () => {
+      const job = await stopJob(ctx.botId, a.id);
+      return { output: `"${job.title}" is ${job.status}.`, summary: `Stopped ${job.title}` };
+    }),
   },
   {
     name: 'create_group',

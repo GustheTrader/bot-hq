@@ -1,7 +1,7 @@
 import type { Bot } from '@shared/types';
 import { ApiError } from './api';
 
-/** An agent Grok Central can hand work to (server/src/grok-central.ts). */
+/** An agent Bot Central can hand work to (server/src/grok-central.ts). */
 export interface CrewMember { id: string; name: string; label: string; harness: string; provider: string | null; model: string | null; tier: 'open' | 'plan' | 'unknown' }
 export interface GrokCentral {
   signedIn: boolean;

@@ -54,6 +54,8 @@ import { pillarsApi } from './routes-pillars.js';
 import { credentialsApi } from './routes-credentials.js';
 import { initEngines } from './engine.js';
 import { grokCentralApi } from './routes-grok-central.js';
+import { hermesPiApi } from './routes-pi-durable.js';
+import { startPiDurable } from './pi-durable.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
@@ -141,6 +143,7 @@ app.route('/api/workspace', workspaceApi);
 // Read-only view of the Grok Bot bridge, for its owner (see routes-grok-panel.ts).
 app.route('/api/grok-panel', grokPanelApi);
 app.route('/api/grok-central', grokCentralApi);
+app.route('/api/hermes-pi', hermesPiApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api/audit', auditApi);
@@ -187,5 +190,5 @@ startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();
 // Research runs and RSI experiments make paid calls: only the server that runs schedules drives them.
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); startLostassetsResearch(); }
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); startLostassetsResearch(); startPiDurable(enqueue); }
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') startActivityFile();

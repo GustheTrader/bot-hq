@@ -16,7 +16,7 @@ import { ConfirmButton, Segmented } from './config/ui';
 const message = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
 
 /**
- * Grok Central, the page Bot HQ opens on. Signed out of Grok it is the Grok sign-in; signed in it is the lead bot's
+ * Bot Central, the page Bot HQ opens on. Signed out of Grok it is the Grok sign-in; signed in it is the lead bot's
  * chat with its run settings and crew beside it.
  */
 export function GrokCentralView() {
@@ -31,7 +31,7 @@ export function GrokCentralView() {
   if (!state) {
     return (
       <main className="chat grok-page">
-        {error && <Notice title="Grok Central didn’t load" text={error} action="Try again" onAction={() => { setError(null); void load(); }} />}
+        {error && <Notice title="Bot Central didn’t load" text={error} action="Try again" onAction={() => { setError(null); void load(); }} />}
       </main>
     );
   }
@@ -142,8 +142,8 @@ function Workbench({ state, reload }: { state: GrokCentral; reload: () => Promis
   const wasRunning = useRef(false);
   useEffect(() => { if (wasRunning.current && !running) void reload(); wasRunning.current = running; }, [running, reload]);
 
-  if (error) return <main className="chat grok-page"><Notice title="Grok Central isn’t ready" text={error} action="Try again" onAction={() => { void setup(); }} /></main>;
-  if (!bot || !ready) return <main className="chat grok-page"><p className="grok-signin__note" role="status">Setting up Grok Central…</p></main>;
+  if (error) return <main className="chat grok-page"><Notice title="Bot Central isn’t ready" text={error} action="Try again" onAction={() => { void setup(); }} /></main>;
+  if (!bot || !ready) return <main className="chat grok-page"><p className="grok-signin__note" role="status">Setting up Bot Central…</p></main>;
 
   return (
     <>
