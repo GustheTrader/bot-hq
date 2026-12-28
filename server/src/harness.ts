@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { env } from './env.js';
 import { profile } from './profile.js';
 import { displayFor } from './box.js';
@@ -16,8 +17,10 @@ import { accountSandboxed } from './screen-jail.js';
 import { cdpPortFor } from './desk.js';
 import { jailCommon } from './engine.js';
 import { geminiCredsFile, geminiDir, selectGeminiAuth } from './gemini-login.js';
-import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
-import { keysStamp } from './provider-keys.js';
+import { HARNESS_KEY_VARS, HARNESS_PROVIDERS, accountKeys, hasKey, harnessKeyEnv, onAccountKeyChange } from './account-keys.js';
+import { computerOllamaKey, keysStamp } from './provider-keys.js';
+import { ensureOllamaHarness, ollamaHarnessEnv } from './harness-ollama.js';
+import { bareOllamaModel, defaultHarnessModel, isOllamaModel, mergeOllamaModels, wantsOllama } from './ollama-models.js';
 
 /**
  * Harnesses: the agent program that runs a bot's turns. Hermes is the built-in one (agent/loop.ts
@@ -72,9 +75,9 @@ export function harnessRefusalFor(userId: string, next: HarnessId): string | nul
   if ((HARNESS_PROVIDERS[next] ?? []).some((id) => hasKey(userId, id))) return null;
   const need = next === 'claude-code' ? 'Sign in to your own Claude, or add an Anthropic API key,'
     : next === 'codex' ? 'Sign in to your own ChatGPT, or add an OpenAI API key,'
-    : next === 'deepseek' ? 'Add a DeepSeek or OpenRouter API key'
+    : next === 'deepseek' ? 'Add a DeepSeek, OpenRouter or Ollama Cloud API key'
     : next === 'gemini' ? 'Sign in with Google, or add a Gemini API key,'
-    : 'Add an API key (Anthropic, OpenAI, Gemini, xAI, OpenRouter or DeepSeek)';
+    : 'Add an API key (Anthropic, OpenAI, Gemini, xAI, OpenRouter, DeepSeek or Ollama Cloud)';
   return `${name} needs a model plan of your own: this computer owner’s stays theirs. ${need} under Settings → Subscriptions to use it.`;
 }
 
@@ -289,12 +292,14 @@ export function botEnvDirs(botId: string, account?: string | null): Record<strin
     PI_CODING_AGENT_DIR: `${root}/pi`,
     // Gemini CLI keeps its folder at $GEMINI_CLI_HOME/.gemini.
     GEMINI_CLI_HOME: `${root}/gemini`,
+    DSH_HOME: `${root}/dsh`,
+    OPENCODE_CONFIG: `${root}/opencode/opencode.json`,
   };
   // A bot of an account that does not own the computer shares only skills and plugins: no sign-ins, keys or model
   // settings of the owner's, and GitHub is the account's own.
   const outside = account !== undefined ? account : outsideOwner(botId);
   try {
-    for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of Object.values(dirs)) fs.mkdirSync(d.endsWith('.json') ? path.dirname(d) : d, { recursive: true, mode: 0o700 });
     fs.mkdirSync(`${dirs.HOME}/.config`, { recursive: true, mode: 0o700 });
     fs.mkdirSync(geminiDir(dirs.GEMINI_CLI_HOME), { recursive: true, mode: 0o700 });
     for (const [to, from] of sharedLinks(dirs)) {
@@ -310,7 +315,7 @@ export function botEnvDirs(botId: string, account?: string | null): Record<strin
   return dirs;
 }
 
-const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG', 'GEMINI_CLI_HOME'];
+const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'OPENCODE_CONFIG', 'GEMINI_CLI_HOME', 'DSH_HOME'];
 
 /**
  * Whose plans a harness process runs on: null for the computer's (its owner's bots, and the model lists read for
@@ -341,16 +346,47 @@ onAccountKeyChange(bump);
 onSignInChange(bump);
 const stampFor = (account: string | null) => (account ? `a:${account}:${accountVersions.get(account) ?? 0}` : `o:${keysStamp()}:${accountVersions.get(OWNER) ?? 0}`);
 
-function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, account?: string | null): NodeJS.ProcessEnv {
+/** The Ollama Cloud key this harness may use: the account's own, or the computer's for its owner. Never another account's. */
+function ollamaKeyFor(account: string | null): string {
+  if (account) return accountKeys(account)['ollama-cloud'] || '';
+  return computerOllamaKey();
+}
+
+/** Keys, sign-ins, and whether this process was started for Ollama or a native model. */
+function processStamp(botId: string, harness: HarnessId, account?: string | null): string {
+  const who = accountOf(botId, account);
+  const saved = (db.prepare('SELECT harness_model FROM bots WHERE id=?').get(botId) as { harness_model?: string | null } | undefined)?.harness_model ?? null;
+  const useOllama = !!ollamaKeyFor(who) && wantsOllama(harness, saved);
+  return `${stampFor(who)}:${useOllama ? 'ollama' : 'native'}:${saved ?? ''}`;
+}
+
+function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, account?: string | null, model?: string | null): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const k of PASS_ENV) if (process.env[k] !== undefined) out[k] = process.env[k];
   for (const k of HARNESS_KEY_VARS) delete out[k];
+  delete out.OLLAMA_API_KEY;
   const who = accountOf(botId, account);
   Object.assign(out, keyEnv(who, harness));
   // pi-acp starts `pi` itself; the wrapper adds --approve so the bot's own .pi/mcp.json (which
   // carries the app's hq server) is read without an interactive trust prompt.
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
   const dirs = botEnvDirs(botId, account);
+  const saved = (db.prepare('SELECT harness_model FROM bots WHERE id=?').get(botId) as { harness_model?: string | null } | undefined)?.harness_model ?? null;
+  const want = model !== undefined ? model : saved;
+  const ollamaKey = ollamaKeyFor(who);
+  const useOllama = !!ollamaKey && wantsOllama(harness, want);
+  // Register the mix whenever the harness can call Ollama. Point the default at it only when this
+  // account has a key, so OpenCode's free models still run for an account that brought none.
+  ensureOllamaHarness(harness, {
+    HOME: dirs.HOME ?? out.HOME,
+    CODEX_HOME: dirs.CODEX_HOME ?? out.CODEX_HOME,
+    CLAUDE_CONFIG_DIR: dirs.CLAUDE_CONFIG_DIR ?? out.CLAUDE_CONFIG_DIR,
+    PI_CODING_AGENT_DIR: dirs.PI_CODING_AGENT_DIR ?? out.PI_CODING_AGENT_DIR,
+    DSH_HOME: dirs.DSH_HOME ?? out.DSH_HOME,
+    OPENCODE_CONFIG: dirs.OPENCODE_CONFIG ?? out.OPENCODE_CONFIG,
+  }, want, useOllama);
+  if (useOllama) Object.assign(out, ollamaHarnessEnv(harness, ollamaKey, want));
+  else delete out.OLLAMA_API_KEY;
   if (harness === 'gemini') geminiAuthFor(dirs.GEMINI_CLI_HOME ?? out.GEMINI_CLI_HOME ?? process.env.GEMINI_CLI_HOME ?? os.homedir(), !!out.GEMINI_API_KEY);
   // Its windows and browser land on the bot's own screen.
   return { ...out, ...dirs, DISPLAY: displayFor(screenId), NO_COLOR: '1' };
@@ -473,7 +509,7 @@ function startAgent(key: string, botId: string, harness: HarnessDef, screenId: s
     detached: true,
     env: harnessEnvNow,
   });
-  const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false, stamp: stampFor(accountOf(botId, account)) };
+  const a: Agent = { child, botId, harness: harness.id, nextId: 1, waiting: new Map(), session: null, onUpdate: null, dead: false, stamp: processStamp(botId, harness.id, account) };
   let buf = '';
   child.stdout?.on('data', (d: Buffer) => {
     buf += d.toString('utf8');
@@ -510,7 +546,7 @@ async function agentFor(key: string, botId: string, harness: HarnessDef, screenI
   if (pending) return pending;
   const have = agents.get(key);
   // A process started before a key or sign-in changed still holds the old ones: the next turn starts a fresh one.
-  if (have && !have.dead && have.harness === harness.id && have.stamp === stampFor(accountOf(botId, account))) return have;
+  if (have && !have.dead && have.harness === harness.id && have.stamp === processStamp(botId, harness.id, account)) return have;
   if (have) stopHarness(key);
   const p = (async () => {
     // A bot of another account's: its sandbox is prepared first (asynchronously: its folders can be large).
@@ -566,7 +602,7 @@ export function harnessModels(harness: HarnessId, userId?: string): Promise<Harn
       const a = await agentFor(key, home, def, null, account);
       const r = await call(a, 'session/new', { cwd: `${LIB_ROOT}/${home}`, mcpServers: [] });
       const c = choicesOf(r, MODEL_OPTION);
-      const data: HarnessModels = { models: c?.values ?? [], current: c?.option.currentValue ?? null };
+      const data: HarnessModels = mergeOllamaModels(harness, c?.values ?? [], c?.option.currentValue ?? null, !!ollamaKeyFor(account));
       modelLists.set(cacheKey, { at: Date.now(), stamp, data });
       return data;
     } finally {
@@ -651,21 +687,31 @@ function legacyModels(session: any): { option: any; values: { value: string; nam
   return { option: { id: 'model', legacy: true, currentValue: session.models.currentModelId ?? null }, values };
 }
 
+/** The harness's own id for `want`, including an Ollama model listed under another prefix. */
+function offeredModel(c: { values: { value: string }[] } | null, want: string | null | undefined): string | null {
+  if (!want || !c) return null;
+  if (c.values.some((v) => v.value === want)) return want;
+  if (!isOllamaModel(want)) return null;
+  const bare = bareOllamaModel(want);
+  return c.values.find((v) => bareOllamaModel(v.value) === bare)?.value ?? null;
+}
+
 /** Set one session option to `want` if the harness offers that value and it differs from what is set. */
 async function applyOption(a: Agent, sessionId: string, session: any, which: (o: any) => boolean, want: string | null | undefined, current: string | null): Promise<string | null> {
   const c = choicesOf(session, which);
   const now = current ?? c?.option.currentValue ?? null;
-  if (!want || !c || !c.values.some((v) => v.value === want) || now === want) return now;
+  const resolved = offeredModel(c, want);
+  if (!resolved || !c || now === resolved) return now === resolved ? resolved : now;
   if (c.option.legacy) {
-    const ok = await call(a, 'session/set_model', { sessionId, modelId: want }).then(() => { if (session?.models) session.models.currentModelId = want; return true; }, () => false);
-    return ok ? want : now;
+    const ok = await call(a, 'session/set_model', { sessionId, modelId: resolved }).then(() => { if (session?.models) session.models.currentModelId = resolved; return true; }, () => false);
+    return ok ? resolved : now;
   }
-  const ok = await call(a, 'session/set_config_option', { sessionId, configId: c.option.id, value: want }).then((res) => {
+  const ok = await call(a, 'session/set_config_option', { sessionId, configId: c.option.id, value: resolved }).then((res) => {
     // The answer carries the session's options as they are now (a new model can bring other effort levels).
     if (Array.isArray(res?.configOptions) && session) session.configOptions = res.configOptions;
     return true;
   }, () => false);
-  return ok ? want : now;
+  return ok ? resolved : now;
 }
 
 /** The bot's model, then its effort (a model change can reset the effort choices). */
@@ -739,8 +785,10 @@ async function* runPrompt(a: Agent, def: HarnessDef, opts: {
     const r = await call(a, 'session/new', { cwd: `${LIB_ROOT}/${opts.botId}`, mcpServers: opts.check ? [] : hqTools(opts.botId, def.id) });
     const id = String(r?.sessionId ?? '');
     if (!id) throw new Error(`${def.name} did not start a session`);
-    // The harness's own default, kept so going back to "default" later sets it again.
-    const defaultModel = choicesOf(r, MODEL_OPTION)?.option.currentValue ?? null;
+    // Ollama is the default wherever the harness can run it. Gemini CLI keeps its own default.
+    const listed = choicesOf(r, MODEL_OPTION);
+    const ollamaDefault = ollamaKeyFor(accountOf(opts.botId)) ? defaultHarnessModel(def.id) : null;
+    const defaultModel = (ollamaDefault && offeredModel(listed, ollamaDefault)) || listed?.option.currentValue || ollamaDefault;
     a.session = { id, conversation: opts.conversation, info: r, defaultModel, applied: { model: null, effort: null } };
     a.session.applied = await setUpSession(a, id, r, { model: opts.model ?? defaultModel, effort: opts.effort });
     first = true;
@@ -749,8 +797,9 @@ async function* runPrompt(a: Agent, def: HarnessDef, opts: {
     a.session.applied = await applySettings(a, a.session.id, a.session.info, { model: opts.model ?? a.session.defaultModel, effort: opts.effort }, a.session.applied);
   }
   // A model the harness did not take must not pass for the one that was picked.
-  if (opts.model && a.session.applied.model !== opts.model) {
-    throw new Error(`${def.name} does not offer the model “${opts.model}”. Pick another model in the Engine panel.`);
+  const wanted = opts.model ?? a.session.defaultModel;
+  if (wanted && a.session.applied.model !== wanted && !(isOllamaModel(wanted) && a.session.applied.model && bareOllamaModel(a.session.applied.model) === bareOllamaModel(wanted))) {
+    throw new Error(`${def.name} does not offer the model “${wanted}”. Pick another model in the Engine panel.`);
   }
   const sessionId = a.session.id;
   const text = first && opts.instructions ? `${opts.instructions}\n\n---\n\n${opts.input}` : opts.input;

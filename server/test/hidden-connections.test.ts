@@ -11,6 +11,7 @@ const { toProviders } = await import('../src/engine.js');
 const { listSubscriptions } = await import('../src/subscriptions.js');
 const { env } = await import('../src/env.js');
 const { visibleHarnesses, harnessSwitchRefusal, harnessHidden } = await import('../src/harness.js');
+const { accountKeyList } = await import('../src/account-keys.js');
 
 test('hide lists are trimmed and lower-cased', () => {
   assert.deepEqual(env.hiddenProviders, ['copilot', 'xai-oauth', 'openai-codex']);
@@ -35,6 +36,20 @@ test('hiding any provider id a Subscriptions row stands for drops the row', asyn
   assert.ok(!ids.includes('xai'), 'xai-oauth hides the Grok row');
   assert.ok(!ids.includes('openai'), 'openai-codex hides the ChatGPT row');
   assert.ok(ids.includes('anthropic') && ids.includes('ollama-cloud'));
+});
+
+test('hidden harnesses leave Subscriptions rows', async () => {
+  const ollama = (await listSubscriptions()).find((s) => s.id === 'ollama-cloud');
+  const names = (ollama?.harnesses ?? []).map((h) => h.name);
+  assert.ok(!names.includes('DeepSeek Harness'));
+  assert.ok(!names.includes('OpenCode'));
+  assert.ok(names.includes('Hermes') && names.includes('Pi'));
+});
+
+test('a hidden DeepSeek Harness is not named in the Ollama Cloud key note', () => {
+  const note = accountKeyList('usr_none').find((k) => k.id === 'ollama-cloud')?.note ?? '';
+  assert.doesNotMatch(note, /DeepSeek Harness/);
+  assert.match(note, /Pi/);
 });
 
 test('hidden harnesses leave the picker', () => {

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { primaryProviderAuth } from './engine.js';
 import { env } from './env.js';
+import { computerOllamaKey } from './provider-keys.js';
 import type { Subscription } from './types.js';
 import { claims, planName } from './plan-names.js';
 
@@ -41,6 +42,8 @@ export async function listSubscriptions(): Promise<Subscription[]> {
 
   // Pi keeps one entry per provider it has a key or login for.
   const pi = readJson(path.join(piDir(), 'auth.json')) ?? {};
+  // The computer's Ollama key is what Bot HQ hands every harness that can call Ollama.
+  const ollamaReady = !!computerOllamaKey();
 
   const rows: Subscription[] = [
     {
@@ -81,10 +84,26 @@ export async function listSubscriptions(): Promise<Subscription[]> {
       kind: 'api_key',
       harnesses: [
         { name: 'Hermes', signedIn: hermes('ollama-cloud') },
-        { name: 'Pi', signedIn: !!pi['ollama-cloud'] },
+        { name: 'Pi', signedIn: ollamaReady || !!pi['ollama-cloud'] },
+        { name: 'OpenCode', signedIn: ollamaReady },
+        { name: 'Codex', signedIn: ollamaReady },
+        { name: 'Claude Code', signedIn: ollamaReady },
+        { name: 'DeepSeek Harness', signedIn: ollamaReady },
       ],
     },
   ];
+  const harnessId: Record<string, string> = {
+    Hermes: 'hermes',
+    Codex: 'codex',
+    'Claude Code': 'claude-code',
+    Pi: 'pi',
+    OpenCode: 'opencode',
+    'DeepSeek Harness': 'deepseek',
+    'Gemini CLI': 'gemini',
+  };
   // Connections turned off on this server (HIDDEN_PROVIDERS) are not shown.
-  return rows.filter((r) => !(ROW_PROVIDERS[r.id] ?? [r.id]).some((id) => env.hiddenProviders.includes(id)));
+  // Harnesses turned off (HIDDEN_HARNESSES) leave every Subscriptions row too.
+  return rows
+    .filter((r) => !(ROW_PROVIDERS[r.id] ?? [r.id]).some((id) => env.hiddenProviders.includes(id)))
+    .map((r) => ({ ...r, harnesses: r.harnesses.filter((h) => !env.hiddenHarnesses.includes(harnessId[h.name] ?? '')) }));
 }

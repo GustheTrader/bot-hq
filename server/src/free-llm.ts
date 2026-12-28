@@ -7,7 +7,7 @@ import type { Context } from 'hono';
 import { db } from './db.js';
 import { env } from './env.js';
 import { backupTarget } from './cloudflare-ai.js';
-import { savedKeys } from './provider-keys.js';
+import { computerOllamaKey } from './provider-keys.js';
 
 /**
  * The free model for other accounts' bots (the demo among them), served through Bot HQ: FREE_PROVIDER=hq-free.
@@ -20,7 +20,7 @@ import { savedKeys } from './provider-keys.js';
 export const HQ_FREE = 'hq-free';
 export const OLLAMA_CLOUD_URL = (process.env.OLLAMA_CLOUD_URL ?? 'https://ollama.com/v1').replace(/\/+$/, '');
 
-const ollamaKey = () => savedKeys()['ollama-cloud'] || process.env.OLLAMA_API_KEY || '';
+const ollamaKey = () => computerOllamaKey();
 
 /**
  * The first backup when Ollama Cloud fails or no Ollama key is saved (the second is Cloudflare): a provider from the computer's

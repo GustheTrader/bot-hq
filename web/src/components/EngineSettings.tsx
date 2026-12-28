@@ -22,7 +22,7 @@ function sortProviders(list: EngineProvider[]): EngineProvider[] {
  * down, the section says so and the rest of the panel is unaffected.
  */
 /** Display names for when the harness list has not loaded yet. */
-const HARNESS_NAMES: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', 'claude-code': 'Claude Code', pi: 'Pi', opencode: 'OpenCode', deepseek: 'DeepSeek Harness' };
+const HARNESS_NAMES: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', 'claude-code': 'Claude Code', pi: 'Pi', opencode: 'OpenCode', deepseek: 'DeepSeek Harness', gemini: 'Gemini CLI' };
 
 export function EngineSettings({ bot }: { bot: Bot }) {
   const viewerOpen = useStore((s) => s.viewerOpen);
@@ -205,8 +205,8 @@ export function EngineSettings({ bot }: { bot: Bot }) {
     if (busy || id === harness) return;
     setBusy('harness'); setNote(null);
     try {
-      await configApi.setHarness(botId, id);
-      useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === botId ? { ...b, harness: id, harnessModel: null } : b)) }));
+      const r = await configApi.setHarness(botId, id);
+      useStore.setState((s) => ({ bots: s.bots.map((b) => (b.id === botId ? { ...b, harness: id, harnessModel: r.model } : b)) }));
       if (shown.current === botId) void runCheck();
     } catch (e) { if (shown.current === botId) setNote(`Couldn’t switch: ${(e as Error).message || 'the server did not answer'}`); }
     finally { if (shown.current === botId) setBusy(null); }

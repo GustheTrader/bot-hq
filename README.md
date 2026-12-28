@@ -195,7 +195,7 @@ Claims Desk can prepare **UNVERIFIED** heir and estate-representative findings f
 
 Bot HQ is the default **dispatch** runtime (`HEIR_SWARM_RUNTIME=bothq`). A coordinator team (lead, workers, and a human observer) fans one case out to each worker. Dispatch uses the same gates as the rest of the app: at most 4 subagents per parent, `GROK_MAX_OPEN_PER_BOT` (default 3), and `GROK_MAX_JOBS_PER_DAY` (default 50) on a rolling 24 hours. If `GROK_INTEGRATION_BOT_IDS` is set, only those bots receive jobs. Workers report back with `send_to_bot`. The observer is not dispatched. Cards are filed on the board's `review` stage. A bot cannot move one to Done.
 
-The persistent coordinator and worker **model** is DeepSeek on Ollama Cloud, not xAI. Grok in an interactive coding session is only for writing this software. The OpenAI-compatible adapter defaults to `https://ollama.com/v1`, the key in `OLLAMA_API_KEY`, and `deepseek-v4.1-flash`. `deepseek-v4.1-flash:1017` is the same family. `deepseek-v4-pro:0813` is an optional higher-quality Ollama Cloud model when `HEIR_LLM_MODEL` names it. Another provider requires `HEIR_LLM_ALLOW_NON_OLLAMA=1` and is not the default.
+The persistent coordinator and worker **model** is DeepSeek on Ollama Cloud, not xAI. Grok in an interactive coding session is only for writing this software. The OpenAI-compatible adapter defaults to `https://ollama.com/v1`, the key in `OLLAMA_API_KEY`, and `deepseek-v4.1-flash:1214`. `deepseek-v4.1-flash` and `deepseek-v4.1-flash:1017` are the same family. `deepseek-v4-pro:0813` is an optional higher-quality Ollama Cloud model when `HEIR_LLM_MODEL` names it. Another provider requires `HEIR_LLM_ALLOW_NON_OLLAMA=1` and is not the default. For the computer owner, Bot HQ defaults every harness that can call Ollama to this provider and model. Other accounts keep the free Hermes model, and they get ACP Ollama defaults only after saving their own Ollama Cloud key.
 
 Cloudroom is the alternate dispatch adapter for later (`HEIR_SWARM_RUNTIME=cloudroom`). It is a good fit for isolated ACP sessions (`pi`, `codex`, `claude-code`, or `acp-grok` when that harness is already on the core). The client opens one coordinator session and a child session per case, then closes or sleeps them. Startup parallelism follows Cloudroom's own limit of half the CPUs; further sessions stay queued. Point it at an existing core with `CLOUDROOM_CORE_URL` and `CLOUDROOM_TOKEN`. This repo does not change Cloudroom config, accounts, or services. The Zo `cloudroom-agent` account is not given a Grok home here.
 
@@ -213,7 +213,7 @@ With no extra env, that reads `server/fixtures/heir-swarm` and writes a new priv
 | `HEIR_SWARM_CONCURRENCY` | Requested parallel workers. Bot HQ still applies the caps below |
 | `OLLAMA_API_KEY` | Ollama Cloud key. Read from the environment, never printed or committed |
 | `OLLAMA_BASE_URL` | Default `https://ollama.com/v1` |
-| `HEIR_LLM_MODEL` | Default `deepseek-v4.1-flash`. Optional: `deepseek-v4-pro:0813`. Also available: `deepseek-v4.1-flash:1017` |
+| `HEIR_LLM_MODEL` | Default `deepseek-v4.1-flash:1214`. Optional: `deepseek-v4-pro:0813`. Also available: `deepseek-v4.1-flash`, `deepseek-v4.1-flash:1017` |
 | `GROK_MAX_OPEN_PER_BOT` | Open Grok-bridge jobs per worker when dispatch is Bot HQ. Default 3 |
 | `GROK_MAX_JOBS_PER_DAY` | Accepted jobs in a rolling 24 hours. Default 50 |
 | `GROK_INTEGRATION_BOT_IDS` | When set, the only bots that may take jobs |

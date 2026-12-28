@@ -494,7 +494,7 @@ const claimsDesk: BotTemplate = {
 
 ## Each run
 1. Read the batch at ${v.input}. Run \`npm run heir-swarm -w server\` with HEIR_SWARM_INPUT set to that path. The default dispatch runtime is Bot HQ (\`HEIR_SWARM_RUNTIME=bothq\`). Do not point it at a live database or the public site.
-2. The swarm's persistent model is Ollama Cloud DeepSeek (\`deepseek-v4.1-flash\` unless HEIR_LLM_MODEL names another Ollama DeepSeek model). Do not send this job to xAI or Grok.
+2. The swarm's persistent model is Ollama Cloud DeepSeek (\`deepseek-v4.1-flash:1214\` unless HEIR_LLM_MODEL names another Ollama DeepSeek model). Do not send this job to xAI or Grok.
 3. Leave every finding UNVERIFIED. Put the review card on the review stage. Do not move a card to Done. Only a person does that.
 4. Do not change CASE_STATUS, HEIR_STATUS, or CONTACT_STATUS. Those stay as they are until a person approves, and approval still does not overwrite the imported case row.
 5. Do not contact anyone: no email, SMS, phone call, or mail. Do not file a claim or open a claim portal. Do not buy people-search data. Do not scrape ucpi.sco.ca.gov or solve a captcha.

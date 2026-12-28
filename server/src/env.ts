@@ -195,7 +195,7 @@ export const env = {
    * in the computer's own Hermes settings, copied to the bot (it must exist there, or the bot has no model at all).
    */
   freeProvider: (process.env.FREE_PROVIDER ?? 'hq-free').trim(),
-  freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash').trim(),
+  freeModel: (process.env.FREE_MODEL ?? 'deepseek-v4.1-flash:1214').trim(),
   /** Comma-separated emails allowed to sign in; empty = anyone who can reach the app. */  /** RevOpt Admin: the Macro desktop frontend to embed beside the task catalog, if it is reachable. */
   macroTeamUrl: process.env.MACRO_TEAM_URL ?? process.env.VITE_MACRO_TEAM_URL ?? '',
   /** A shared demo account anyone can open with one click on the sign-in screen (off when empty). An outside account. */

@@ -19,8 +19,8 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'hermes',
     name: 'Hermes',
-    signIn: 'Any provider set in the Engine panel: a subscription (ChatGPT, Claude, Copilot) or an API key (OpenRouter, xAI, …).',
-    models: 'Every model the chosen provider offers; pick it in the Engine panel’s Model list.',
+    signIn: 'For the computer owner, Ollama Cloud by default (API key). Other accounts stay on the free Hermes model. Any other provider can still be set in the Engine panel: a subscription (ChatGPT, Claude, Copilot) or an API key (OpenRouter, xAI, …).',
+    models: 'Ollama Cloud’s mix, including deepseek-v4.1-flash:1214 by default for the computer owner, plus every model the chosen provider offers. Other accounts use the free model.',
     keeps: 'Everything: the app’s tools, Hermes’ own tools (terminal, files, web, browser, computer use), memory, personas and messaging.',
     bestFor: 'The default for day-to-day Bots, and the only harness that switches providers per Bot. Use it when a Bot should remember, message or work the screen. Its setups were the fastest in the tests.',
     watch: 'A provider can list a model it then refuses (see the test results). Grok is signed in only on the Hermes Bot’s own engine.',
@@ -28,8 +28,8 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'codex',
     name: 'Codex',
-    signIn: 'Your ChatGPT plan, from Codex’s own sign-in on the computer.',
-    models: 'The few models Codex offers for the plan (gpt-6-astra by default); pick one in the Engine panel.',
+    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts use Ollama only after saving their own Ollama Cloud key. A ChatGPT plan, from Codex’s own sign-in, is still available when a GPT model is picked.',
+    models: 'Ollama Cloud models first (deepseek-v4.1-flash:1214 by default when a key is available), then the models Codex offers for the ChatGPT plan.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Coding and shell work in the Bot’s folder, on the ChatGPT plan instead of an API bill. Both models tested passed 5/5.',
     watch: 'Slower per task than Hermes (it narrates before acting), and it shares the ChatGPT plan’s rate limit with Hermes’ ChatGPT Bots: run several at once and it answers 429. Runs in full-access mode, since its own sandbox cannot start inside the computer’s.',
@@ -37,8 +37,8 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',
-    signIn: 'Your Claude subscription, from Claude Code’s own sign-in. The Claude organization must allow subscription use of Claude Code.',
-    models: 'default, sonnet, opus and the other aliases Claude Code offers.',
+    signIn: 'For the computer owner, Ollama Cloud by default, through its Anthropic-compatible API. Other accounts use Ollama only after saving their own Ollama Cloud key. A Claude subscription is still used when a Claude model is picked.',
+    models: 'Ollama Cloud models first (deepseek-v4.1-flash:1214 by default when a key is available), then default, sonnet, opus and the other Claude aliases.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Coding, file edits and multi-step work on the Claude plan. Its default model passed 5/5 and was the quickest harness tested.',
     watch: 'opus misread the reasoning task (added primes below 100). If the organization turns off subscription access, every turn is refused until it is back on or an API key is used.',
@@ -46,8 +46,8 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'opencode',
     name: 'OpenCode',
-    signIn: 'Works without a sign-in on OpenCode’s free models; add providers in OpenCode itself for more.',
-    models: 'OpenCode’s list (big-pickle by default, several free models).',
+    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts keep OpenCode’s free models until they save their own Ollama Cloud key.',
+    models: 'Ollama Cloud models first (ollama-cloud/deepseek-v4.1-flash:1214 by default when a key is available), then OpenCode’s own list.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Trying a task at no cost, or a second opinion from a different model family. Both free models tested passed 5/5.',
     watch: 'The slowest setups tested; free models can change or slow down without notice.',
@@ -55,18 +55,36 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'pi',
     name: 'Pi',
-    signIn: 'Pi’s own sign-in: run `pi` in the computer’s terminal and type /login.',
-    models: 'The models of the providers Pi is signed in to.',
+    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts use Ollama only after saving their own Ollama Cloud key. Other providers still work from Pi’s own sign-in.',
+    models: 'Ollama Cloud models first (deepseek-v4.1-flash:1214 by default when a key is available), then the models of the providers Pi is signed in to.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Running a Bot on providers only Pi is signed in to.',
-    watch: 'Not in the tests yet: until Pi is signed in to a provider that answers, its turns end with “Pi ended the turn without replying”. Its current default model is on Ollama Cloud, whose payment is past due.',
+    watch: 'Not in the tests yet: until Pi is signed in to a provider that answers, its turns end with “Pi ended the turn without replying”.',
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek Harness',
+    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts use Ollama only after saving their own Ollama Cloud key. A DeepSeek or OpenRouter key still works when one of those models is picked.',
+    models: 'Ollama Cloud models first (deepseek-v4.1-flash:1214 by default when a key is available), then the DeepSeek Harness’s own list.',
+    keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
+    bestFor: 'DeepSeek models, now defaulting to the dated Ollama Cloud Flash tag.',
+    watch: 'Needs an Ollama Cloud key on the computer, or the account’s own key.',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    signIn: 'Google, from Gemini CLI’s own sign-in, or a Gemini API key.',
+    models: 'The Gemini models Gemini CLI offers. It speaks only the Gemini API, so Ollama Cloud models cannot run here.',
+    keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
+    bestFor: 'Gemini models on a Google sign-in or key.',
+    watch: 'For the computer owner, Ollama is the default on every other harness. Gemini CLI has no Ollama transport, so its own Gemini default stays. Other accounts keep the free Hermes model unless they bring their own keys.',
   },
 ];
 
 export interface ProviderNote { name: string; how: string; note: string; state: 'ok' | 'warn' | 'off' }
 
 /** Hermes providers as found on the computer; `AS_OF` dates the billing states. */
-export const AS_OF = '2026-11-15';
+export const AS_OF = '2026-12-28';
 export const PROVIDER_NOTES: ProviderNote[] = [
   { name: 'ChatGPT (openai-codex)', how: 'Subscription (Plus)', note: 'gpt-6-luna passed 5/5; gpt-6.1-sol passed 4/5 (it used tools when told not to). The plan answers 429 when many requests run at once.', state: 'ok' },
   { name: 'Claude (Anthropic)', how: 'Subscription or API key', note: 'claude-fable-5.1, claude-sonnet-5-5 and claude-haiku-5-5 each passed 5/5.', state: 'ok' },
@@ -74,8 +92,8 @@ export const PROVIDER_NOTES: ProviderNote[] = [
   { name: 'OpenRouter', how: 'API key, pay per token', note: 'deepseek-v4.1-flash and kimi-k3 each passed 5/5 and were the fastest setups tested; every request is billed.', state: 'ok' },
   { name: 'Copilot', how: 'Subscription', note: 'Lists many models but rejects some: gemini-4-argon failed every task with “model not supported”. Test a Copilot model before relying on it.', state: 'warn' },
   { name: 'Modal Shared DeepSeek / Qwen', how: 'Modal, pay per token', note: 'Needs a payment method on Modal; plan credits do not cover shared endpoints (429).', state: 'off' },
-  { name: 'DeepSeek via Ollama (Modal proxy)', how: 'Ollama Cloud behind a Modal proxy', note: 'Ollama subscription payment is past due (403).', state: 'off' },
-  { name: 'Ollama Cloud', how: 'API key', note: 'Same past-due Ollama subscription.', state: 'off' },
+  { name: 'DeepSeek via Ollama (Modal proxy)', how: 'Ollama Cloud behind a Modal proxy', note: 'Optional proxy path, separate from the Ollama Cloud API key Bot HQ uses by default.', state: 'off' },
+  { name: 'Ollama Cloud', how: 'API key', note: 'Default provider for the computer owner. Mix: deepseek-v4.1-flash:1214 (default), deepseek-v4.1-flash, deepseek-v4.1-flash:1017, deepseek-v4-pro:0813. Other accounts keep the free model unless they save their own key.', state: 'ok' },
 ];
 
 export const TIPS: string[] = [

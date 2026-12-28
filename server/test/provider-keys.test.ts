@@ -173,6 +173,21 @@ test('a refused connection tells the bot why, and sends no tool call', async () 
   } finally { refusal = null; }
 });
 
+test('removing the Ollama Cloud key does not fall back to the process environment', () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  process.env.OLLAMA_API_KEY = 'env-ollama-key-not-real';
+  try {
+    K.storeKey('ollama-cloud', 'saved-ollama-key');
+    assert.equal(K.computerOllamaKey(), 'saved-ollama-key');
+    K.storeKey('ollama-cloud', null);
+    assert.equal(K.computerOllamaKey(), '', 'a Settings removal is a tombstone');
+    assert.ok(K.decidedEnv().has('OLLAMA_API_KEY'));
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_API_KEY;
+    else process.env.OLLAMA_API_KEY = previous;
+  }
+});
+
 test('a removed key is remembered, and an unreadable store is never overwritten', () => {
   K.storeKey('xai', 'xai-123456789');
   const withKey = K.keysStamp();
