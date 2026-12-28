@@ -51,7 +51,7 @@ export function GwIcon({ name, size = 16 }: { name: keyof typeof PATHS; size?: n
 }
 
 const TITLES: Record<WorkTab, string> = {
-  launch: '', attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance reviews', training: 'Training', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
+  launch: '', attention: 'Needs attention', all: 'All work', routines: 'Routine health', org: 'Org chart', performance: 'Performance reviews', training: 'Training', pillars: 'The four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts', chat: '',
 };
 
 /** History: bots' conversations, most recent first, the way Claude lists recent chats. */
