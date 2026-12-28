@@ -64,7 +64,9 @@ To turn it on:
    offers a new tab instead. If you sign in with Google there, set `APP_URL` to that address too.
 
 RaceWise and QS.terminal (Racing & Markets in the sidebar) work the same way at `racewise.example.com` and
-`qs.example.com`; point both names at Bot HQ too. On Zo, `racewise-web` serves RaceWise's built site on 127.0.0.1:3430
+`qs.example.com` (with `CODE_HOST_PREFIX=vv-`, `vv-racewise.example.com` and `vv-qs.example.com`); point both names at
+Bot HQ too. If `CODE_APPS` is set it replaces the default list, so add `racewise=http://127.0.0.1:3430` and
+`qs=http://127.0.0.1:8010` to it. On Zo, `racewise-web` serves RaceWise's built site on 127.0.0.1:3430
 and `qs-terminal` runs on 127.0.0.1:8010. QS.terminal asks for its own key (`QS_API_TOKEN`) before any order or change.
 Keep that key set: without it, anyone let into the page could trade.
 

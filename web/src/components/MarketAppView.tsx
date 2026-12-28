@@ -12,10 +12,13 @@ const NAMES = { racewise: 'RaceWise', qs: 'QS.terminal' } as const;
 export function MarketAppView({ id }: { id: keyof typeof NAMES }) {
   const name = NAMES[id];
   const [src, setSrc] = useState<string | null>(null);
+  /** CODE_LOCAL: no proxy makes the app frameable, so it opens in its own tab, as in CodeView. */
+  const [ownTab, setOwnTab] = useState(false);
   const [notice, setNotice] = useState<string | null>('Loading');
 
   const load = useCallback(async () => {
     setSrc(null);
+    setOwnTab(false);
     setNotice('Loading');
     try {
       const info = await api.codeApps();
@@ -23,6 +26,7 @@ export function MarketAppView({ id }: { id: keyof typeof NAMES }) {
       if (!info.owner) return setNotice(`Only the owner of the bots’ computer, and the accounts the owner allows, can open ${name}.`);
       if (!app) return setNotice(`${name} is not set up on this server.`);
       if (!app.running) return setNotice(`${name} is not running on the computer right now. Try Reload in a moment.`);
+      if (info.local) { setOwnTab(true); return setNotice(null); }
       const { url } = await api.codeEnter(id);
       setSrc(url);
       setNotice(null);
@@ -44,10 +48,16 @@ export function MarketAppView({ id }: { id: keyof typeof NAMES }) {
         <span className="code-view__tab is-active">{name}</span>
         <div className="code-view__actions">
           <button type="button" className="code-view__action" onClick={() => void load()} title={`Reload ${name}`} aria-label={`Reload ${name}`}><RotateCw size={15} aria-hidden /></button>
-          <button type="button" className="code-view__action" onClick={() => void newTab()} disabled={!src} title={`Open ${name} in a new tab`} aria-label={`Open ${name} in a new tab`}><ExternalLink size={15} aria-hidden /></button>
+          <button type="button" className="code-view__action" onClick={() => void newTab()} disabled={!src && !ownTab} title={`Open ${name} in a new tab`} aria-label={`Open ${name} in a new tab`}><ExternalLink size={15} aria-hidden /></button>
         </div>
       </header>
       {notice && <div className="code-view__notice" role="status">{notice}</div>}
+      {ownTab && (
+        <div className="code-view__notice">
+          <p>{name} is running. On this computer it opens in its own tab.</p>
+          <button type="button" className="btn btn--primary" onClick={() => void newTab()}>Open {name}</button>
+        </div>
+      )}
       {src && <iframe className="buildflow-view__frame" src={src} title={name} allow="clipboard-read; clipboard-write; fullscreen" />}
     </main>
   );

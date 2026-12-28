@@ -303,7 +303,17 @@ test('RaceWise and QS.terminal are set up by default, each at its own host, for 
     delete process.env.CODE_APPS;
     assert.equal(C.appForHost(null, 'racewise.code.test')?.target.port, '3430');
     assert.equal(C.appForHost(null, 'qs.code.test')?.target.port, '8010');
-    process.env.CODE_APPS = `qs=http://127.0.0.1:${port}`;
+    process.env.CODE_APPS = `racewise=http://127.0.0.1:${port},qs=http://127.0.0.1:${port}`;
+    for (const id of ['racewise', 'qs']) {
+      const pass = await app.request(`/api/code/apps/${id}/enter`, { method: 'POST', headers: { cookie: session['u-owner'] } });
+      assert.equal(pass.status, 200);
+      const url = new URL(((await pass.json()) as any).url);
+      assert.equal(url.host, `${id}.code.test`);
+      const entered = await onHost(url.host, url.pathname + url.search);
+      assert.equal(entered.status, 302);
+      const page = await onHost(url.host, '/', { headers: { cookie: entered.headers.get('set-cookie')!.split(';')[0] } });
+      assert.equal(page.status, 200, 'the owner reaches the app');
+    }
     assert.equal((await app.request('/api/code/apps/qs/enter', { method: 'POST', headers: { cookie: session['u-member'] } })).status, 403);
     const count = seen.length;
     assert.equal((await onHost('qs.code.test', '/api/order', { method: 'POST' })).status, 401);
