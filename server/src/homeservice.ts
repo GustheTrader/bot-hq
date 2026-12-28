@@ -15,7 +15,7 @@ import { forwardTo, type ProxyVia } from './buildflow.js';
 export const homeserviceUrl = () => (process.env.HOMESERVICE_URL ?? '').replace(/\/+$/, '');
 export const homeserviceEnabled = () => !!homeserviceUrl();
 
-const SIGN_IN_FIRST = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Home Service Team</title><body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#20313b;background:#f7f5f0"><p>Sign in to Bot HQ first, then open Home Service Team from its sidebar. <a href="/" target="_top">Go to Bot HQ</a></p></body>';
+const SIGN_IN_FIRST = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Home Service Team</title><body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#20313b;background:#f7f5f0"><p>Sign in to Bot HQ first, then open this page again. <a href="/" target="_top">Go to Bot HQ</a></p></body>';
 const PUBLIC_ALWAYS = /^\/(assets\/|api\/client-preview\/view\/[^/]+$|favicon)/;
 const DROP_REQ = new Set(['host', 'cookie', 'authorization', 'x-api-key', 'x-actor', 'connection', 'content-length', 'accept-encoding']);
 

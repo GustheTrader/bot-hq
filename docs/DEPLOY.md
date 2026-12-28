@@ -63,5 +63,10 @@ To turn it on:
    inside a page only when it is on the same site, so from another address the Code tab says so and
    offers a new tab instead. If you sign in with Google there, set `APP_URL` to that address too.
 
+RaceWise and QS.terminal (Racing & Markets in the sidebar) work the same way at `racewise.example.com` and
+`qs.example.com`; point both names at Bot HQ too. On Zo, `racewise-web` serves RaceWise's built site on 127.0.0.1:3430
+and `qs-terminal` runs on 127.0.0.1:8010. QS.terminal asks for its own key (`QS_API_TOKEN`) before any order or change.
+Keep that key set: without it, anyone let into the page could trade.
+
 T3 pairs each browser once: Bot HQ issues a two-minute pairing token with T3's own CLI the first time a browser
 opens it. The pairs show in T3's connections list as "Bot HQ".

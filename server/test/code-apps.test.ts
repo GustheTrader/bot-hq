@@ -296,3 +296,17 @@ test('CODE_LOCAL opens tools at their localhost address, for the owner, only whi
     if (saved.h === undefined) delete process.env.HOST; else process.env.HOST = saved.h;
   }
 });
+
+test('RaceWise and QS.terminal are set up by default, each at its own host, for the owner only', async () => {
+  const before = process.env.CODE_APPS;
+  try {
+    delete process.env.CODE_APPS;
+    assert.equal(C.appForHost(null, 'racewise.code.test')?.target.port, '3430');
+    assert.equal(C.appForHost(null, 'qs.code.test')?.target.port, '8010');
+    process.env.CODE_APPS = `qs=http://127.0.0.1:${port}`;
+    assert.equal((await app.request('/api/code/apps/qs/enter', { method: 'POST', headers: { cookie: session['u-member'] } })).status, 403);
+    const count = seen.length;
+    assert.equal((await onHost('qs.code.test', '/api/order', { method: 'POST' })).status, 401);
+    assert.equal(seen.length, count, 'nothing reached the terminal without a pass');
+  } finally { process.env.CODE_APPS = before; }
+});

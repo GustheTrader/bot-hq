@@ -1,6 +1,6 @@
 # Lost Assets
 
-**Biz Apps → Lost Assets** shows the asset recovery dashboard from
+The page at `/lostassets/` on Bot HQ's address (it has no sidebar entry) shows the asset recovery dashboard from
 [GustheTrader/LostAssets](https://github.com/GustheTrader/LostAssets) with the California State Controller's property
 records. It runs as a service of its own on the same computer; Bot HQ serves it under `/lostassets/`.
 
