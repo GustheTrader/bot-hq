@@ -142,3 +142,30 @@ test('the answer section is what a bot remembers of a run', () => {
   assert.equal(loop.answerOf('# T\n\n## Answer\nIt works [E1].\n\n## Key findings\n- x'), 'It works [E1].');
   assert.equal(loop.answerOf('no sections here'), 'no sections here');
 });
+
+test('a failed run leaves no trial in flight for the next run to pay for twice', async () => {
+  // Every answer takes a moment, so when the run gives up several trials are still in a model call. Their rows land
+  // just after the run is marked failed — and a person resuming it straight away used to build its list of missing
+  // trials before they arrived, so the same trial was paid for twice.
+  const broken = ALL[0]!.query;
+  const seen = { policyOk: 0, healed: false };
+  rsi.setRsiModelForTests(async (messages: any[], o?: any) => {
+    o?.onUsage?.(5);
+    const sys = messages[0]!.content as string;
+    if (sys.includes('harness engineer')) return JSON.stringify({ systemPrompt: `${rsi.BASE_PROFILE.systemPrompt} ${GOOD}`, rationale: 'Certainty from the evidence.' });
+    if (messages[1]!.content.includes(broken) && !seen.healed) { await new Promise((r) => setTimeout(r, 5)); throw new Error('model down'); }
+    await new Promise((r) => setTimeout(r, 60));
+    const task = ALL.find((t) => messages[1]!.content.includes(t.query))!;
+    seen.policyOk++;
+    return JSON.stringify({ answer: `About it: ${task.expected.needle}`, evidenceIds: task.expected.sources, action: task.expected.action, certainty: task.expected.certainty });
+  });
+  const e = rsi.startExperiment('usr_o', null, { rounds: 1, trials: 2 });
+  assert.equal(await settle(e.id), 'failed');
+  seen.healed = true;
+  rsi.resumeExperiment('usr_o', e.id, 100_000);
+  assert.equal(await settle(e.id), 'done');
+  const d = rsi.experimentDetail('usr_o', e.id)!;
+  const expected = 2 * (2 * RSI_EVOLVE.length + RSI_HELDOUT.length);
+  assert.equal(d.trialsDone, expected);
+  assert.equal(seen.policyOk, expected, 'no saved trial was run twice');
+});
