@@ -104,6 +104,7 @@ test('Claude Code keeps settings-level Anthropic credentials across an Ollama sw
   ensureOllamaHarness('claude-code', { CLAUDE_CONFIG_DIR: dir }, null, true);
   const on = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
   assert.equal(on.env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(on.env.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.equal(on.model, 'deepseek-v4.1-flash:1214');
   ensureOllamaHarness('claude-code', { CLAUDE_CONFIG_DIR: dir }, 'sonnet', false);
   const off = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));

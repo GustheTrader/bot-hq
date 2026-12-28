@@ -9,7 +9,7 @@ import { toolkitInfo } from '../composio.js';
 import { screenForWork, touchScreen } from '../computer.js';
 import { engineFor } from '../engine.js';
 import { instructionsFor } from './prompt.js';
-import { harnessTurn, isHarnessId } from '../harness.js';
+import { harnessForTurn, harnessTurn } from '../harness.js';
 import { hermesTurnFields } from '../ollama-models.js';
 import { ownsComputer } from '../computer-owner.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
@@ -511,7 +511,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
   const userId: string = bot.user_id;
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
-  const harnessId = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+  const { harness: harnessId, refusal: harnessRefusal } = harnessForTurn(userId, bot.harness);
   const conversation = `hq-${botId}-g${bot.generation}`;
   const startedMs = Date.now();
   const turnSpan = startSpan(`invoke_agent ${bot.name}`, {
@@ -606,6 +606,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     // The screen first: the engine's browser and computer tools point at it.
     if (!testFlag('GROK_TEST_NO_SCREEN')) await screenForWork(userId, botId).catch((e) => console.warn(`[computer] screen not ready for ${botId}: ${e?.message ?? e}`));
     const harness = harnessId;
+    if (harnessRefusal) appendRow(botId, 'notice', { type: 'notice', tone: 'info', text: `This turn runs on Hermes. ${harnessRefusal}` });
     if (ctrl.signal.aborted) throw new Error('interrupted');
 
     let input = triggerText(trigger);

@@ -82,6 +82,17 @@ export function harnessRefusalFor(userId: string, next: HarnessId): string | nul
   return `${name} needs a model plan of your own: this computer owner’s stays theirs. ${need} under Settings → Subscriptions to use it.`;
 }
 
+/**
+ * The harness a turn may start. A stored ACP choice this account cannot run falls back to Hermes,
+ * including a bot saved on that harness before the account lost the plan, or before shared mode
+ * began keeping outside accounts on Hermes.
+ */
+export function harnessForTurn(userId: string, stored: unknown): { harness: HarnessId; refusal: string | null } {
+  const harness = isHarnessId(stored) ? stored : 'hermes';
+  const refusal = harness === 'hermes' ? null : harnessRefusalFor(userId, harness);
+  return refusal ? { harness: 'hermes', refusal } : { harness, refusal: null };
+}
+
 /** The account a bot belongs to, when that account does not own the computer. */
 function outsideOwner(botId: string): string | null {
   const owner = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as { user_id?: string } | undefined)?.user_id;
@@ -777,6 +788,9 @@ export async function* harnessTurn(opts: {
 }): AsyncGenerator<HarnessEvent> {
   const def = HARNESSES.find((h) => h.id === opts.harness);
   if (!def?.command) throw new Error(`${opts.harness} is not an ACP harness`);
+  const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(opts.botId) as { user_id?: string } | undefined)?.user_id;
+  const refused = userId ? harnessRefusalFor(userId, opts.harness) : null;
+  if (refused) throw new Error(refused);
   if (!harnessInstalled(def)) throw new Error(`${def.name} is not installed on the computer`);
   const apart = opts.check || !!opts.isolate;
   const key = opts.check ? checkKey(opts.botId) : opts.isolate ? `${opts.botId}~${opts.isolate}` : opts.botId;

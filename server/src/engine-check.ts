@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { engineFor } from './engine.js';
-import { HARNESSES, harnessTurn, isHarnessId } from './harness.js';
+import { HARNESSES, harnessForTurn, harnessTurn } from './harness.js';
 import { defaultHarnessModelFor, hermesTurnFields, isOllamaModel } from './ollama-models.js';
 import { ownsComputer } from './computer-owner.js';
 import { hasKey } from './account-keys.js';
@@ -47,7 +47,7 @@ async function runCheck(botId: string): Promise<CheckResult> {
   const t0 = Date.now();
   const done = (r: Omit<CheckResult, 'ms'>): CheckResult => ({ ...r, ms: Date.now() - t0 });
   if (!bot) return done({ ok: false, status: 404, via: '', error: 'This Bot no longer exists.' });
-  const harness = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+  const { harness } = harnessForTurn(bot.user_id, bot.harness);
   const owner = ownsComputer(bot.user_id);
   const hermes = hermesTurnFields(bot.provider, bot.model, owner);
   const canOllama = hasKey(bot.user_id, 'ollama-cloud');
