@@ -66,15 +66,16 @@ export function harnessSwitchRefusal(current: string, next: HarnessId): string |
 export function harnessRefusalFor(userId: string, next: HarnessId): string | null {
   if (next === 'hermes' || ownsComputer(userId)) return null;
   const name = HARNESSES.find((h) => h.id === next)!.name;
-  // Per-bot homes keep the owner's sign-ins out; in shared mode (BH_BOT_HOME=shared) every harness reads them.
+  // Per-bot homes keep the owner's sign-ins out. Shared mode still isolates those homes now, but
+  // outside accounts stay on Hermes there because that mode historically exposed the owner's plans.
   if (BOT_HOME_MODE === 'shared') return `${name} would run on this computer owner’s subscription, so Bots in this workspace run on Hermes with the free open-weight model.`;
   if (next === 'opencode') return null; // its free models, or the account's own keys
   if (next === 'claude-code' && signedIn(userId, 'claude')) return null;
   if (next === 'codex' && signedIn(userId, 'codex')) return null;
   if (next === 'gemini' && signedIn(userId, 'gemini')) return null;
   if ((HARNESS_PROVIDERS[next] ?? []).some((id) => hasKey(userId, id))) return null;
-  const need = next === 'claude-code' ? 'Sign in to your own Claude, or add an Anthropic API key,'
-    : next === 'codex' ? 'Sign in to your own ChatGPT, or add an OpenAI API key,'
+  const need = next === 'claude-code' ? 'Sign in to your own Claude, add an Anthropic API key, or add an Ollama Cloud API key,'
+    : next === 'codex' ? 'Sign in to your own ChatGPT, add an OpenAI API key, or add an Ollama Cloud API key,'
     : next === 'deepseek' ? 'Add a DeepSeek, OpenRouter or Ollama Cloud API key'
     : next === 'gemini' ? 'Sign in with Google, or add a Gemini API key,'
     : 'Add an API key (Anthropic, OpenAI, Gemini, xAI, OpenRouter, DeepSeek or Ollama Cloud)';
@@ -230,7 +231,8 @@ async function permission(a: Agent, m: any) {
  * Per-bot home and tool config dirs. Default `isolated`: every bot gets its own HOME, CODEX_HOME,
  * CLAUDE_CONFIG_DIR and PI_CODING_AGENT_DIR under BH_HOME_ROOT, and the shared config dirs are
  * symlinked in rather than copied, so a sign-in done once keeps working (and rotating it updates
- * every bot). `shared` keeps the old behaviour: one set of dirs for the whole server.
+ * every bot). `shared` still isolates each bot’s writable config, so an Ollama default cannot
+ * rewrite the owner’s live files; outside accounts stay on Hermes in that mode.
  */
 const BOT_HOME_MODE = (process.env.BH_BOT_HOME ?? 'isolated').toLowerCase();
 const HOME_ROOT = process.env.BH_HOME_ROOT ?? `${LIB_ROOT}/.homes`;
@@ -278,7 +280,9 @@ const SHAREABLE = /\/(skills|plugins)$/;
  * symlinked from the shared dirs, so one sign-in still serves every bot.
  */
 export function botEnvDirs(botId: string, account?: string | null): Record<string, string> {
-  if (BOT_HOME_MODE === 'shared') return {};
+  // Shared mode used to return the owner's live dirs. Ollama defaults are written into those
+  // files, so every bot — including a model-list process — still gets its own home and a copy
+  // of any linked shared config (materialize in harness-ollama.ts).
   const root = `${HOME_ROOT}/${botId}`;
   const home = `${root}/home`;
   const dirs: Record<string, string> = {
@@ -352,10 +356,20 @@ function ollamaKeyFor(account: string | null): string {
   return computerOllamaKey();
 }
 
+/** A saved Ollama model cannot run after its key is gone: fall back to the harness default. */
+function usableHarnessModel(botId: string, model: string | null | undefined, account?: string | null): string | null {
+  const saved = model ?? null;
+  if (saved && isOllamaModel(saved) && !ollamaKeyFor(accountOf(botId, account))) {
+    try { db.prepare('UPDATE bots SET harness_model=NULL WHERE id=? AND harness_model=?').run(botId, saved); } catch { /* a model-list home is not a bot */ }
+    return null;
+  }
+  return saved;
+}
+
 /** Keys, sign-ins, and whether this process was started for Ollama or a native model. */
 function processStamp(botId: string, harness: HarnessId, account?: string | null): string {
   const who = accountOf(botId, account);
-  const saved = (db.prepare('SELECT harness_model FROM bots WHERE id=?').get(botId) as { harness_model?: string | null } | undefined)?.harness_model ?? null;
+  const saved = usableHarnessModel(botId, (db.prepare('SELECT harness_model FROM bots WHERE id=?').get(botId) as { harness_model?: string | null } | undefined)?.harness_model ?? null, account);
   const useOllama = !!ollamaKeyFor(who) && wantsOllama(harness, saved);
   return `${stampFor(who)}:${useOllama ? 'ollama' : 'native'}:${saved ?? ''}`;
 }
@@ -372,7 +386,7 @@ function harnessEnv(screenId: string | null, harness: HarnessId, botId: string, 
   if (harness === 'pi') out.PI_ACP_PI_COMMAND = fileURLToPath(new URL('../scripts/pi-trusted', import.meta.url));
   const dirs = botEnvDirs(botId, account);
   const saved = (db.prepare('SELECT harness_model FROM bots WHERE id=?').get(botId) as { harness_model?: string | null } | undefined)?.harness_model ?? null;
-  const want = model !== undefined ? model : saved;
+  const want = usableHarnessModel(botId, model !== undefined ? model : saved, account);
   const ollamaKey = ollamaKeyFor(who);
   const useOllama = !!ollamaKey && wantsOllama(harness, want);
   // Register the mix whenever the harness can call Ollama. Point the default at it only when this
@@ -457,7 +471,7 @@ export const JAIL_REFUSED = (name: string) => `${name} cannot run in the sandbox
  */
 async function harnessJail(botId: string, cwd: string, screenId: string | null, who: string | null, account?: string | null): Promise<JailSpec | null> {
   if (!who || !accountSandboxed(who)) return null;
-  const root = BOT_HOME_MODE === 'shared' ? null : `${HOME_ROOT}/${botId}`;
+  const root = `${HOME_ROOT}/${botId}`;
   fs.mkdirSync(cwd, { recursive: true });
   if (root) fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const account0 = [...accountSignInDirs(who), accountGhDir(who)].filter((d) => fs.existsSync(d));
@@ -790,14 +804,16 @@ async function* runPrompt(a: Agent, def: HarnessDef, opts: {
     const ollamaDefault = ollamaKeyFor(accountOf(opts.botId)) ? defaultHarnessModel(def.id) : null;
     const defaultModel = (ollamaDefault && offeredModel(listed, ollamaDefault)) || listed?.option.currentValue || ollamaDefault;
     a.session = { id, conversation: opts.conversation, info: r, defaultModel, applied: { model: null, effort: null } };
-    a.session.applied = await setUpSession(a, id, r, { model: opts.model ?? defaultModel, effort: opts.effort });
+    const startModel = usableHarnessModel(opts.botId, opts.model) ?? defaultModel;
+    a.session.applied = await setUpSession(a, id, r, { model: startModel, effort: opts.effort });
     first = true;
   } else {
     // The bot's model or effort may have changed since the session started.
-    a.session.applied = await applySettings(a, a.session.id, a.session.info, { model: opts.model ?? a.session.defaultModel, effort: opts.effort }, a.session.applied);
+    const nextModel = usableHarnessModel(opts.botId, opts.model) ?? a.session.defaultModel;
+    a.session.applied = await applySettings(a, a.session.id, a.session.info, { model: nextModel, effort: opts.effort }, a.session.applied);
   }
   // A model the harness did not take must not pass for the one that was picked.
-  const wanted = opts.model ?? a.session.defaultModel;
+  const wanted = usableHarnessModel(opts.botId, opts.model) ?? a.session.defaultModel;
   if (wanted && a.session.applied.model !== wanted && !(isOllamaModel(wanted) && a.session.applied.model && bareOllamaModel(a.session.applied.model) === bareOllamaModel(wanted))) {
     throw new Error(`${def.name} does not offer the model “${wanted}”. Pick another model in the Engine panel.`);
   }

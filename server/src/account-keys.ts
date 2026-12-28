@@ -83,7 +83,7 @@ const USES: Record<AccountKeyProvider, string> = {
   xai: 'Grok models on Pi and OpenCode.',
   openrouter: 'Many labs through one key, on Pi, OpenCode and the DeepSeek Harness.',
   deepseek: 'DeepSeek models on the DeepSeek Harness, Pi and OpenCode.',
-  'ollama-cloud': 'Ollama Cloud models, including DeepSeek V4.1 Flash, on every harness that can call Ollama.',
+  'ollama-cloud': 'Ollama Cloud models, including DeepSeek V4.1 Flash, on Codex, Claude Code, Pi, OpenCode and the DeepSeek Harness. Hermes bots of this account stay on the free model.',
 };
 /** The same, where the DeepSeek Harness is turned off on this server. */
 const WITHOUT_DSH: Partial<Record<AccountKeyProvider, string>> = {

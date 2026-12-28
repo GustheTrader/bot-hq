@@ -194,8 +194,10 @@ configApi.patch('/bots/:id/harness', async (c) => {
   if (harness === 'hermes') {
     // Hermes uses provider/model. Restore the account default when those fields were cleared for an ACP harness.
     const owner = workspaceOwnsComputer(b.user_id);
+    // Restore the account default only when the Hermes provider was also cleared. A saved
+    // provider with no model keeps that provider's own default.
     const provider = b.provider ?? (owner ? OLLAMA_PROVIDER : env.freeProvider);
-    const hermesModel = b.model ?? (owner ? DEFAULT_OLLAMA_MODEL : env.freeModel);
+    const hermesModel = b.model ?? (b.provider ? null : owner ? DEFAULT_OLLAMA_MODEL : env.freeModel);
     db.prepare('UPDATE bots SET harness=?, harness_model=?, provider=?, model=?, updated_at=? WHERE id=?').run(harness, model, provider, hermesModel, now(), b.id);
   } else {
     // ACP harnesses do not use Hermes provider/model. Clear them so Gemini and the others are not shown as Ollama.

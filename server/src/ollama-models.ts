@@ -94,6 +94,8 @@ export function mergeOllamaModels(
   preferOllama = true,
 ): { models: { value: string; name: string }[]; current: string | null } {
   if (harness === 'gemini') return { models: listed, current };
+  // Without a key the Ollama mix cannot run, so it must not appear as a choice.
+  if (!preferOllama) return { models: listed, current };
   const seen = new Set(listed.map((m) => m.value));
   const extra = ollamaModelChoices(harness).filter((m) => !seen.has(m.value) && !listed.some((x) => bareOllamaModel(x.value) === bareOllamaModel(m.value)));
   const models = [...extra, ...listed];

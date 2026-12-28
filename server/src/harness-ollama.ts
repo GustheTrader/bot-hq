@@ -106,22 +106,33 @@ function writeOpenCode(file: string, useOllama: boolean, model: string) {
   writePrivate(file, `${JSON.stringify(cfg, null, 2)}\n`);
 }
 
+/** Root keys sit before the first `[table]`. A match inside a profile must not be rewritten. */
+function tomlRoot(text: string): { root: string; rest: string } {
+  const table = text.search(/^\[/m);
+  if (table < 0) return { root: text, rest: '' };
+  return { root: text.slice(0, table), rest: text.slice(table) };
+}
+
 function upsertTomlKey(text: string, key: string, value: string): string {
   const line = `${key} = "${value}"`;
+  const { root, rest } = tomlRoot(text);
   const re = new RegExp(`^${key}\\s*=\\s*.*$`, 'm');
-  if (re.test(text)) return text.replace(re, line);
-  // Root keys must sit before the first table.
-  const table = text.search(/^\[/m);
-  if (table < 0) return `${text.trimEnd()}${text.trim() ? '\n' : ''}${line}\n`;
-  return `${text.slice(0, table).trimEnd()}\n${line}\n\n${text.slice(table)}`;
+  const nextRoot = re.test(root)
+    ? root.replace(re, line)
+    : `${root.trimEnd()}${root.trim() ? '\n' : ''}${line}\n`;
+  if (!rest) return nextRoot.endsWith('\n') ? nextRoot : `${nextRoot}\n`;
+  return `${nextRoot.replace(/\n*$/, '\n')}\n${rest}`;
 }
 
 function dropTomlKey(text: string, key: string): string {
-  return text.replace(new RegExp(`^${key}\\s*=\\s*.*\\n?`, 'm'), '');
+  const { root, rest } = tomlRoot(text);
+  const nextRoot = root.replace(new RegExp(`^${key}\\s*=\\s*.*\\n?`, 'm'), '');
+  return rest ? `${nextRoot.replace(/\n*$/, '\n')}${rest}` : nextRoot;
 }
 
 function tomlValue(text: string, key: string): string | null {
-  const m = text.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm'));
+  const { root } = tomlRoot(text);
+  const m = root.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm'));
   return m ? m[1] : null;
 }
 
@@ -149,22 +160,43 @@ function writeCodex(file: string, useOllama: boolean, model: string) {
   writePrivate(file, text.endsWith('\n') ? text : `${text}\n`);
 }
 
+const NATIVE_CLAUDE = `${MARK}-native`;
+
 function writeClaude(dir: string, useOllama: boolean, model: string) {
   const file = path.join(dir, 'settings.json');
   materialize(file);
   const settings = readJson(file);
   const env = settings.env && typeof settings.env === 'object' ? { ...settings.env } : {};
   if (useOllama) {
+    // Keep any settings-level Anthropic credentials so a later native turn can restore them.
+    // The Ollama key itself stays in the process environment, never in this file.
+    if (settings[NATIVE_CLAUDE] === undefined) {
+      settings[NATIVE_CLAUDE] = {
+        ANTHROPIC_AUTH_TOKEN: typeof env.ANTHROPIC_AUTH_TOKEN === 'string' ? env.ANTHROPIC_AUTH_TOKEN : null,
+        ANTHROPIC_API_KEY: typeof env.ANTHROPIC_API_KEY === 'string' ? env.ANTHROPIC_API_KEY : null,
+        model: typeof settings.model === 'string' ? settings.model : null,
+      };
+    }
     env.ANTHROPIC_BASE_URL = OLLAMA_CLOUD_ORIGIN;
     env.ANTHROPIC_MODEL = bareOllamaModel(model);
-    // The key itself is passed in the process environment, never written here.
     delete env.ANTHROPIC_AUTH_TOKEN;
     delete env.ANTHROPIC_API_KEY;
     settings.model = bareOllamaModel(model);
-  } else if (env.ANTHROPIC_BASE_URL === OLLAMA_CLOUD_ORIGIN) {
+  } else if (env.ANTHROPIC_BASE_URL === OLLAMA_CLOUD_ORIGIN || settings[NATIVE_CLAUDE]) {
+    const stash = settings[NATIVE_CLAUDE] && typeof settings[NATIVE_CLAUDE] === 'object' ? settings[NATIVE_CLAUDE] : null;
     delete env.ANTHROPIC_BASE_URL;
     delete env.ANTHROPIC_MODEL;
-    if (isOllamaModel(settings.model)) delete settings.model;
+    if (stash) {
+      if (typeof stash.ANTHROPIC_AUTH_TOKEN === 'string' && stash.ANTHROPIC_AUTH_TOKEN) env.ANTHROPIC_AUTH_TOKEN = stash.ANTHROPIC_AUTH_TOKEN;
+      else delete env.ANTHROPIC_AUTH_TOKEN;
+      if (typeof stash.ANTHROPIC_API_KEY === 'string' && stash.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = stash.ANTHROPIC_API_KEY;
+      else delete env.ANTHROPIC_API_KEY;
+      if (typeof stash.model === 'string' && stash.model) settings.model = stash.model;
+      else if (isOllamaModel(settings.model)) delete settings.model;
+      delete settings[NATIVE_CLAUDE];
+    } else if (isOllamaModel(settings.model)) {
+      delete settings.model;
+    }
   }
   settings.env = env;
   settings[MARK] = true;

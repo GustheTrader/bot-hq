@@ -54,8 +54,9 @@ test('the picker lists the Ollama mix in front of the harness list', () => {
   assert.equal(merged.current, 'opencode/big-pickle', 'a model the harness already named stays current');
   const empty = mergeOllamaModels('codex', [{ value: 'gpt-6-astra', name: 'GPT' }], null);
   assert.equal(empty.current, 'deepseek-v4.1-flash:1214');
-  const kept = mergeOllamaModels('codex', [], null, false);
+  const kept = mergeOllamaModels('codex', [{ value: 'gpt-6-astra', name: 'GPT' }], null, false);
   assert.equal(kept.current, null);
+  assert.deepEqual(kept.models.map((m) => m.value), ['gpt-6-astra'], 'without a key the Ollama mix is not offered');
   assert.deepEqual(mergeOllamaModels('gemini', [{ value: 'gemini-3', name: 'Gemini' }], 'gemini-3').models.map((m) => m.value), ['gemini-3']);
   assert.deepEqual(mergeOllamaProviderModels(['qwen3']), ['deepseek-v4.1-flash:1214', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash:1017', 'deepseek-v4-pro:0813', 'qwen3']);
 });

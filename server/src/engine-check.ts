@@ -2,7 +2,7 @@ import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { engineFor } from './engine.js';
 import { HARNESSES, harnessTurn, isHarnessId } from './harness.js';
-import { defaultHarnessModelFor, hermesTurnFields } from './ollama-models.js';
+import { defaultHarnessModelFor, hermesTurnFields, isOllamaModel } from './ollama-models.js';
 import { ownsComputer } from './computer-owner.js';
 import { hasKey } from './account-keys.js';
 import { failureText, sseEvents, type StreamEvent } from './agent/loop.js';
@@ -50,10 +50,11 @@ async function runCheck(botId: string): Promise<CheckResult> {
   const harness = isHarnessId(bot.harness) ? bot.harness : 'hermes';
   const owner = ownsComputer(bot.user_id);
   const hermes = hermesTurnFields(bot.provider, bot.model, owner);
-  const canOllama = owner || hasKey(bot.user_id, 'ollama-cloud');
+  const canOllama = hasKey(bot.user_id, 'ollama-cloud');
+  const savedHarnessModel = bot.harness_model && !(isOllamaModel(bot.harness_model) && !canOllama) ? bot.harness_model : null;
   const via = harness === 'hermes'
     ? ['Hermes', hermes.provider || 'default provider', hermes.model].join(' · ')
-    : [HARNESSES.find((h) => h.id === harness)!.name, bot.harness_model || defaultHarnessModelFor(harness, canOllama) || 'default model'].join(' · ');
+    : [HARNESSES.find((h) => h.id === harness)!.name, savedHarnessModel || defaultHarnessModelFor(harness, canOllama) || 'default model'].join(' · ');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LIMIT_MS);
   let reply = '';

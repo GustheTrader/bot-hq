@@ -72,6 +72,13 @@ function readYaml(file: string): any {
   try { return YAML.parse(readOwnFile(file)) ?? {}; } catch { return {}; }
 }
 
+/** Hermes accepts `model` as an object or a scalar name. Spreading a scalar would copy character indexes. */
+function modelFields(model: unknown): Record<string, unknown> {
+  if (model && typeof model === 'object' && !Array.isArray(model)) return { ...(model as Record<string, unknown>) };
+  if (typeof model === 'string' && model.trim()) return { default: model.trim() };
+  return {};
+}
+
 function writePrivate(file: string, content: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeOwnFile(file, content, 0o600);
@@ -206,13 +213,13 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     else for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
     // New owner bots start on Ollama Cloud. The provider list from the primary agent stays, so another
     // model can still be picked in the Engine panel.
-    if (!outside) cfg.model = { ...(cfg.model ?? {}), default: DEFAULT_OLLAMA_MODEL, provider: OLLAMA_PROVIDER };
+    if (!outside) cfg.model = { ...modelFields(cfg.model), default: DEFAULT_OLLAMA_MODEL, provider: OLLAMA_PROVIDER };
     cfg.agent = { reasoning_effort: 'medium' };
   } else if (served) {
     // An outside bot made before the free model moved to Bot HQ moves to it too. Its older entries (copied from the
     // owner's settings) are dropped: their keys are out of its sandbox's reach, so they only showed as choices that fail.
     cfg.providers = { [HQ_FREE]: served };
-    cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
+    cfg.model = { ...modelFields(cfg.model), default: env.freeModel, provider: HQ_FREE };
   }
   // Grok Central stays on the account's own Grok sign-in.
   if (served && !b.central && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {

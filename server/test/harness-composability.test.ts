@@ -14,6 +14,15 @@ process.env.MAX_BOTS = '8';
 process.env.ALLOWED_EMAILS = '';
 process.env.HIDDEN_HARNESSES = '';
 process.env.PROVIDER_KEYS_FILE = path.join(tmp, 'provider-keys.json');
+process.env.DATA_DIR = tmp;
+process.env.ENGINES_DIR = path.join(tmp, 'engines');
+process.env.HERMES_HOME_PRIMARY = path.join(tmp, 'hermes');
+process.env.BH_HOME_ROOT = path.join(tmp, 'homes');
+process.env.LOCAL_SCREENS_DIR = path.join(tmp, 'screens');
+process.env.HERMES_BIN = path.join(tmp, 'no-hermes');
+process.env.HERMES_URL = 'http://127.0.0.1:9';
+fs.mkdirSync(process.env.HERMES_HOME_PRIMARY, { recursive: true });
+fs.mkdirSync(process.env.ENGINES_DIR, { recursive: true });
 
 const { db, now } = await import('../src/db.js');
 (await import('../src/agent/subagents.js')).initSubagents();
@@ -32,7 +41,7 @@ test('an owner bot starts on Ollama Cloud, and an outside bot stays on the free 
   const outBot = db.prepare('SELECT provider, model FROM bots WHERE user_id=? AND is_primary=1').get(outside.id) as { provider: string; model: string };
   assert.equal(ownerBot.provider, 'ollama-cloud');
   assert.equal(ownerBot.model, 'deepseek-v4.1-flash:1214');
-  assert.equal(outBot.provider, 'hq-free');
+  assert.deepEqual(outBot, { provider: 'hq-free', model: 'deepseek-v4.1-flash:1214' });
 });
 
 test('an outside subagent with no provider does not get the Ollama default', () => {

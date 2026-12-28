@@ -19,7 +19,7 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'hermes',
     name: 'Hermes',
-    signIn: 'For the computer owner, Ollama Cloud by default (API key). Other accounts stay on the free Hermes model. Any other provider can still be set in the Engine panel: a subscription (ChatGPT, Claude, Copilot) or an API key (OpenRouter, xAI, …).',
+    signIn: 'For the computer owner, Ollama Cloud by default (API key). Other accounts stay on the free Hermes model. The computer owner can still set another provider in the Engine panel: a subscription (ChatGPT, Claude, Copilot) or an API key (OpenRouter, xAI, …).',
     models: 'Ollama Cloud’s mix, including deepseek-v4.1-flash:1214 by default for the computer owner, plus every model the chosen provider offers. Other accounts use the free model.',
     keeps: 'Everything: the app’s tools, Hermes’ own tools (terminal, files, web, browser, computer use), memory, personas and messaging.',
     bestFor: 'The default for day-to-day Bots, and the only harness that switches providers per Bot. Use it when a Bot should remember, message or work the screen. Its setups were the fastest in the tests.',
@@ -46,7 +46,7 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
   {
     id: 'opencode',
     name: 'OpenCode',
-    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts keep OpenCode’s free models until they save their own Ollama Cloud key.',
+    signIn: 'For the computer owner, Ollama Cloud by default. Other accounts keep OpenCode’s free models, and can add their own Anthropic, OpenAI, Gemini, xAI, OpenRouter or DeepSeek key. An Ollama Cloud key adds the Ollama models.',
     models: 'Ollama Cloud models first (ollama-cloud/deepseek-v4.1-flash:1214 by default when a key is available), then OpenCode’s own list.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Trying a task at no cost, or a second opinion from a different model family. Both free models tested passed 5/5.',
@@ -77,7 +77,7 @@ export const HARNESS_GUIDE: HarnessGuide[] = [
     models: 'The Gemini models Gemini CLI offers. It speaks only the Gemini API, so Ollama Cloud models cannot run here.',
     keeps: 'The app’s tools. Not Hermes’ memory, personas or messaging.',
     bestFor: 'Gemini models on a Google sign-in or key.',
-    watch: 'For the computer owner, Ollama is the default on every other harness. Gemini CLI has no Ollama transport, so its own Gemini default stays. Other accounts keep the free Hermes model unless they bring their own keys.',
+    watch: 'For the computer owner, Ollama is the default on every other harness. Gemini CLI has no Ollama transport, so its own Gemini default stays. Other accounts keep the free Hermes model unless they sign in with Google or bring their own Gemini API key.',
   },
 ];
 

@@ -69,14 +69,48 @@ test('the process environment carries the key, and Claude Code gets the Anthropi
   const key = 'ollama-test-key-not-real';
   const on = ollamaHarnessEnv('claude-code', key, null);
   assert.equal(on.OLLAMA_API_KEY, key);
-  assert.equal(on.ANTHROPIC_BASE_URL, 'https://ollama.com');
+  assert.equal(on.ANTHROPIC_BASE_URL, OLLAMA_CLOUD_ORIGIN);
   assert.equal(on.ANTHROPIC_AUTH_TOKEN, key);
   assert.equal(on.ANTHROPIC_MODEL, 'deepseek-v4.1-flash:1214');
   const off = ollamaHarnessEnv('claude-code', key, 'sonnet');
   assert.deepEqual(off, {}, 'a native Claude turn does not receive the Ollama billing key');
   assert.equal(off.ANTHROPIC_BASE_URL, undefined);
   assert.deepEqual(ollamaHarnessEnv('gemini', key, null), {});
-  assert.deepEqual(ollamaHarnessEnv('codex', '', null), {});
+  assert.deepEqual(ollamaHarnessEnv('codex', key, 'gpt-5'), {}, 'a native Codex turn does not receive the Ollama billing key');
+});
+
+test('Codex root keys are updated without rewriting a profile table', () => {
+  const dir = path.join(tmp, 'codex-profile');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "gpt-5"\nmodel_provider = "openai"\n\n[profiles.fast]\nmodel = "o3"\nmodel_provider = "openai"\n');
+  ensureOllamaHarness('codex', { CODEX_HOME: dir }, null, true);
+  const on = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8');
+  assert.match(on, /^model = "deepseek-v4.1-flash:1214"$/m);
+  assert.match(on, /^model_provider = "ollama-cloud"$/m);
+  assert.match(on, /\[profiles\.fast\]\nmodel = "o3"\nmodel_provider = "openai"/);
+  ensureOllamaHarness('codex', { CODEX_HOME: dir }, 'gpt-5', false);
+  const off = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8');
+  assert.match(off, /\[profiles\.fast\]\nmodel = "o3"\nmodel_provider = "openai"/);
+  assert.doesNotMatch(off, /^model_provider = "ollama-cloud"$/m);
+});
+
+test('Claude Code keeps settings-level Anthropic credentials across an Ollama switch', () => {
+  const dir = path.join(tmp, 'claude-native');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+    model: 'sonnet',
+    env: { ANTHROPIC_API_KEY: 'native-settings-key', ANTHROPIC_AUTH_TOKEN: 'native-settings-token' },
+  }));
+  ensureOllamaHarness('claude-code', { CLAUDE_CONFIG_DIR: dir }, null, true);
+  const on = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+  assert.equal(on.env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(on.model, 'deepseek-v4.1-flash:1214');
+  ensureOllamaHarness('claude-code', { CLAUDE_CONFIG_DIR: dir }, 'sonnet', false);
+  const off = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+  assert.equal(off.env.ANTHROPIC_API_KEY, 'native-settings-key');
+  assert.equal(off.env.ANTHROPIC_AUTH_TOKEN, 'native-settings-token');
+  assert.equal(off.model, 'sonnet');
+  assert.equal(off.env.ANTHROPIC_BASE_URL, undefined);
 });
 
 test('DeepSeek Harness keeps custom cordis.patch.yml settings when Ollama is written', () => {

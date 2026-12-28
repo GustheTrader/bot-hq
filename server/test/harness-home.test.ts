@@ -37,8 +37,9 @@ test('each bot gets its own home and config dirs', () => {
     const dir = d.endsWith('.json') ? path.dirname(d) : d;
     assert.ok(fs.statSync(dir).isDirectory(), `${d} is not under a directory`);
   }
-  assert.ok(a.OPENCODE_CONFIG.endsWith(`${path.sep}opencode${path.sep}opencode.json`));
-  assert.ok(a.DSH_HOME.endsWith(`${path.sep}dsh`));
+  assert.equal(path.basename(path.dirname(a.OPENCODE_CONFIG)), 'opencode');
+  assert.equal(path.basename(a.OPENCODE_CONFIG), 'opencode.json');
+  assert.equal(path.basename(a.DSH_HOME), 'dsh');
 });
 
 test('credentials are symlinked in, not copied, and sessions stay private', () => {
@@ -55,9 +56,12 @@ test('credentials are symlinked in, not copied, and sessions stay private', () =
   assert.ok(!fs.existsSync(path.join(a.HOME, '.claude')));
 });
 
-test('BH_BOT_HOME=shared restores one shared config set', async () => {
+test('BH_BOT_HOME=shared still isolates each bot home before Ollama is written', async () => {
   process.env.BH_BOT_HOME = 'shared';
   const mod = await import(`../src/harness.js?shared=${Date.now()}`);
-  assert.deepEqual(mod.botEnvDirs('bot_c'), {});
+  const dirs = mod.botEnvDirs('bot_c');
+  assert.ok(dirs.HOME);
+  assert.notEqual(dirs.CODEX_HOME, process.env.CODEX_HOME);
+  assert.notEqual(dirs.CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR);
   delete process.env.BH_BOT_HOME;
 });

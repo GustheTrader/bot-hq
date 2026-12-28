@@ -52,12 +52,12 @@ function why(c: BenchResult) {
 export function WikiSection() {
   const table = rows();
   const [harness, setHarness] = useState<string>('all');
-  const [visible, setVisible] = useState<Set<string> | null>(null);
-  useEffect(() => { configApi.harnesses().then((r) => setVisible(new Set(r.harnesses.map((h) => h.id)))).catch(() => setVisible(null)); }, []);
+  const [visible, setVisible] = useState<Set<string>>(new Set());
+  useEffect(() => { configApi.harnesses().then((r) => setVisible(new Set(r.harnesses.map((h) => h.id)))).catch(() => setVisible(new Set())); }, []);
   const shown = harness === 'all' ? table : table.filter((r) => r.setup.harness === harness);
   const harnessesTested = [...new Set(table.map((r) => r.setup.harness))];
   const ran = new Date(data.ranAt);
-  const guide = visible ? HARNESS_GUIDE.filter((h) => visible.has(h.id)) : HARNESS_GUIDE;
+  const guide = HARNESS_GUIDE.filter((h) => visible.has(h.id));
 
   return (
     <>
