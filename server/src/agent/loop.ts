@@ -9,7 +9,7 @@ import { toolkitInfo } from '../composio.js';
 import { screenForWork, touchScreen } from '../computer.js';
 import { engineFor } from '../engine.js';
 import { instructionsFor } from './prompt.js';
-import { harnessForTurn, harnessTurn } from '../harness.js';
+import { harnessForTurn, harnessTurn, stopHarness } from '../harness.js';
 import { hermesTurnFields } from '../ollama-models.js';
 import { ownsComputer } from '../computer-owner.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
@@ -606,7 +606,13 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     // The screen first: the engine's browser and computer tools point at it.
     if (!testFlag('GROK_TEST_NO_SCREEN')) await screenForWork(userId, botId).catch((e) => console.warn(`[computer] screen not ready for ${botId}: ${e?.message ?? e}`));
     const harness = harnessId;
-    if (harnessRefusal) appendRow(botId, 'notice', { type: 'notice', tone: 'info', text: `This turn runs on Hermes. ${harnessRefusal}` });
+    if (harnessRefusal) {
+      // The saved harness stays, but a process started for it must not keep the old credentials.
+      stopHarness(botId);
+      const text = `This turn runs on Hermes. ${harnessRefusal}`;
+      const seen = db.prepare("SELECT 1 FROM rows WHERE bot_id=? AND generation=? AND kind='notice' AND json_extract(body,'$.text')=? LIMIT 1").get(botId, bot.generation, text);
+      if (!seen) appendRow(botId, 'notice', { type: 'notice', tone: 'info', text });
+    }
     if (ctrl.signal.aborted) throw new Error('interrupted');
 
     let input = triggerText(trigger);
