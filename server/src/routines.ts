@@ -16,11 +16,19 @@ export function initRoutines(enqueue: (botId: string, t: any) => void) {
   // Paused itself, yet switched on: resumed by a server from before failures were counted. Resuming starts it afresh.
   db.prepare('UPDATE routines SET failure_count=0 WHERE enabled=1 AND failing_since IS NULL AND failure_count>0').run();
   const all = db.prepare("SELECT * FROM routines WHERE enabled=1 AND schedule NOT LIKE 'event:%'").all() as any[];
-  for (const r of all) scheduleRoutine({ id: r.id, botId: r.bot_id, name: r.name, prompt: r.prompt, schedule: r.schedule, timezone: r.timezone } as Routine);
+  for (const r of all) startTimer({ id: r.id, botId: r.bot_id, name: r.name, prompt: r.prompt, schedule: r.schedule, timezone: r.timezone } as Routine);
   console.log(`[routines] scheduled ${jobs.size}`);
 }
 
-export function scheduleRoutine(r: Pick<Routine, 'id' | 'botId' | 'name' | 'prompt' | 'schedule' | 'timezone'>) {
+type Schedulable = Pick<Routine, 'id' | 'botId' | 'name' | 'prompt' | 'schedule' | 'timezone'>;
+
+/** A routine was created, resumed or edited: its times count from now on. */
+export function scheduleRoutine(r: Schedulable) {
+  db.prepare('UPDATE routines SET due_since=? WHERE id=?').run(now(), r.id);
+  startTimer(r);
+}
+
+function startTimer(r: Schedulable) {
   if (isEventSchedule(r.schedule)) { void setEventRoutineEnabled(r.id, true); return; }
   unscheduleRoutine(r.id);
   try {

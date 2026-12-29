@@ -10,10 +10,10 @@ import { useStore } from '../store';
 
 type View = ReturnType<typeof useConfigUI.getState>['view'];
 const VIEWS: readonly View[] = ['grok', 'hermespi', 'chat', 'tasks', 'teams', 'code', 'revopt', 'macro', 'buildflow', 'racewise', 'qs', 'trading', 'hq', 'research'];
-const TABS: readonly WorkTab[] = ['launch', 'attention', 'all', 'org', 'performance', 'pillars', 'projects', 'worktrees', 'github', 'artifacts', 'chat'];
+const TABS: readonly WorkTab[] = ['launch', 'attention', 'all', 'routines', 'org', 'performance', 'pillars', 'projects', 'worktrees', 'github', 'artifacts', 'chat'];
 
 const VIEW_NAMES: Partial<Record<View, string>> = { grok: 'Bot Central', hermespi: 'Hermes + Pi', hq: 'HQ activity', code: 'Code', tasks: 'Work', teams: 'Teams', buildflow: 'Build-flow', racewise: 'RaceWise', qs: 'QS.terminal', macro: 'Macro/CRM/Call', revopt: 'RevOpt Admin', trading: 'Order Ticket' };
-const TAB_NAMES: Partial<Record<WorkTab, string>> = { attention: 'Needs attention', all: 'All work', org: 'Org chart', performance: 'Performance', pillars: 'Four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts' };
+const TAB_NAMES: Partial<Record<WorkTab, string>> = { attention: 'Needs attention', all: 'All work', routines: 'Routine health', org: 'Org chart', performance: 'Performance', pillars: 'Four pillars', projects: 'Projects', worktrees: 'Worktrees', github: 'GitHub', artifacts: 'Artifacts' };
 
 interface Target { view: View; tab?: WorkTab; bot?: string }
 
