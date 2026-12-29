@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useLayoutEffect, useRef, type ComponentType, type ReactNode } from 'react';
 
 const loads: (() => Promise<unknown>)[] = [];
 
@@ -26,7 +26,24 @@ export function preloadPages(): () => void {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
-const Over = ({ children }: { children: ReactNode }) => <div className="modal-root"><div className="modal-scrim" /><div className="modal page-wait" role="dialog" aria-modal="true" aria-label="Opening settings">{children}</div></div>;
+/**
+ * Over the page and modal: it takes the focus and keeps it (it holds one button at most, so Tab has nowhere to go), and
+ * gives it back before the dialog it waited for opens, which remembers in turn where the focus was.
+ */
+function Over({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    (box.current?.querySelector('button') ?? box.current)?.focus();
+    return () => before?.focus?.();
+  }, []);
+  return (
+    <div className="modal-root" onKeyDown={(e) => { if (e.key === 'Tab') e.preventDefault(); }}>
+      <div className="modal-scrim" onMouseDown={(e) => e.preventDefault()} />
+      <div ref={box} tabIndex={-1} className="modal page-wait" role="dialog" aria-modal="true" aria-label="Opening settings">{children}</div>
+    </div>
+  );
+}
 
 const loadFailed = (e: unknown) => /dynamically imported module|importing a module script|preload CSS/i.test(e instanceof Error ? e.message : '');
 
@@ -40,7 +57,7 @@ class PageBoundary extends Component<{ children: ReactNode; overlay: boolean }, 
     const failed = (
       <div className="cfg-empty" role="alert">
         This page could not be loaded. Bot HQ may have been updated since you opened it.{' '}
-        <button type="button" className="btn btn--secondary btn--sm" autoFocus={this.props.overlay} onClick={() => window.location.reload()}>Reload</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => window.location.reload()}>Reload</button>
       </div>
     );
     return this.props.overlay ? <Over>{failed}</Over> : failed;
