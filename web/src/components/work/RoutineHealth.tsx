@@ -4,22 +4,10 @@ import { configApi } from '../../lib/configApi';
 import { useStore } from '../../store';
 import { useVersion } from '../../configStore';
 import { relativeShort } from '../../lib/time';
+import { causeOf, routineHealth, type Cause } from '../../lib/routineHealth';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { openBotChat } from '../gnoesis/openBot';
 import { Glyph } from '../config/glyphs';
-
-/**
- * Why a routine failed, folded into the bucket that decides what a person does about it.
- * An auth or subscription failure is one fix; a logic failure is a different job entirely.
- */
-type Cause = 'auth' | 'timeout' | 'logic';
-
-function causeOf(error: string | null): Cause {
-  const e = (error ?? '').toLowerCase();
-  if (/401|403|unauthori[sz]ed|authenticat|forbidden|subscription|api key|credential|token expired|sign in|login/.test(e)) return 'auth';
-  if (/timeout|terminated|killed|unknown_execution|deadline|etimedout|econnreset/.test(e)) return 'timeout';
-  return 'logic';
-}
 
 const CAUSE_LABEL: Record<Cause, string> = {
   auth: 'Auth',
@@ -94,24 +82,7 @@ export function RoutineHealth() {
 
   const act = (p: Promise<unknown>, done: string) => p.then(() => { say(done); load(); }).catch((e) => say((e as Error).message || 'That did not work'));
 
-  const stats = useMemo(() => {
-    const all = routines ?? [];
-    const running = all.filter((r) => r.enabled);
-    const failed = all.filter((r) => r.lastStatus === 'failed');
-    const clean = running.filter((r) => r.lastStatus === 'ok');
-    const successRate = running.length ? clean.length / running.length : 1;
-    const groups = new Map<Cause, Routine[]>();
-    for (const r of failed) {
-      const c = causeOf(r.lastError);
-      groups.set(c, [...(groups.get(c) ?? []), r]);
-    }
-    const order: Cause[] = ['auth', 'timeout', 'logic'];
-    return {
-      all, running, failed, successRate,
-      groups: order.filter((c) => groups.has(c)).map((c) => [c, groups.get(c)!] as [Cause, Routine[]]),
-      maxRunStreak: Math.max(0, ...all.map((r) => r.failureCount)),
-    };
-  }, [routines]);
+  const stats = useMemo(() => routineHealth(routines ?? []), [routines]);
 
   if (routines === null) return <div className="cfg-empty">Loading…</div>;
 
@@ -122,8 +93,8 @@ export function RoutineHealth() {
       <div className="rhop-stats">
         <Stat label="Routines" value={String(stats.all.length)} sub={`${stats.running.length} on · ${stats.all.length - stats.running.length} off`} />
         <Stat label="Last run ok" value={`${Math.round(stats.successRate * 100)}%`} sub={`${stats.running.filter((r) => r.lastStatus === 'ok').length} of ${stats.running.length} running`} tone={stats.successRate < 1 ? 'warn' : 'ok'} />
-        <Stat label="Failing" value={String(stats.failed.length)} sub={stats.failed.length ? `${stats.groups.length} distinct cause${stats.groups.length === 1 ? '' : 's'}` : 'nothing broken'} tone={stats.failed.length ? 'fail' : 'ok'} />
-        <Stat label="Worst streak" value={stats.maxRunStreak ? `${stats.maxRunStreak}×` : '—'} sub={stats.maxRunStreak ? 'consecutive failures' : 'no failure streak'} tone={stats.maxRunStreak ? 'fail' : 'ok'} />
+        <Stat label="Failing" value={String(stats.failing.length)} sub={stats.failing.length ? `${stats.groups.length} distinct cause${stats.groups.length === 1 ? '' : 's'}` : 'nothing broken'} tone={stats.failing.length ? 'fail' : 'ok'} />
+        <Stat label="Worst streak" value={stats.worstStreak ? `${stats.worstStreak}×` : '—'} sub={stats.worstStreak ? 'consecutive failures' : 'no failure streak'} tone={stats.worstStreak ? 'fail' : 'ok'} />
       </div>
 
       {stats.all.length === 0 ? (
@@ -153,11 +124,11 @@ export function RoutineHealth() {
           ))}
 
           <section className="attn-section">
-            <div className="section-label">Healthy · {stats.running.filter((r) => r.lastStatus !== 'failed').length}</div>
+            <div className="section-label">Healthy · {stats.healthy.length}</div>
             <div className="attn-list">
-              {stats.running.filter((r) => r.lastStatus !== 'failed').length === 0
+              {stats.healthy.length === 0
                 ? <div className="attn-row"><span className="attn-row__meta">Nothing in this bucket.</span></div>
-                : stats.running.filter((r) => r.lastStatus !== 'failed').map((r) => (
+                : stats.healthy.map((r) => (
                   <Row key={r.id} r={r} bot={byId.get(r.botId)}
                     onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
                     onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), r.enabled ? 'Paused' : 'Resumed')} />
@@ -165,11 +136,11 @@ export function RoutineHealth() {
             </div>
           </section>
 
-          {stats.all.length - stats.running.length > 0 && (
+          {stats.paused.length > 0 && (
             <section className="attn-section">
-              <div className="section-label">Paused · {stats.all.length - stats.running.length}</div>
+              <div className="section-label">Paused · {stats.paused.length}</div>
               <div className="attn-list">
-                {stats.all.filter((r) => !r.enabled).map((r) => (
+                {stats.paused.map((r) => (
                   <Row key={r.id} r={r} bot={byId.get(r.botId)}
                     onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
                     onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), 'Resumed')} />
