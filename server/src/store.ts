@@ -294,6 +294,19 @@ export const MAX_ROUTINE_FAILURES = 5;
 /** So a short outage, or a burst of events during one, does not switch off a routine that runs often. */
 export const ROUTINE_FAILING_MS = 6 * 3600_000;
 
+/** How late a run may start before it counts as missed. */
+const LATE_MS = 2 * 60_000;
+/** The first time a routine was due since its latest run (or since it was switched on) without starting. */
+export function overdueSince(r: any, at = Date.now()): number | null {
+  if (!r.enabled || r.schedule.startsWith('event:')) return null;
+  // A timer can fire a moment early; without the second, that same time would look due again.
+  const from = Math.max((r.last_run_at ?? 0) + 1000, r.due_since ?? r.created_at);
+  try {
+    const due = new Cron(r.schedule, { timezone: r.timezone, paused: true }).nextRun(new Date(from))?.getTime() ?? null;
+    return due != null && due + LATE_MS < at ? due : null;
+  } catch { return null; /* invalid cron */ }
+}
+
 export function toRoutine(r: any): Routine {
   let nextRunAt: number | null = null;
   try {
@@ -304,6 +317,7 @@ export function toRoutine(r: any): Routine {
     enabled: !!r.enabled, nextRunAt, lastRunAt: r.last_run_at, description: r.schedule.startsWith('event:') ? describeEventSlug(r.schedule) : describeCron(r.schedule),
     action: r.action === 'github-backup' ? 'github-backup' : null,
     backup: r.action === 'github-backup' ? backupParts(r.prompt) : null,
+    overdueSince: overdueSince(r),
     lastStatus: r.last_status ?? null, lastError: r.last_error ?? null, failureCount: r.failure_count,
     pausedByFailures: !r.enabled && r.failure_count >= MAX_ROUTINE_FAILURES && r.failing_since == null,
   };
