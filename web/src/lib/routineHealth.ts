@@ -10,7 +10,7 @@ const CAUSES: Cause[] = ['auth', 'timeout', 'logic'];
 export function causeOf(error: string | null): Cause {
   const e = (error ?? '').toLowerCase();
   if (/401|403|unauthori[sz]ed|authenticat|forbidden|subscription|api key|credential|token expired|sign in|login/.test(e)) return 'auth';
-  if (/timeout|terminated|killed|unknown_execution|deadline|etimedout|econnreset/.test(e)) return 'timeout';
+  if (/timeout|timed out|terminated|killed|unknown_execution|deadline|etimedout|econnreset/.test(e)) return 'timeout';
   return 'logic';
 }
 
