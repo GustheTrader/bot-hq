@@ -375,8 +375,8 @@ async function evaluate(expId: string, label: string, p: RsiProfile, tasks: { id
         if (e.used_tokens >= e.max_tokens) throw new RsiError(`Out of model budget (${e.used_tokens.toLocaleString('en-US')} tokens). Give it more to go on; finished trials are kept.`);
         let r: TrialResult | null = null;
         for (let attempt = 1; !r; attempt++) {
+          if (failure) throw failure; // another trial has given up for good: do not start another paid call
           try { r = await suite.run(p, task, addTokens(expId)); } catch (err) {
-            if (failure) throw failure; // another trial has given up for good: stop asking
             if (attempt >= 3) throw err;
             await new Promise((res) => setTimeout(res, retryMs * attempt));
           }
