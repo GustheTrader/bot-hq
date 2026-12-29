@@ -154,7 +154,9 @@ test('an outside accountâ€™s models come from its own engine, not the computerâ€
   assert.deepEqual(await grokModelIds(outside), ['grok-theirs']);
   assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: null })).status, 200);
   assert.equal(row(G.centralBotId(outside)!).model, 'grok-theirs', 'the default is one this plan lists');
-  assert.ok(asked.length === 1 && !asked[0].startsWith('http://127.0.0.1:9/'), asked.join());
+  // Bots of earlier tests may still be starting, and look at their own health meanwhile.
+  const models = asked.filter((u) => u.endsWith('/api/model/options'));
+  assert.deepEqual(models, ['http://127.0.0.1:9877/api/model/options']);
 });
 
 test('Bot Central can share a team chat with bots of any workspace', async () => {

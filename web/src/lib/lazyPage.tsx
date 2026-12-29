@@ -1,0 +1,41 @@
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+
+const loads: (() => Promise<unknown>)[] = [];
+
+/** A page or dialog in a file of its own, loaded when it is first shown (or by preloadPages, whichever comes first). */
+export function lazyPage<K extends string>(load: () => Promise<{ [P in K]: ComponentType }>, name: K, waiting: ReactNode = <div className="boot" />): ComponentType {
+  loads.push(load);
+  const Page = lazy(() => load().then((m) => ({ default: m[name] as ComponentType })));
+  return function LazyPage() {
+    return <PageBoundary><Suspense fallback={waiting}><Page /></Suspense></PageBoundary>;
+  };
+}
+
+/**
+ * Fetch the other pages once the first one is up, one at a time. They then open at once, and a tab left open over a
+ * deploy already has them: the old build's files are gone from the server by then.
+ */
+export function preloadPages(): () => void {
+  let stopped = false;
+  const run = async () => { for (const load of loads) { if (stopped) return; await load().catch(() => {}); } };
+  const timer = setTimeout(() => void run(), 3000);
+  return () => { stopped = true; clearTimeout(timer); };
+}
+
+const loadFailed = (e: unknown) => /dynamically imported module|importing a module script|preload CSS/i.test(e instanceof Error ? e.message : '');
+
+/** A page file that will not load (Bot HQ was updated, or the connection dropped) gets a way out. Other errors pass through. */
+class PageBoundary extends Component<{ children: ReactNode }, { error: unknown }> {
+  state = { error: null as unknown };
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    if (!loadFailed(this.state.error)) throw this.state.error;
+    return (
+      <div className="cfg-empty" role="alert">
+        This page could not be loaded. Bot HQ may have been updated since you opened it.{' '}
+        <button type="button" onClick={() => window.location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}

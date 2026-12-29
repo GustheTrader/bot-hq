@@ -3,6 +3,7 @@ import { decidedEnv, keysStamp, patchConfig, patchEnv, patchFile, savedEnv } fro
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import YAML from 'yaml';
 import { displayFor } from './box.js';
 import { cdpUrlFor, screenFor } from './computer.js';
@@ -814,12 +815,42 @@ export async function removeEngine(botId: string): Promise<void> {
   for (const f of [jailPidFile(botId), jailRanFile(botId)]) fs.rmSync(f, { force: true });
 }
 
-/** On server start: give older bots an engine, then bring the managed gateways up. */
-export function initEngines() {
+/** A regular file; not a link or pipe a sandboxed bot may have put in its home. */
+const isFile = (f: string) => { try { return fs.lstatSync(f).isFile(); } catch { return false; } };
+
+/**
+ * Work only the bot's own gateway starts: jobs on Hermes' schedule, or unfinished tasks on its board. A file that
+ * cannot be read counts as work: an engine started for nothing costs memory, one left off would miss a job.
+ */
+export function hasOwnWork(home: string): boolean {
+  try {
+    const cron = path.join(home, 'cron', 'jobs.json');
+    if (isFile(cron)) {
+      const v = JSON.parse(fs.readFileSync(cron, 'utf8'));
+      const jobs = Array.isArray(v) ? v : v?.jobs;
+      if (!Array.isArray(jobs) || jobs.length > 0) return true;
+    }
+    const board = path.join(home, 'kanban.db');
+    if (!isFile(board)) return false;
+    const k = new Database(board, { readonly: true, timeout: 500 });
+    try { return !!k.prepare("SELECT 1 FROM tasks WHERE status NOT IN ('done','archived') LIMIT 1").get(); } finally { k.close(); }
+  } catch { return true; }
+}
+
+/**
+ * On server start: give older bots an engine, then look after the gateways that are running already (startGateway
+ * adopts a good one and replaces one that is out of date or outside its sandbox) and start those with work of their
+ * own. The others start with their bot's first turn (engineFor): starting all of them at once after the computer
+ * restarts, idle bots included, held everything on it up for minutes.
+ */
+export async function initEngines(): Promise<void> {
   fs.mkdirSync(env.enginesDir, { recursive: true });
   const bots = db.prepare("SELECT id, is_primary FROM bots WHERE engine IS NULL AND COALESCE(kind,'agent') <> 'team' AND COALESCE(hidden,0)=0 ORDER BY is_primary DESC, created_at ASC").all() as any[];
   for (const b of bots) assignEngine(b.id);
-  for (const b of db.prepare("SELECT id FROM bots WHERE engine='managed'").all() as any[]) provisionEngine(b.id);
+  const managed = db.prepare("SELECT id, engine_port FROM bots WHERE engine='managed'").all() as { id: string; engine_port: number | null }[];
+  await Promise.all(managed.map(async ({ id, engine_port }) => {
+    if (gatewayPid(id) || hasOwnWork(homeFor(id)) || (engine_port && (await healthy(managedUrl(id))))) provisionEngine(id);
+  }));
 }
 
 // ---------- what the settings panel shows ----------
@@ -860,6 +891,8 @@ export async function grokModelIds(userId: string): Promise<string[]> {
   else {
     const id = (db.prepare("SELECT id FROM bots WHERE user_id=? AND engine='managed' AND engine_port IS NOT NULL ORDER BY central DESC, is_primary DESC, created_at LIMIT 1").get(userId) as any)?.id;
     if (id) data = await modelOptions(id, { url: managedUrl(id), key: managedKey(id) });
+    // Its engine may not have been needed yet: start it, and the list is there the next time it is asked for.
+    if (id && !data) provisionEngine(id);
   }
   const p = (Array.isArray(data?.providers) ? data.providers : []).find((x: any) => x?.slug === 'xai-oauth');
   const all = [...(Array.isArray(p?.featured_models) ? p.featured_models : []), ...(Array.isArray(p?.models) ? p.models : [])];

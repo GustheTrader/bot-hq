@@ -2,10 +2,7 @@ import { useEffect } from 'react';
 import { startEvents } from './lib/events';
 import { useStore } from './store';
 import { CodeView } from './components/CodeView';
-import { MacroView } from './components/MacroView';
-import { BuildflowView, HomeServiceView, LostAssetsView } from './components/BuildflowView';
 import { HqView, useActiveBotCount } from './components/HqView';
-import { ResearchView } from './components/ResearchView';
 import { GrokCentralView } from './components/GrokCentralView';
 import { HermesPiView } from './components/HermesPiView';
 import { ChatView } from './components/ChatView';
@@ -19,12 +16,20 @@ import { CreateGroupModal } from './components/modals/CreateGroupModal';
 import { SearchModal } from './components/modals/SearchModal';
 import { SpacesModal } from './components/modals/SpacesModal';
 import { ConfigLayer } from './components/config/ConfigLayer';
-import { GnoesisWork } from './components/gnoesis/GnoesisWork';
-import { TeamsView } from './components/TeamsView';
-import { RevOptView } from './components/RevOptView';
-import { TradingView } from './components/TradingView';
 import { useConfigUI } from './configStore';
+import { lazyPage, preloadPages } from './lib/lazyPage';
 import { applyPopoutTarget, currentTarget, isPopout, popOut, targetName } from './lib/popout';
+
+// Bot Central and chats are what the app opens on, so they stay in the main file.
+const GnoesisWork = lazyPage(() => import('./components/gnoesis/GnoesisWork'), 'GnoesisWork');
+const MacroView = lazyPage(() => import('./components/MacroView'), 'MacroView');
+const ResearchView = lazyPage(() => import('./components/ResearchView'), 'ResearchView');
+const TeamsView = lazyPage(() => import('./components/TeamsView'), 'TeamsView');
+const RevOptView = lazyPage(() => import('./components/RevOptView'), 'RevOptView');
+const TradingView = lazyPage(() => import('./components/TradingView'), 'TradingView');
+const BuildflowView = lazyPage(() => import('./components/BuildflowView'), 'BuildflowView');
+const HomeServiceView = lazyPage(() => import('./components/BuildflowView'), 'HomeServiceView');
+const LostAssetsView = lazyPage(() => import('./components/BuildflowView'), 'LostAssetsView');
 
 function Shell() {
   const detailsOpen = useStore((s) => s.detailsOpen);
@@ -53,6 +58,7 @@ function Shell() {
     st.loadBots().catch(console.error);
     st.loadComputer().catch(console.error);
     const stop = startEvents();
+    const stopPreload = preloadPages();
     // OAuth popups post back here; refresh connection-dependent views and the open transcript.
     const onMsg = (e: MessageEvent) => {
       if ((e.data as { type?: string })?.type !== 'grokbot-connected') return;
@@ -61,7 +67,7 @@ function Shell() {
       if (s.selectedBotId) s.loadRows(s.selectedBotId).catch(() => {});
     };
     window.addEventListener('message', onMsg);
-    return () => { stop(); window.removeEventListener('message', onMsg); };
+    return () => { stop(); stopPreload(); window.removeEventListener('message', onMsg); };
   }, []);
 
   // Global shortcuts: ⌘K search, ⌘B sidebar, ⇧⌘, details, ⌘N new bot.
