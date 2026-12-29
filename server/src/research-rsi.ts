@@ -358,27 +358,40 @@ async function evaluate(expId: string, label: string, p: RsiProfile, tasks: { id
   for (const task of tasks) for (let i = 0; i < k; i++) if (!have.get(expId, label, task.id, i)) todo.push({ task, trial: i });
   const save = db.prepare('INSERT OR IGNORE INTO rsi_trials(exp_id,label,task_id,trial,score,checks,output) VALUES (?,?,?,?,?,?,?)');
   let i = 0;
+  // Set by the first worker that gives up, so its siblings stop starting trials too. `evaluate` only rejects once
+  // every worker is done: a trial still in a model call would otherwise save its row after the run has been marked
+  // failed, and a person resuming it at that moment would build its list of missing trials before that row arrived
+  // and pay for the same trial twice.
+  let failure: unknown = null;
   const worker = async () => {
-    while (i < todo.length) {
-      const { task, trial } = todo[i++]!;
-      const e = getExp(expId)!;
-      if (e.status !== 'running') throw new Stop();
-      // A call still in flight when the last run stopped can save its trial a moment later, after this run built its
-      // todo list. Check once more here so that trial is not paid for twice.
-      if (have.get(expId, label, task.id, trial)) continue;
-      if (e.used_tokens >= e.max_tokens) throw new RsiError(`Out of model budget (${e.used_tokens.toLocaleString('en-US')} tokens). Give it more to go on; finished trials are kept.`);
-      let r: TrialResult | null = null;
-      for (let attempt = 1; !r; attempt++) {
-        try { r = await suite.run(p, task, addTokens(expId)); } catch (err) {
-          if (attempt >= 3) throw err;
-          await new Promise((res) => setTimeout(res, retryMs * attempt));
+    try {
+      while (i < todo.length && !failure) {
+        const { task, trial } = todo[i++]!;
+        const e = getExp(expId)!;
+        if (e.status !== 'running') throw new Stop();
+        // A call still in flight when the last run stopped can save its trial a moment later, after this run built its
+        // todo list. Check once more here so that trial is not paid for twice.
+        if (have.get(expId, label, task.id, trial)) continue;
+        if (e.used_tokens >= e.max_tokens) throw new RsiError(`Out of model budget (${e.used_tokens.toLocaleString('en-US')} tokens). Give it more to go on; finished trials are kept.`);
+        let r: TrialResult | null = null;
+        for (let attempt = 1; !r; attempt++) {
+          if (failure) throw failure; // another trial has given up for good: do not start another paid call
+          try { r = await suite.run(p, task, addTokens(expId)); } catch (err) {
+            if (attempt >= 3) throw err;
+            await new Promise((res) => setTimeout(res, retryMs * attempt));
+          }
         }
+        save.run(expId, label, task.id, trial, r.score, JSON.stringify(r.checks), JSON.stringify(r.output).slice(0, 4000));
+        touch(expId, {});
       }
-      save.run(expId, label, task.id, trial, r.score, JSON.stringify(r.checks), JSON.stringify(r.output).slice(0, 4000));
-      touch(expId, {});
+    } catch (err) {
+      failure ??= err;
+      throw err;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(RSI_LIMITS.parallel, todo.length) }, worker));
+  // Not Promise.all: it rejects on the first failure and leaves the other trials in flight.
+  await Promise.allSettled(Array.from({ length: Math.min(RSI_LIMITS.parallel, todo.length) }, worker));
+  if (failure) throw failure;
   return scores(expId, label, tasks, k);
 }
 let retryMs = 2000;
