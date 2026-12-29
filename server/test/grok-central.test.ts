@@ -159,6 +159,20 @@ test('an outside accountâ€™s models come from its own engine, not the computerâ€
   assert.deepEqual(models, ['http://127.0.0.1:9877/api/model/options']);
 });
 
+test('picking a model waits for an engine that was off, instead of refusing it', async (t) => {
+  const { forgetEngineOptions } = await import('../src/engine.js');
+  const id = G.centralBotId(outside)!;
+  forgetEngineOptions(id);
+  let looks = 0;
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    if (!String(url).endsWith('/api/model/options')) throw new Error('refused');
+    if (++looks === 1) throw new Error('refused');
+    return Response.json({ providers: [{ slug: 'xai-oauth', models: ['grok-later'] }] });
+  });
+  assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: 'grok-later' })).status, 200);
+  assert.equal(looks, 2);
+});
+
 test('Bot Central can share a team chat with bots of any workspace', async () => {
   const { outsiders, teamSpace } = await import('../src/agent/rooms.js');
   const lead = G.centralBotId(owner)!;

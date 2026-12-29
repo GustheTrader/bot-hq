@@ -2,12 +2,16 @@ import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'r
 
 const loads: (() => Promise<unknown>)[] = [];
 
-/** A page or dialog in a file of its own, loaded when it is first shown (or by preloadPages, whichever comes first). */
-export function lazyPage<K extends string>(load: () => Promise<{ [P in K]: ComponentType }>, name: K, waiting: ReactNode = <div className="boot" />): ComponentType {
+/**
+ * A page in a file of its own, loaded when it is first shown (or by preloadPages, whichever comes first). An `overlay`
+ * opens over the page, so what it shows until then does too.
+ */
+export function lazyPage<K extends string>(load: () => Promise<{ [P in K]: ComponentType }>, name: K, overlay = false): ComponentType {
   loads.push(load);
   const Page = lazy(() => load().then((m) => ({ default: m[name] as ComponentType })));
   return function LazyPage() {
-    return <PageBoundary><Suspense fallback={waiting}><Page /></Suspense></PageBoundary>;
+    const waiting = overlay ? <Over><div role="status">Loading…</div></Over> : <div className="boot" />;
+    return <PageBoundary overlay={overlay}><Suspense fallback={waiting}><Page /></Suspense></PageBoundary>;
   };
 }
 
@@ -22,20 +26,23 @@ export function preloadPages(): () => void {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
+const Over = ({ children }: { children: ReactNode }) => <div className="modal-root"><div className="modal-scrim" /><div className="modal page-wait">{children}</div></div>;
+
 const loadFailed = (e: unknown) => /dynamically imported module|importing a module script|preload CSS/i.test(e instanceof Error ? e.message : '');
 
 /** A page file that will not load (Bot HQ was updated, or the connection dropped) gets a way out. Other errors pass through. */
-class PageBoundary extends Component<{ children: ReactNode }, { error: unknown }> {
+class PageBoundary extends Component<{ children: ReactNode; overlay: boolean }, { error: unknown }> {
   state = { error: null as unknown };
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
     if (!this.state.error) return this.props.children;
     if (!loadFailed(this.state.error)) throw this.state.error;
-    return (
+    const failed = (
       <div className="cfg-empty" role="alert">
         This page could not be loaded. Bot HQ may have been updated since you opened it.{' '}
-        <button type="button" onClick={() => window.location.reload()}>Reload</button>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => window.location.reload()}>Reload</button>
       </div>
     );
+    return this.props.overlay ? <Over>{failed}</Over> : failed;
   }
 }

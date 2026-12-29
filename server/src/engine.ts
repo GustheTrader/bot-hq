@@ -828,7 +828,7 @@ export function hasOwnWork(home: string): boolean {
     if (isFile(cron)) {
       const v = JSON.parse(fs.readFileSync(cron, 'utf8'));
       const jobs = Array.isArray(v) ? v : v?.jobs;
-      if (!Array.isArray(jobs) || jobs.length > 0) return true;
+      if (!Array.isArray(jobs) || jobs.some((j) => j?.enabled !== false)) return true; // paused and finished ones are disabled
     }
     const board = path.join(home, 'kanban.db');
     if (!isFile(board)) return false;
@@ -884,15 +884,24 @@ export async function primaryProviderAuth(): Promise<Record<string, boolean> | n
 /**
  * The Grok models the account's Grok plan can run; empty when its agent does not answer. The computer's owner is signed in
  * through the primary agent, any other account through its own bots' engines, so one of those is asked.
+ * That engine may not have been needed yet: it is started, and `wait` holds the answer until it is up (for a minute at most).
  */
-export async function grokModelIds(userId: string): Promise<string[]> {
+export async function grokModelIds(userId: string, { wait = false } = {}): Promise<string[]> {
   let data: any | null = null;
   if (ownsComputer(userId)) data = await modelOptions(primaryBotId() ?? '__primary__', { url: env.hermesUrl, key: primaryKey() });
   else {
     const id = (db.prepare("SELECT id FROM bots WHERE user_id=? AND engine='managed' AND engine_port IS NOT NULL ORDER BY central DESC, is_primary DESC, created_at LIMIT 1").get(userId) as any)?.id;
-    if (id) data = await modelOptions(id, { url: managedUrl(id), key: managedKey(id) });
-    // Its engine may not have been needed yet: start it, and the list is there the next time it is asked for.
-    if (id && !data) provisionEngine(id);
+    const ask = () => modelOptions(id, { url: managedUrl(id), key: managedKey(id) });
+    if (id) data = await ask();
+    if (id && !data) {
+      const started = engineFor(id).catch(() => {});
+      if (wait) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([started, new Promise((r) => { timer = setTimeout(r, 60_000); })]);
+        clearTimeout(timer);
+        data = await ask();
+      }
+    }
   }
   const p = (Array.isArray(data?.providers) ? data.providers : []).find((x: any) => x?.slug === 'xai-oauth');
   const all = [...(Array.isArray(p?.featured_models) ? p.featured_models : []), ...(Array.isArray(p?.models) ? p.models : [])];

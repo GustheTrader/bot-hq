@@ -27,6 +27,13 @@ export function GrokCentralView() {
   // A bot's engine or name changed (here or in another tab). Only what the crew list shows, so a busy bot's messages don't reload it.
   const engines = useStore((s) => s.bots.map((b) => [b.id, b.name, b.label, b.harness, b.provider, b.model, b.harnessModel].join('|')).join('\n'));
   useEffect(() => { void load(); }, [load, roster, engines]);
+  // No Grok models yet means the engine that lists them is still starting: look again for a few minutes.
+  const looks = useRef(0);
+  useEffect(() => {
+    if (!state?.signedIn || !state.botId || state.models.length || looks.current >= 40) return;
+    const timer = setTimeout(() => { looks.current++; void load(); }, 5000);
+    return () => clearTimeout(timer);
+  }, [state, load]);
 
   if (!state) {
     return (
