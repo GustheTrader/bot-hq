@@ -8,6 +8,7 @@ import { useAttention, useTasks } from '../work/attention';
 import { LaunchPage } from '../work/LaunchPage';
 import { NeedsAttention } from '../work/NeedsAttention';
 import { ProjectsPanel } from '../work/ProjectsPanel';
+import { RoutineHealth } from '../work/RoutineHealth';
 import { Glyph } from './glyphs';
 import './ui';
 
@@ -82,6 +83,7 @@ export function TasksView() {
     ['launch', 'Launch'],
     ['attention', `Needs attention${attention.total ? ` ${attention.total}` : ''}`],
     ['all', 'All work'],
+    ['routines', 'Routines'],
     ['projects', 'Projects'],
   ];
 
@@ -97,7 +99,7 @@ export function TasksView() {
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner">
-          {tab === 'launch' ? <LaunchPage /> : tab === 'attention' ? <NeedsAttention /> : tab === 'projects' ? <ProjectsPanel /> : <AllWork />}
+          {tab === 'launch' ? <LaunchPage /> : tab === 'attention' ? <NeedsAttention /> : tab === 'routines' ? <RoutineHealth /> : tab === 'projects' ? <ProjectsPanel /> : <AllWork />}
         </div>
       </div>
     </main>
