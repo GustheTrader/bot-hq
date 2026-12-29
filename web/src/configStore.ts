@@ -42,7 +42,7 @@ interface ConfigUI {
   secretsDraft: string | null;
   /** The workspace Settings → Secrets opens on ('' = General), when it was opened from that workspace's boundaries. */
   secretsSpaceId: string;
-  view: 'grok' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'racewise' | 'qs' | 'trading' | 'hq' | 'research';
+  view: 'grok' | 'hermespi' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'racewise' | 'qs' | 'trading' | 'hq' | 'research';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
   launchFolder: string | null;
@@ -65,7 +65,7 @@ interface ConfigUI {
   /** Settings → Skills with this agent picked (the agent's own settings close). */
   openSkillsFor(botId: string): void;
   closeAppSettings(): void;
-  setView(v: 'grok' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'racewise' | 'qs' | 'trading' | 'hq' | 'research'): void;
+  setView(v: ConfigUI['view']): void;
   setWorkTab(t: WorkTab): void;
   /** Shows the selected bot's chat: inside GnoesisWork when it is open, else in Bot HQ. */
   openChat(): void;
@@ -104,7 +104,7 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   secretsDraft: null,
   secretsSpaceId: '',
   appSettings: null,
-  // Bot HQ opens on Grok Central: the Grok sign-in first, then the lead bot.
+  // Bot HQ opens on Bot Central: the Grok sign-in first, then the lead bot.
   view: 'grok',
   workTab: 'launch',
   launchFolder: null,
@@ -126,9 +126,11 @@ export const useConfigUI = create<ConfigUI>((set, get) => ({
   openBuildflow: (path = '/') => set({ view: 'buildflow', buildflowPath: path.startsWith('/') ? path : `/${path}` }),
   setWorkTab: (workTab) => set({ workTab }),
   openChat: () => {
-    // Grok Central's chat lives on its own page, with its run settings and crew.
+    // Bot Central's chat lives on its own page, with its run settings and crew; Hermes + Pi's with its jobs.
     const { bots, selectedBotId } = useStore.getState();
-    if (bots.find((b) => b.id === selectedBotId)?.central) set({ view: 'grok' });
+    const bot = bots.find((b) => b.id === selectedBotId);
+    if (bot?.central) set({ view: 'grok' });
+    else if (bot?.piDurable) set({ view: 'hermespi' });
     else if (get().view === 'tasks') set({ workTab: 'chat' });
     else set({ view: 'chat' });
   },

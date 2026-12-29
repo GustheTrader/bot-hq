@@ -1,4 +1,4 @@
-import { Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, Briefcase, ChartCandlestick, ChartLine, ChevronDown, ChevronRight, Cloud, CodeXml, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Trophy, Users } from 'lucide-react';
+import { Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChartCandlestick, ChartLine, ChevronDown, ChevronRight, Cloud, CodeXml, Infinity as InfinityIcon, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Trophy, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { Logo } from './Logo';
@@ -16,7 +16,9 @@ import { popOut } from '../lib/popout';
 import { PopOutIcon } from './PopOutIcon';
 import { useActiveBotCount } from './HqView';
 import { researchAllowed } from '../lib/researchApi';
+import { DUET_URL, popOutDuet } from '../lib/duet';
 import { grokCentral } from '../lib/grokCentral';
+import { hermesPi } from '../lib/hermesPi';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -104,11 +106,14 @@ export function Sidebar() {
   useEffect(() => { void api.codeApps().then((r) => setMarketsOn(r.owner)).catch(() => {}); }, []);
   const [grokBotUrl, setGrokBotUrl] = useState('https://grok.com/');
   useEffect(() => { void grokCentral.botLink().then((r) => setGrokBotUrl(r.url)).catch(() => {}); }, []);
+  const [hermesPiOn, setHermesPiOn] = useState(false);
+  useEffect(() => { void hermesPi.state().then((r) => setHermesPiOn(r.allowed)).catch(() => {}); }, []);
   const primary = bots.find((b) => b.isPrimary);
   const central = bots.find((b) => b.central);
+  const piBot = bots.find((b) => b.piDurable);
   const activeSpace = useStore(shownSpace);
   // The collapsed rail has no switcher, so it shows every bot rather than hiding some without saying so.
-  const others = bots.filter((b) => !b.isPrimary && !b.central && (collapsed || inSpace(b, activeSpace))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  const others = bots.filter((b) => !b.isPrimary && !b.central && !(b.piDurable && hermesPiOn) && (collapsed || inSpace(b, activeSpace))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 
   return (
     <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
@@ -135,9 +140,9 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar__scroll">
-        <button type="button" className={`sidebar-island${view === 'grok' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('grok')} title="Grok Central" aria-pressed={view === 'grok'}>
+        <button type="button" className={`sidebar-island${view === 'grok' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('grok')} title="Bot Central" aria-pressed={view === 'grok'}>
           <span className="sidebar-island__icon"><Orbit size={18} aria-hidden /></span>
-          <span className="sidebar-island__label">Grok Central</span>
+          <span className="sidebar-island__label">Bot Central</span>
           {central && (live[central.id]?.isRunning || live[central.id]?.awaiting) && <span className={`status-dot sidebar-island__dot ${live[central.id]?.awaiting ? 'is-attention' : 'is-working'}`} aria-label={live[central.id]?.awaiting ? 'Needs attention' : 'Working'} />}
         </button>
         {/* Grok Bot is on Grok's site, which refuses to be embedded, so it opens in a new tab like Google AI Studio. */}
@@ -146,6 +151,19 @@ export function Sidebar() {
           <span className="sidebar-island__label">Grok Bot</span>
           <ExternalLink size={12} aria-hidden className="sidebar-island__ext" />
         </a>
+        {/* Claude Duet is on Claude's site, under each person's own Claude account: it opens in a window beside Bot HQ. */}
+        <a className="sidebar-island is-sub is-under" href={DUET_URL} target="_blank" rel="noreferrer noopener" onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && popOutDuet()) e.preventDefault(); }} title="Claude Duet, on Claude’s site (opens its own window)">
+          <span className="sidebar-island__icon"><AudioLines size={16} aria-hidden /></span>
+          <span className="sidebar-island__label">Claude Duet</span>
+          <ExternalLink size={12} aria-hidden className="sidebar-island__ext" />
+        </a>
+        {hermesPiOn && (
+          <button type="button" className={`sidebar-island is-sub is-under${view === 'hermespi' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('hermespi')} title="Hermes + Pi" aria-pressed={view === 'hermespi'}>
+            <span className="sidebar-island__icon"><InfinityIcon size={16} aria-hidden /></span>
+            <span className="sidebar-island__label">Hermes + Pi</span>
+            {piBot && (live[piBot.id]?.isRunning || live[piBot.id]?.awaiting) && <span className={`status-dot sidebar-island__dot ${live[piBot.id]?.awaiting ? 'is-attention' : 'is-working'}`} aria-label={live[piBot.id]?.awaiting ? 'Needs attention' : 'Working'} />}
+          </button>
+        )}
         <button type="button" className={`sidebar-island${view === 'hq' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('hq')} title={needs > 0 ? `HQ activity: ${needs} need you` : 'HQ activity'} aria-pressed={view === 'hq'}>
           <span className="sidebar-island__icon"><Activity size={18} aria-hidden /></span>
           <span className="sidebar-island__label">HQ activity</span>

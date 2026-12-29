@@ -1,3 +1,4 @@
+import { DURABLE_TOOLS, piDurableAllowed } from './pi-durable.js';
 import crypto from 'node:crypto';
 import { CHEAPER, savedKeys } from './provider-keys.js';
 import { remoteRpc } from './macro-client.js';
@@ -56,7 +57,7 @@ async function allTools(botId: string | null): Promise<McpTool[]> {
   const bot = botId ? getBotRow(botId) : null;
   // The research tools spend this computer's credits: only accounts allowed to use them see them.
   const research = !!bot && researchAllowed(bot.user_id);
-  const own = offeredTools().filter((t) => (research || !RESEARCH_TOOL_NAMES.has(t.name)) && (t.name !== 'ask_open_model' || !!bot?.central)).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
+  const own = offeredTools().filter((t) => (research || !RESEARCH_TOOL_NAMES.has(t.name)) && (t.name !== 'ask_open_model' || !!bot?.central) && (!DURABLE_TOOLS.has(t.name) || (!!bot?.pi_durable && piDurableAllowed(bot.user_id)))).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
   if (!bot) return own;
   const apps = (await composioTools(bot.user_id))
     .filter((t: any) => t?.type === 'function' && typeof t.name === 'string' && !toolMap.has(t.name))

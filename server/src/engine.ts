@@ -210,7 +210,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     cfg.providers = { [HQ_FREE]: served };
     cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
   }
-  // Grok Central stays on the account's own Grok sign-in.
+  // Bot Central stays on the account's own Grok sign-in.
   if (served && !b.central && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {
     db.prepare('UPDATE bots SET provider=?, model=? WHERE id=?').run(HQ_FREE, env.freeModel, botId);
   }
@@ -522,7 +522,7 @@ function managedKey(botId: string): string {
   return k;
 }
 
-/** Grok Central, and any bot of the computer's owner put on Grok, must run on the computer's Grok sign-in itself, never on a copy. */
+/** Bot Central, and any bot of the computer's owner put on Grok, must run on the computer's Grok sign-in itself, never on a copy. */
 function grokCurrent(botId: string): boolean {
   const b = botRow(botId);
   return !(b.central || b.provider === 'xai-oauth') || !ownsComputer(b.user_id) || grokLinked(homeFor(botId), b.user_id);
@@ -565,7 +565,7 @@ async function startGateway(botId: string): Promise<void> {
   // The computer's HOME holds its owner's git, SSH and GitHub sign-ins; another account's engine gets a HOME of its
   // own, set up with that account's GitHub.
   if (ownHome) { useAccountGithub(ownHome, b.user_id); linkEngineSignIns(home, ownHome, b.user_id); }
-  // Grok Central, and any bot put on Grok, runs on the computer's Grok sign-in itself, never on a copy of it.
+  // Bot Central, and any bot put on Grok, runs on the computer's Grok sign-in itself, never on a copy of it.
   else if (b.central || b.provider === 'xai-oauth') linkGrokSignIn(home, b.user_id);
 
   // Another account's engine runs as that account's own unprivileged user, seeing only its own paths (sandbox.ts).

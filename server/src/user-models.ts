@@ -303,7 +303,7 @@ export function linkGrokSignIn(engineHome: string, userId: string) {
   catch (e: any) {
     // Windows allows links only in Developer Mode: a copy works there until one side refreshes.
     if (process.platform !== 'win32' || e?.code !== 'EPERM') throw e;
-    console.warn('[engine] this Windows account may not make links, so Grok Central got a copy of the Grok sign-in. Turn on Developer Mode, or it may need signing in again.');
+    console.warn('[engine] this Windows account may not make links, so Bot Central got a copy of the Grok sign-in. Turn on Developer Mode, or it may need signing in again.');
     fs.copyFileSync(grok, auth);
   }
 }
