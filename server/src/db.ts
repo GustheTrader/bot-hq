@@ -159,6 +159,10 @@ addColumn('routines', 'last_error', 'TEXT');
 // itself (routines.ts), which empties failing_since: a full count without it marks a routine that did.
 addColumn('routines', 'failure_count', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('routines', 'failing_since', 'INTEGER');
+// Since when its times count: set whenever it is created, resumed or edited (scheduleRoutine), so that the time it spent
+// paused is not taken for missed runs (overdueSince in store.ts). Routines from before this start counting now.
+addColumn('routines', 'due_since', 'INTEGER');
+db.prepare('UPDATE routines SET due_since=? WHERE due_since IS NULL').run(Date.now());
 addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
 // Who runs its voice calls: 'auto', 'grok' or 'ollama' (voice.ts).

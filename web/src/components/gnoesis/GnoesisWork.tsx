@@ -11,6 +11,7 @@ import { AllWork } from '../config/TasksView';
 import { LaunchPage } from '../work/LaunchPage';
 import { NeedsAttention } from '../work/NeedsAttention';
 import { ProjectsPanel } from '../work/ProjectsPanel';
+import { RoutineHealth } from '../work/RoutineHealth';
 import { useAttention } from '../work/attention';
 import { ServicesPanel } from '../ServicesPanel';
 import { BoardRoutines } from './BoardRoutines';
@@ -30,6 +31,7 @@ const PATHS: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>,
   alert: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5M12 16.2v.3" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-11 7" /></>,
@@ -151,6 +153,7 @@ export function GnoesisWork() {
   const nav: { id: WorkTab; label: string; icon: keyof typeof PATHS; count?: number }[] = [
     { id: 'attention', label: 'Needs attention', icon: 'alert', count: attention.total },
     { id: 'all', label: 'All work', icon: 'list' },
+    { id: 'routines', label: 'Routine health', icon: 'clock' },
     { id: 'org', label: 'Org chart', icon: 'org' },
     { id: 'performance', label: 'Performance', icon: 'chart' },
     { id: 'training', label: 'Training', icon: 'spark' },
@@ -204,7 +207,7 @@ export function GnoesisWork() {
           <div className="gw-scroll">
             <div className={`gw-page${tab === 'org' || tab === 'performance' || tab === 'training' || tab === 'pillars' ? ' gw-page--wide' : ''}`}>
               {TITLES[tab] && <h1 className="gw-title">{TITLES[tab]}</h1>}
-              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <><AllWork /><BoardRoutines /><ServicesPanel /></> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'training' ? <TrainingPage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
+              {tab === 'launch' ? <LaunchPage stay /> : tab === 'attention' ? <NeedsAttention /> : tab === 'all' ? <><AllWork /><BoardRoutines /><ServicesPanel /></> : tab === 'routines' ? <RoutineHealth /> : tab === 'org' ? <OrgChart /> : tab === 'performance' ? <PerformancePage /> : tab === 'training' ? <TrainingPage /> : tab === 'pillars' ? <PillarsPage /> : tab === 'projects' ? <ProjectsPanel /> : tab === 'worktrees' ? <WorktreesPanel /> : tab === 'github' ? <GitHubPanel /> : <ArtifactsPanel />}
             </div>
           </div>
         )}

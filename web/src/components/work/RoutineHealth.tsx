@@ -3,23 +3,13 @@ import type { Bot, Routine } from '@shared/types';
 import { configApi } from '../../lib/configApi';
 import { useStore } from '../../store';
 import { useVersion } from '../../configStore';
+import { causeOf, nextDue, sortRoutines, type Cause } from '../../lib/routineHealth';
 import { relativeShort } from '../../lib/time';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { openBotChat } from '../gnoesis/openBot';
 import { Glyph } from '../config/glyphs';
-
-/**
- * Why a routine failed, folded into the bucket that decides what a person does about it.
- * An auth or subscription failure is one fix; a logic failure is a different job entirely.
- */
-type Cause = 'auth' | 'timeout' | 'logic';
-
-function causeOf(error: string | null): Cause {
-  const e = (error ?? '').toLowerCase();
-  if (/401|403|unauthori[sz]ed|authenticat|forbidden|subscription|api key|credential|token expired|sign in|login/.test(e)) return 'auth';
-  if (/timeout|terminated|killed|unknown_execution|deadline|etimedout|econnreset/.test(e)) return 'timeout';
-  return 'logic';
-}
+import { nextRunLabel } from '../config/ui';
+import { routineResultText } from '../RoutineResult';
 
 const CAUSE_LABEL: Record<Cause, string> = {
   auth: 'Auth',
@@ -41,20 +31,21 @@ const ago = (ts: number) => {
 
 function Row({ r, bot, onRun, onToggle }: { r: Routine; bot?: Bot; onRun: () => void; onToggle: () => void }) {
   const failed = r.lastStatus === 'failed';
-  const stale = r.enabled && r.nextRunAt != null && r.nextRunAt < Date.now();
-  const cause = failed ? causeOf(r.lastError) : null;
-  const schedule = r.enabled ? (r.description || r.schedule) : 'Paused';
+  const overdue = r.overdueSince != null;
+  const dot = failed ? causeOf(r.lastError) : !r.enabled ? 'off' : overdue ? 'stale' : r.lastStatus === 'ok' ? 'ok' : 'none';
+  const next = r.enabled ? nextRunLabel(r.nextRunAt, r.timezone) : '';
 
   return (
     <div className={`rhop-row${failed ? ' is-failed' : ''}`}>
-      <span className={`rhop-row__dot is-${failed ? cause : r.enabled ? (stale ? 'stale' : 'ok') : 'off'}`} aria-hidden />
+      <span className={`rhop-row__dot is-${dot}`} aria-hidden />
       <span className="rhop-row__text">
         <span className="rhop-row__title">{r.name}</span>
         <span className="rhop-row__meta">
           {bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
-          <span>{schedule}</span>
-          {r.enabled && r.nextRunAt != null && <><span aria-hidden>·</span><span>{stale ? 'overdue' : `next ${ago(r.nextRunAt).replace(' ago', '')}`}</span></>}
-          {r.lastRunAt != null && <><span aria-hidden>·</span><span>last {ago(r.lastRunAt)}</span></>}
+          <span>{r.enabled ? (r.description || r.schedule) : r.pausedByFailures ? 'Paused itself' : 'Paused'}</span>
+          {next && <><span aria-hidden>·</span><span>{next}</span></>}
+          <span aria-hidden>·</span>
+          <span>{failed && r.lastRunAt != null ? `Last run failed · ${ago(r.lastRunAt)}` : routineResultText(r) ?? 'Has not run yet'}</span>
         </span>
         {failed && r.lastError && <span className="rhop-row__error">{r.lastError}</span>}
       </span>
@@ -63,7 +54,7 @@ function Row({ r, bot, onRun, onToggle }: { r: Routine; bot?: Bot; onRun: () => 
           <span className="rhop-chip is-fail" title="Failed runs in a row">{r.failureCount}×</span>
         )}
         {!r.enabled && r.failureCount === 0 && <span className="rhop-chip">off</span>}
-        {stale && <span className="rhop-chip is-warn">overdue</span>}
+        {overdue && <span className="rhop-chip is-warn" title="A run was due and did not start">missed {ago(r.overdueSince!)}</span>}
       </span>
       <span className="rhop-row__actions">
         {bot && <button type="button" className="btn btn--secondary btn--sm" onClick={() => openBotChat(bot.id)}>Chat</button>}
@@ -84,45 +75,70 @@ export function RoutineHealth() {
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const version = useVersion('routines');
   const [routines, setRoutines] = useState<Routine[] | null>(null);
+  const [failedToLoad, setFailedToLoad] = useState(false);
+  const [, tick] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const say = (t: string) => { setNote(t); setTimeout(() => setNote(null), 2600); };
 
   const load = useCallback(() => {
-    configApi.allRoutines().then((r) => setRoutines(r.routines)).catch(() => setRoutines([]));
+    configApi.allRoutines().then((r) => { setRoutines(r.routines); setFailedToLoad(false); }).catch(() => setFailedToLoad(true));
   }, []);
   useEffect(load, [load, version]);
+
+  // "5m ago" goes on counting while the page is open.
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t); }, []);
+  // The server says when a run ends, not when one starts: look once just after the next one is due.
+  useEffect(() => {
+    const due = nextDue(routines ?? [], Date.now());
+    if (due == null) return;
+    const t = setTimeout(load, Math.min(due - Date.now() + 3000, 24 * 3600_000));
+    return () => clearTimeout(t);
+  }, [routines, load]);
 
   const act = (p: Promise<unknown>, done: string) => p.then(() => { say(done); load(); }).catch((e) => say((e as Error).message || 'That did not work'));
 
   const stats = useMemo(() => {
     const all = routines ?? [];
     const running = all.filter((r) => r.enabled);
-    const failed = all.filter((r) => r.lastStatus === 'failed');
-    const clean = running.filter((r) => r.lastStatus === 'ok');
-    const successRate = running.length ? clean.length / running.length : 1;
-    const groups = new Map<Cause, Routine[]>();
-    for (const r of failed) {
-      const c = causeOf(r.lastError);
-      groups.set(c, [...(groups.get(c) ?? []), r]);
-    }
-    const order: Cause[] = ['auth', 'timeout', 'logic'];
+    const sorted = sortRoutines(all);
     return {
-      all, running, failed, successRate,
-      groups: order.filter((c) => groups.has(c)).map((c) => [c, groups.get(c)!] as [Cause, Routine[]]),
-      maxRunStreak: Math.max(0, ...all.map((r) => r.failureCount)),
+      all, running, ...sorted,
+      ok: running.filter((r) => r.lastStatus === 'ok').length,
+      maxRunStreak: Math.max(0, ...sorted.failing.map((r) => r.failureCount)),
     };
   }, [routines]);
 
-  if (routines === null) return <div className="cfg-empty">Loading…</div>;
+  const retry = <button type="button" className="btn btn--secondary btn--sm" onClick={load}>Try again</button>;
+  if (routines === null) return failedToLoad
+    ? <div className="tasks-empty" role="alert"><div className="tasks-empty__title">Could not load your routines</div><div className="tasks-empty__sub">They are still there. {retry}</div></div>
+    : <div className="cfg-empty">Loading…</div>;
+
+  const rows = (list: Routine[]) => (
+    <div className="attn-list">
+      {list.map((r) => (
+        <Row key={r.id} r={r} bot={byId.get(r.botId)}
+          onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
+          onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), r.enabled ? 'Paused' : 'Resumed')} />
+      ))}
+    </div>
+  );
+  const section = (label: string, list: Routine[]) => list.length > 0 && (
+    <section className="attn-section">
+      <div className="section-label">{label} · {list.length}</div>
+      {rows(list)}
+    </section>
+  );
 
   return (
     <div className="rhop">
       {note && <div className="rhop__note" role="status">{note}</div>}
 
+      {failedToLoad && <div className="rhop__note" role="alert">Could not refresh, so this may be out of date. {retry}</div>}
+
       <div className="rhop-stats">
         <Stat label="Routines" value={String(stats.all.length)} sub={`${stats.running.length} on · ${stats.all.length - stats.running.length} off`} />
-        <Stat label="Last run ok" value={`${Math.round(stats.successRate * 100)}%`} sub={`${stats.running.filter((r) => r.lastStatus === 'ok').length} of ${stats.running.length} running`} tone={stats.successRate < 1 ? 'warn' : 'ok'} />
-        <Stat label="Failing" value={String(stats.failed.length)} sub={stats.failed.length ? `${stats.groups.length} distinct cause${stats.groups.length === 1 ? '' : 's'}` : 'nothing broken'} tone={stats.failed.length ? 'fail' : 'ok'} />
+        <Stat label="Last run ok" value={stats.running.length ? `${Math.round((stats.ok / stats.running.length) * 100)}%` : '—'} sub={`${stats.ok} of ${stats.running.length} that are on`} tone={stats.ok < stats.running.length ? 'warn' : 'ok'} />
+        <Stat label="Failing" value={String(stats.failing.length)} sub={stats.failing.length ? `${stats.groups.length} distinct cause${stats.groups.length === 1 ? '' : 's'}` : 'nothing broken'} tone={stats.failing.length ? 'fail' : 'ok'} />
         <Stat label="Worst streak" value={stats.maxRunStreak ? `${stats.maxRunStreak}×` : '—'} sub={stats.maxRunStreak ? 'consecutive failures' : 'no failure streak'} tone={stats.maxRunStreak ? 'fail' : 'ok'} />
       </div>
 
@@ -141,42 +157,12 @@ export function RoutineHealth() {
                 <span>{list.length} failing</span>
                 <span className="rhop-cause-label__fix">{CAUSE_FIX[cause]}</span>
               </div>
-              <div className="attn-list">
-                {list.map((r) => (
-                  <Row key={r.id} r={r}
-                    bot={byId.get(r.botId)}
-                    onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
-                    onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), r.enabled ? 'Paused' : 'Resumed')} />
-                ))}
-              </div>
+              {rows(list)}
             </section>
           ))}
-
-          <section className="attn-section">
-            <div className="section-label">Healthy · {stats.running.filter((r) => r.lastStatus !== 'failed').length}</div>
-            <div className="attn-list">
-              {stats.running.filter((r) => r.lastStatus !== 'failed').length === 0
-                ? <div className="attn-row"><span className="attn-row__meta">Nothing in this bucket.</span></div>
-                : stats.running.filter((r) => r.lastStatus !== 'failed').map((r) => (
-                  <Row key={r.id} r={r} bot={byId.get(r.botId)}
-                    onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
-                    onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), r.enabled ? 'Paused' : 'Resumed')} />
-                ))}
-            </div>
-          </section>
-
-          {stats.all.length - stats.running.length > 0 && (
-            <section className="attn-section">
-              <div className="section-label">Paused · {stats.all.length - stats.running.length}</div>
-              <div className="attn-list">
-                {stats.all.filter((r) => !r.enabled).map((r) => (
-                  <Row key={r.id} r={r} bot={byId.get(r.botId)}
-                    onRun={() => act(configApi.runRoutine(r.id), 'Running now')}
-                    onToggle={() => act(configApi.setRoutine(r.id, !r.enabled), 'Resumed')} />
-                ))}
-              </div>
-            </section>
-          )}
+          {section('Healthy', stats.healthy)}
+          {section('Missed, stopped, skipped or no result yet', stats.unproven)}
+          {section('Paused', stats.paused)}
         </>
       )}
     </div>
