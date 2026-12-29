@@ -72,6 +72,20 @@ own accord), and Hermes' own prompts for risky commands.
 - **Group chats** are a Bot row with `kind='room'` and a member list. A user message goes to the @mentioned members, or to all of them (up to 3).
 - For work inside one task, Hermes' own delegation is used.
 
+## Bot Central
+
+Bot Central is the first item in the sidebar. Its lead bot runs on Grok (`bots.central=1`, `grok-central.ts`; the files and the `/api/grok-central` route keep the page's older name). Under it are:
+
+- **Grok Bot** and **Claude Duet**: links to Grok's and Anthropic's own sites, on each person's own account. Duet opens in its own window (`web/src/lib/duet.ts`). Bot HQ passes nothing to either.
+- **Hermes + Pi**: a Hermes bot (`bots.pi_durable=1`, one per account) that hands long jobs to a worker built on [Pi Durable](https://github.com/earendil-works/pi) (`pi-durable.ts`). The worker saves a checkpoint at every step, so after a restart a job goes on from its last one. It runs inside the Bot HQ server, on the open model through `/api/free-llm`, with files and a shell in the bot's Library folder.
+
+What to know about the durable worker:
+
+- Its shell runs as the server's user, outside any sandbox, with a short list of environment variables and none of the server's keys. So only the computer's owner has it, and only with `FREE_PROVIDER=hq-free`.
+- `pi-durable.db`, beside the main database, takes one writer. Only the server that runs schedules opens it (not with `GROKBOT_NO_SCHEDULER=1`), and a new server waits for the old one to let go of it.
+- A command that was running at a restart is reported to the worker as interrupted, not run again by itself.
+- Pi Durable is experimental and its API changes between releases, so its version is pinned exactly.
+
 ## Data
 
 SQLite (`DB_PATH`, WAL): users and sessions, Bots, rows, approvals and policies, routines, tasks, skills, screen leases, Composio session ids. Each managed Bot's Hermes home is under `ENGINES_DIR`. On the computer: Chrome profiles in `/root/grokbot/profiles/<botId>`, Library files in `/root/grokbot/files/<botId>` (both under `DATA_DIR`, in `profiles/` and `files/`, when the computer is the server's own machine and `DATA_DIR` is set; see [PROFILE.md](PROFILE.md) for every path). Deleting a Bot removes its gateway, home, profile, files and screen.

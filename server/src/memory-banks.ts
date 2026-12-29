@@ -44,7 +44,7 @@ const spaceRow = (userId: string, id: string) => db.prepare('SELECT id, name FRO
 
 // ---------- who may use which bank ----------
 
-/** The teams a bot is on (in its owner's account), with its role there. Only the primary bot's and Grok Central's reach crosses workspaces. */
+/** The teams a bot is on (in its owner's account), with its role there. Only the primary bot's and Bot Central's reach crosses workspaces. */
 function teamsOf(userId: string, botId: string): { id: string; name: string; role: string }[] {
   return db.prepare(
     `SELECT t.id, t.name, tm.role FROM team_members tm JOIN bots t ON t.id = tm.team_id JOIN bots b ON b.id = tm.member_id

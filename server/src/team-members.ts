@@ -68,7 +68,7 @@ function mergeSpaceNames(db: Database.Database, ownerId: string, memberId: strin
 /**
  * Brings the person with this email into `workspaceId`. They must have signed in once (so they have an account)
  * and must not already be in a workspace or have members of their own. Returns the new member, how many of
- * their bots moved across, and their Grok Central, whose engine still uses their own Grok sign-in (see resetEngineSignIn).
+ * their bots moved across, and their Bot Central, whose engine still uses their own Grok sign-in (see resetEngineSignIn).
  */
 export function addMember(db: Database.Database, workspaceId: string, email: string, ts = Date.now()): { member: Member; botsMoved: number; lead: string | null } {
   const clean = String(email ?? '').trim().toLowerCase();
@@ -88,7 +88,7 @@ export function addMember(db: Database.Database, workspaceId: string, email: str
   const lead: string | null = tableHas(db, 'bots', 'central') ? (db.prepare('SELECT id FROM bots WHERE user_id=? AND central=1').get(u.id) as any)?.id ?? null : null;
   db.transaction(() => {
     if (tableHas(db, 'spaces', 'user_id')) mergeSpaceNames(db, workspaceId, u.id);
-    // One Grok Central per workspace: the newcomer's becomes a regular teammate on its engine's own default model.
+    // One Bot Central per workspace: the newcomer's becomes a regular teammate on its engine's own default model.
     // Before the move, so there are never two.
     if (lead && db.prepare('SELECT 1 FROM bots WHERE user_id=? AND central=1').get(workspaceId)) {
       db.prepare('UPDATE bots SET central=0, provider=NULL, model=NULL WHERE id=?').run(lead);
