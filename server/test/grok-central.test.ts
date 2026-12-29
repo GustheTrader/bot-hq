@@ -163,14 +163,17 @@ test('picking a model waits for an engine that was off, instead of refusing it',
   const { forgetEngineOptions } = await import('../src/engine.js');
   const id = G.centralBotId(outside)!;
   forgetEngineOptions(id);
-  let looks = 0;
+  // There is no Hermes here, so the start fails and says so. The engine lists its models only from then on: a look
+  // that does not wait for the start to end gets nothing.
+  let startEnded = false;
+  t.mock.method(console, 'warn', (...a: unknown[]) => { if (a.join(' ').startsWith(`[engine] ${id}:`)) startEnded = true; });
   t.mock.method(globalThis, 'fetch', async (url: any) => {
     if (!String(url).endsWith('/api/model/options')) throw new Error('refused');
-    if (++looks === 1) throw new Error('refused');
+    if (!startEnded) throw new Error('refused');
     return Response.json({ providers: [{ slug: 'xai-oauth', models: ['grok-later'] }] });
   });
   assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: 'grok-later' })).status, 200);
-  assert.equal(looks, 2);
+  assert.ok(startEnded);
 });
 
 test('Bot Central can share a team chat with bots of any workspace', async () => {

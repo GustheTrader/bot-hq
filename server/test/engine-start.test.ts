@@ -31,7 +31,8 @@ const board = (h: string, ...statuses: string[]) => {
 
 test('jobs on its schedule and unfinished tasks are work of a bot’s own', () => {
   const a = home('empty'); assert.equal(hasOwnWork(a), false);
-  schedule(a, { jobs: [{ id: 'paused', enabled: false }] }); board(a, 'done', 'archived'); assert.equal(hasOwnWork(a), false);
+  schedule(a, { jobs: [] }); board(a, 'done', 'archived'); assert.equal(hasOwnWork(a), false);
+  const p = home('paused'); schedule(p, { jobs: [{ id: 'x', enabled: false }] }); assert.equal(hasOwnWork(p), false);
   const b = home('cron'); schedule(b, { jobs: [{ id: 'off', enabled: false }, { id: 'x', enabled: true }] }); assert.equal(hasOwnWork(b), true);
   const c = home('board'); board(c, 'done', 'ready'); assert.equal(hasOwnWork(c), true);
 });
