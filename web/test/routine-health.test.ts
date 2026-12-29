@@ -15,6 +15,7 @@ const FIXTURE: Routine[] = [
   routine({ id: 'no-run-yet', lastStatus: null }),
   routine({ id: 'broken-auth', lastStatus: 'failed', lastError: '401 Unauthorized from the model', failureCount: 2 }),
   routine({ id: 'broken-logic', lastStatus: 'failed', lastError: 'threw while parsing the sheet', failureCount: 1 }),
+  routine({ id: 'broken-timeout', lastStatus: 'failed', lastError: 'timed out after 600s', failureCount: 3 }),
   // Bot HQ pauses a routine because its runs failed, so the usual paused row is a failing one.
   routine({ id: 'paused-by-failures', enabled: false, lastStatus: 'failed', lastError: 'timed out after 600s', failureCount: 5, pausedByFailures: true }),
   routine({ id: 'paused-by-hand', enabled: false, lastStatus: 'ok' }),
@@ -40,23 +41,24 @@ test('a paused routine that failed is under Paused, not in a cause group as well
 
 test('the failing count is the routines that are on and broken', () => {
   const h = routineHealth(FIXTURE);
-  assert.deepEqual(ids(h.failing).sort(), ['broken-auth', 'broken-logic']);
+  assert.deepEqual(ids(h.failing).sort(), ['broken-auth', 'broken-logic', 'broken-timeout']);
   assert.equal(h.failing.length, h.groups.reduce((n, [, list]) => n + list.length, 0), 'every failing routine is in one group');
   assert.deepEqual(ids(h.healthy).sort(), ['no-run-yet', 'ok']);
   assert.equal(h.paused.length, 2);
 });
 
-test('causes group in the order a person fixes them, auth first', () => {
+test('causes group in the order a person fixes them: auth, then timeout, then logic', () => {
   const h = routineHealth(FIXTURE);
-  assert.deepEqual(h.groups.map(([c]) => c), ['auth', 'logic']);
+  assert.deepEqual(h.groups.map(([c]) => c), ['auth', 'timeout', 'logic']);
   assert.deepEqual(ids(h.groups[0]![1]), ['broken-auth']);
-  assert.deepEqual(ids(h.groups[1]![1]), ['broken-logic']);
+  assert.deepEqual(ids(h.groups[1]![1]), ['broken-timeout']);
+  assert.deepEqual(ids(h.groups[2]![1]), ['broken-logic']);
 });
 
 test('the numbers stay the ones the screen showed before the split', () => {
   const h = routineHealth(FIXTURE);
-  assert.equal(h.running.length, 4);
-  assert.equal(h.successRate, 1 / 4, 'one of the four switched-on routines finished its last run');
+  assert.equal(h.running.length, 5);
+  assert.equal(h.successRate, 1 / 5, 'one of the five switched-on routines finished its last run');
   assert.equal(h.worstStreak, 5);
   assert.equal(routineHealth([]).successRate, 1, 'nothing switched on reads as nothing broken');
   assert.equal(routineHealth([]).worstStreak, 0);
