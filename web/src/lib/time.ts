@@ -29,6 +29,21 @@ export function elapsed(ms: number): string {
 const dayDiff = (from: Date, to: Date) =>
   Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86_400_000);
 
+/** The calendar day an instant falls on in a time zone, as yyyy-mm-dd. */
+export const dayKey = (ts: number, timeZone?: string) =>
+  new Date(ts).toLocaleDateString('en-CA', { timeZone });
+
+/**
+ * Calendar days between two instants in a named time zone, DST-safe: 23:59 → 00:01 next day is 1, not 0, and
+ * the 25-hour day when the clocks go back is still one day. `dayDiff` above does this for the viewer's own
+ * zone; a routine's "Next tomorrow" has to be counted in the routine's zone, not the viewer's.
+ */
+export function daysBetweenIn(from: number, to: number, timeZone?: string): number {
+  const [fy, fm, fd] = dayKey(from, timeZone).split('-').map(Number);
+  const [ty, tm, td] = dayKey(to, timeZone).split('-').map(Number);
+  return Math.round((Date.UTC(ty!, tm! - 1, td!) - Date.UTC(fy!, fm! - 1, fd!)) / 86_400_000);
+}
+
 export function relativeShort(ts: number, now = Date.now()): string {
   const s = (now - ts) / 1000;
   if (s < 60) return 'now';
