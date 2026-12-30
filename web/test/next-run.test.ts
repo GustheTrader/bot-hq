@@ -31,8 +31,10 @@ test('today and further out keep their labels', () => {
 });
 
 test('an unknown time zone falls back to the viewer instead of throwing', () => {
-  const label = nextRunLabel(at('2026-12-31T09:00:00Z'), 'Mars/Olympus', at('2026-12-30T12:00:00Z'));
-  assert.match(label, /^Next (today|tomorrow|[A-Z][a-z]{2}) \d{1,2}:\d{2} (AM|PM)$/);
+  const ts = at('2026-12-31T09:00:00Z');
+  const now = at('2026-12-30T12:00:00Z');
+  // The fallback is the viewer's own zone, so it has to read exactly like a call that never named one.
+  assert.equal(nextRunLabel(ts, 'Mars/Olympus', now), nextRunLabel(ts, undefined, now));
 });
 
 test('the day count behind it is a calendar count, not an hours count', () => {
