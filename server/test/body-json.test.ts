@@ -22,7 +22,7 @@ const { checkinsApi } = await import('../src/routes-proactive.js');
 // The server creates the proactivity table at boot (index.ts -> initProactive); a test that imports the
 // router alone must do the same, or every read throws "no such table".
 const { initProactive } = await import('../src/proactive.js');
-initProactive(() => {});
+initProactive(() => {}, () => () => {}); // no turn-end hook needed here
 const { revoptApi } = await import('../src/routes-revopt.js');
 const { createSession } = await import('../src/lib/auth.js');
 const { Hono } = await import('hono');

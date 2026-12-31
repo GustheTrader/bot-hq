@@ -71,7 +71,7 @@ for (const [id, primary] of [['bot', 1], ['bot2', 0]] as const) {
   db.prepare("INSERT INTO bots(id,user_id,name,is_primary,engine,created_at,updated_at) VALUES (?,?,?,?,'primary',?,?)").run(id, 'usr', id, primary, now(), now());
 }
 initRoutines(enqueue);
-initProactive(enqueue);
+initProactive(enqueue, () => () => {}); // a routine's outcome is not a check-in
 after(() => { for (const r of [...listRoutines('bot'), ...listRoutines('bot2')]) unscheduleRoutine(r.id); engine.closeAllConnections(); engine.close(); });
 
 const signIn = new Hono();

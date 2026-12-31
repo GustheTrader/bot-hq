@@ -17,7 +17,7 @@ const { db, now } = await import('../src/db.js');
 const { newId } = await import('../src/lib/ids.js');
 const { initProactive, getCheckins, setCheckins } = await import('../src/proactive.js');
 
-initProactive(() => {});
+initProactive(() => {}, () => () => {}); // the check-in prompt does not need the turn-end hook
 
 after(() => {
   db.close();
