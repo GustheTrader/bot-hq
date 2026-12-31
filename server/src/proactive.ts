@@ -1,5 +1,6 @@
 import { addColumn, db, now } from './db.js';
 import { dueSlot, firedSlot, userWindow } from './lib/checkin-slots.js';
+import type { TurnEnd } from './agent/loop.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -12,7 +13,13 @@ export const MAX_CHECKIN_INSTRUCTIONS = 2000;
 
 let enqueueFn: ((botId: string, t: any) => void) | null = null;
 
-export function initProactive(enqueue: (botId: string, t: any) => void) {
+/**
+ * Registers `noteCheckinTurn` on the turn-end hook. Passed in rather than imported so `tools.ts` can import this
+ * module without an import cycle (`loop` -> `tools` -> here), and so a test can watch the registration happen.
+ */
+export type SubscribeTurns = (fn: (e: Pick<TurnEnd, 'botId' | 'trigger' | 'outcome' | 'replies'>) => void) => () => void;
+
+export function initProactive(enqueue: (botId: string, t: any) => void, subscribe: SubscribeTurns) {
   db.exec(`CREATE TABLE IF NOT EXISTS proactivity (
     user_id TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
@@ -25,6 +32,7 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
   // The user's standing instructions for messages the bot starts itself: what to raise, what to skip, tone.
   addColumn('proactivity', 'instructions', "TEXT NOT NULL DEFAULT ''");
   enqueueFn = enqueue;
+  subscribe(noteCheckinTurn);
   setInterval(tick, 60_000).unref();
   tick(); // a check-in whose time passed while Bot HQ was stopped is due now, not in a minute
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
@@ -70,6 +78,23 @@ export function setCheckins(userId: string, p: { enabled?: boolean; times?: stri
     ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, times=excluded.times, timezone=excluded.timezone, instructions=excluded.instructions, updated_at=excluded.updated_at`)
     .run(userId, (p.enabled ?? cur.enabled) ? 1 : 0, JSON.stringify(times), tz, instructions.trim(), now());
   return getCheckins(userId);
+}
+
+/**
+ * A check-in turn ended, so the streak is one longer or back to zero.
+ *
+ * Nothing called `noteCheckinOutcome` before this, so `silent_streak` stayed at 0 and the prompt never reached
+ * "you have stayed silent several times in a row". Only a turn that ran to the end counts: one that failed,
+ * was stopped, or never ran says nothing about whether the bot chose to stay quiet.
+ */
+export function noteCheckinTurn(e: Pick<TurnEnd, 'botId' | 'trigger' | 'outcome' | 'replies'>) {
+  if (e.trigger.type !== 'system' || !e.trigger.text.startsWith('[check-in]')) return;
+  if (e.outcome !== 'completed') return;
+  // No is_primary check: a check-in that already ran still belongs to the person whose bot ran it, even if they
+  // have switched primary bots since.
+  const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(e.botId) as { user_id?: string } | undefined;
+  if (!owner?.user_id) return;
+  noteCheckinOutcome(owner.user_id, e.replies.length > 0);
 }
 
 /** Record whether the last check-in produced a message (used to back off when the bot keeps staying silent). */

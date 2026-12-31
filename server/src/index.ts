@@ -38,7 +38,7 @@ import { avatarsApi, personasApi } from './routes-avatars.js';
 import { startBackupSchedules } from './github-backup.js';
 import { spacesApi } from './routes-spaces.js';
 import { launchApi } from './routes-launch.js';
-import { enqueue, expireStaleApprovals } from './agent/loop.js';
+import { enqueue, expireStaleApprovals, onTurnEnd } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
 import { handleApiError } from './lib/http-errors.js';
@@ -177,7 +177,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   startMemoryRetry(); // retries team-memory saves Hindsight could not take
   startLeadsMirrorRetryLive(); // retries leads the Sheet could not take (Notion is already the record)
   startBackupSchedules(); // each person's GitHub backup schedule
-initProactive(enqueue);
+initProactive(enqueue, onTurnEnd); // the second argument is what tells the streak when a check-in ended in silence
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
 // Build-flow, Home Service, Code Mode and Redis as children of Bot HQ, when SERVICES says so (off by default).
 startServices();
