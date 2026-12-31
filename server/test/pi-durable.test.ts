@@ -50,6 +50,8 @@ const { api, findOrCreateUser } = await import('../src/routes.js');
 const P = await import('../src/pi-durable.js');
 const { mcpApi } = await import('../src/mcp.js');
 const { mcpToken } = await import('../src/engine.js');
+const { resolveApproval, openApprovals } = await import('../src/agent/loop.js');
+const { gateApi } = await import('../src/routes-gate.js');
 const { LIB_ROOT } = await import('../src/harness.js');
 const { instructionsFor } = await import('../src/agent/prompt.js');
 const { createSession } = await import('../src/lib/auth.js');
@@ -141,6 +143,27 @@ test('a job killed with its server goes on in the next one, which waits its turn
   await new Promise((ok) => second.child.once('exit', ok));
 });
 
+test('a question outlives its server: answered while none runs, the job goes on in the next one', async () => {
+  const boot = (mode: string) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./fixtures/pi-durable-server.ts', import.meta.url)), mode, bot], { env: process.env, stdio: ['ignore', 'ignore', 'inherit'] });
+    children.push(child);
+    return async () => { child.kill('SIGKILL'); await new Promise((ok) => child.once('exit', ok)); };
+  };
+  reply = (b) => (toolResults(b).length ? { text: 'Asked and done.' } : { bash: 'node -e "console.log(6*7)"' });
+  const known = new Set(P.listJobs(bot).map((j) => j.id));
+  const kill = boot('start');
+  await until('the question', () => openApprovals(owner).length === 1, 120_000);
+  await new Promise((ok) => setTimeout(ok, 500));
+  await kill();
+  const job = P.listJobs(bot).find((j) => !known.has(j.id))!.id;
+  resolveApproval(owner, openApprovals(owner)[0].id, 'allow');
+  const end = boot('resume');
+  await until('the job to end', () => P.getJob(bot, job).status !== 'running', 120_000);
+  assert.deepEqual([P.getJob(bot, job).status, P.getJob(bot, job).answer], ['done', 'Asked and done.']);
+  assert.match(JSON.stringify(toolResults(asked.at(-1)!.body)), /42/);
+  await end();
+});
+
 test('the worker reaches the model with the bot’s own token, and its shell sees none of the server’s secrets', async () => {
   start();
   asked.length = 0;
@@ -155,6 +178,70 @@ test('the worker reaches the model with the bot’s own token, and its shell see
   assert.match(seen, /PATH=/i, 'the command did run');
   assert.doesNotMatch(seen, /do-not-leak|SESSION_SECRET|OLLAMA_API_KEY/);
   assert.match(told.at(-1)!.text, /"Look around"[\s\S]*Looked\./);
+});
+
+const question = async (job: string) => {
+  await until('a question for the owner', () => openApprovals(owner).some((a) => a.jobId === job));
+  return openApprovals(owner).find((a) => a.jobId === job)!;
+};
+const ended = async (job: string) => { await until('the job to end', () => P.getJob(bot, job).status !== 'running'); return P.getJob(bot, job); };
+const lastResult = () => JSON.stringify(toolResults(asked.at(-1)!.body).at(-1));
+
+test('the gate: a step beyond plain file work sleeps until the owner answers, and each answer is for that step only', async () => {
+  asked.length = 0;
+  reply = (b) => (toolResults(b).length < 2 ? { bash: 'node -e "console.log(40+2)"' } : { text: 'Done.' });
+  const { id } = P.startJob(owner, bot, 'Sums', 'Add them up.');
+  const first = await question(id);
+  assert.match(first.title, /run a command for “Sums”/);
+  assert.match(first.detail, /it runs node[\s\S]*console\.log\(40\+2\)/);
+  await new Promise((ok) => setTimeout(ok, 500));
+  assert.equal(asked.length, 1, 'nothing ran while it was open');
+  resolveApproval(owner, first.id, 'allow');
+  await until('the first step', () => asked.length === 2);
+  assert.match(lastResult(), /42/);
+  const second = await question(id);
+  assert.notEqual(second.id, first.id, 'the same command asks again');
+  resolveApproval(owner, second.id, 'deny');
+  assert.equal((await ended(id)).status, 'done');
+  assert.match(lastResult(), /did not allow this/);
+});
+
+test('“always” covers the rest of that job, but never Bot HQ’s own files', async () => {
+  asked.length = 0;
+  const cmds = ['node -e "console.log(1)"', 'node -e "console.log(2)"', `cat ${process.env.DB_PATH!.replace(/\\/g, '/')}`];
+  reply = (b) => { const n = toolResults(b).length; return n < cmds.length ? { bash: cmds[n] } : { text: 'Done.' }; };
+  const { id } = P.startJob(owner, bot, 'Trusted', 'Go.');
+  resolveApproval(owner, (await question(id)).id, 'always');
+  assert.equal((await ended(id)).status, 'done');
+  assert.match(lastResult(), /never allows this/);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM policies WHERE tool LIKE 'gate:%'").get() as any).n, 0);
+  reply = (b) => (toolResults(b).length ? { text: 'x' } : { bash: cmds[0] });
+  const next = P.startJob(owner, bot, 'Next', 'Go.');
+  await question(next.id);
+  await P.stopJob(bot, next.id);
+  assert.equal(openApprovals(owner).length, 0, 'stopping takes the question away');
+});
+
+test('pausing holds a job at its next step; the Jobs page shows, resumes and stops it', async () => {
+  asked.length = 0;
+  reply = (b) => (toolResults(b).length ? { text: 'Done.' } : { bash: 'echo go >> paused.log' });
+  const log = path.join(LIB_ROOT, bot, 'paused.log');
+  const { id } = P.startJob(owner, bot, 'Hold me', 'Go.');
+  assert.equal((await call(gateApi, outside, `/jobs/${id}/pause`, 'POST')).status, 404, 'not by another account');
+  assert.equal(((await (await call(gateApi, owner, `/jobs/${id}/pause`, 'POST')).json()) as any).job.paused, true);
+  await until('the model to answer', () => asked.length === 1);
+  await new Promise((ok) => setTimeout(ok, 700));
+  assert.ok(!fs.existsSync(log), 'the step waits');
+  const page = await (await call(gateApi, owner, '/')).json() as any;
+  assert.deepEqual(page.open.map((j: any) => [j.id, j.kind, j.status, j.paused]), [[id, 'durable', 'running', true]]);
+  await call(gateApi, owner, `/jobs/${id}/resume`, 'POST');
+  assert.equal((await ended(id)).status, 'done');
+  assert.equal(fs.readFileSync(log, 'utf8').trim(), 'go');
+  const again = P.startJob(owner, bot, 'Drop me', 'Go.');
+  await call(gateApi, owner, `/jobs/${again.id}/pause`, 'POST');
+  assert.equal(((await (await call(gateApi, owner, `/jobs/${again.id}/stop`, 'POST')).json()) as any).job.status, 'stopped');
+  assert.equal(P.getJob(bot, again.id).status, 'stopped');
+  assert.equal((await call(gateApi, owner, `/jobs/${again.id}/resume`, 'POST')).status, 409);
 });
 
 test('stopping: the job ends as stopped, once, and the bot is not told', async () => {

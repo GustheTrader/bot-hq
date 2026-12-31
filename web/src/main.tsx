@@ -20,6 +20,7 @@ import './styles/gnoesis-org.css';
 import './styles/gtm.css';
 import './styles/spaces.css';
 import './styles/grok-central.css';
+import './styles/jobs.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

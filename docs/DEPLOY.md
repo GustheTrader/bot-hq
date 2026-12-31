@@ -8,11 +8,15 @@ The server on the Zo computer serves the web app too, and a Cloudflare Tunnel gi
 `scripts/auto-deploy.mjs`, run there as the process service `bothq-deploy`. It needs a git checkout of this
 repository that can fetch; an installed copy without one is not covered.
 
-Every 3 minutes it fetches `main`. When `main` has moved it:
+Every 3 minutes it fetches `main`. When `main` has moved it first checks that at least 6 GB of memory is free
+(`DEPLOY_MIN_FREE_MB`, in MB; `0` turns the check off): builds have frozen this computer with about 5 GB free. With
+less, nothing is pulled, built or restarted: the result is `held`, Bot Central → Jobs says so, and it tries again every
+3 minutes. With enough, it:
 
 1. pulls (fast-forward only) and, if package files changed, runs `npm install`;
 2. builds the server and web app into `dist.next`, beside the running build;
-3. waits until no bot is working or queued and no backup is running (there is no time limit);
+3. waits until no bot is working or queued and no backup is running (there is no time limit), and checks the free
+   memory again at that moment; if it stays short for 30 minutes the build is put aside and the deploy starts over;
 4. swaps the builds, restarts `bot-hq`, and checks health.
 
 If the build fails, nothing changes. If the new build does not come up healthy, the previous one is put back.

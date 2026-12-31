@@ -1,0 +1,12 @@
+/* The Jobs page (JobsView); its rows are the durable jobs' (grok-central.css). */
+.jobs-view__body { display: flex; flex-direction: column; gap: 24px; max-width: 820px; margin: 0 auto; padding: 20px 20px 40px; }
+.jobs-view__body section { display: flex; flex-direction: column; gap: 10px; }
+.jobs-view__body .grok-panel__title { margin: 0; }
+.jobs-view__ask { border-color: var(--color-warn); }
+.jobs-view__detail { width: 100%; max-height: 180px; margin-top: 0; font-family: var(--font-mono-stack); font-size: 12px; }
+.jobs-view__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.jobs-view__bot { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 20px; color: var(--color-text-secondary); }
+button.jobs-view__bot:hover { color: var(--color-text-primary); }
+.card__actions.jobs-view__actions { width: 100%; margin: 6px 0 0; padding: 0; }
+.jobs-view__buttons { display: flex; align-items: center; gap: 6px; margin: 2px 0 0 -8px; }
+.durable-job__status.is-paused { background: var(--color-bg-hover); color: var(--color-text-primary); }

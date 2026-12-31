@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CardBody, Row } from '@shared/types';
 import { api, openPopup } from '../../lib/api';
+import { isGateTool } from '../../lib/gate';
 import { useStore } from '../../store';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
@@ -30,7 +31,8 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
   const { busy, error, run } = useBusy();
   const pending = body.status === 'pending';
   const decide = (d: 'allow' | 'always' | 'deny') => run(d, () => api.approve(body.approvalId, d));
-  const name = body.toolkit ? humanizeToolkit(body.toolkit) : prettyTool(body.tool);
+  const gate = isGateTool(body.tool);
+  const name = body.toolkit ? humanizeToolkit(body.toolkit) : gate ? 'On your computer' : prettyTool(body.tool);
   return (
     <div className={`card approval-card${pending ? '' : ' is-resolved'}`}>
       <div className="card__head">
@@ -45,7 +47,7 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
         <>
           <div className="card__actions">
             <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('deny')}>Don't allow</button>
-            <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>Always allow</button>
+            <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>{gate ? 'Allow for this whole job' : 'Always allow'}</button>
             <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow</button>
           </div>
           {error && <div className="card__error">{error}</div>}
@@ -53,7 +55,7 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
       ) : (
         <div className={`card__outcome is-${body.status}`}>
           <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
-          {APPROVAL_OUTCOME[body.status] ?? body.status}
+          {gate && body.status === 'always' ? 'Allowed for that job' : APPROVAL_OUTCOME[body.status] ?? body.status}
         </div>
       )}
     </div>

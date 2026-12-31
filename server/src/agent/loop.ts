@@ -1,4 +1,4 @@
-import { db, now } from '../db.js';
+import { addColumn, db, now } from '../db.js';
 import { MAX_PROGRAM } from '../macro-guard.js';
 import { newId } from '../lib/ids.js';
 import { describeRunError } from '../lib/run-error.js';
@@ -15,6 +15,7 @@ import { transitionJob } from '../grok-db.js';
 import { testFlag } from '../grok-guard.js';
 import { addUsage, budgetState, workspaceFor } from '../access.js';
 import type { Span } from '@opentelemetry/api';
+import { backToWaiting, beginTurn, closeJob, gateRow, heldRef, holdTrigger, onGateClose, openJob, runningJob, setControls, trustJob, type GateRow } from '../job-gate.js';
 import { audit, content, contextFrom, ctxOf, endSpan, setAttrs, startSpan, traceparentOf } from '../lib/telemetry.js';
 
 /**
@@ -72,7 +73,7 @@ const scheduledGrok = new Set<string>();
  * The work waiting behind each bot's current turn, in order. A waiting item can be deleted, or sent to other bots
  * instead (handOffWaiting); either way it is taken off this list, and its place in the queue then does nothing.
  */
-type Waiting = WaitingItem & { trigger: Trigger };
+type Waiting = WaitingItem & { trigger: Trigger; /** Its entry in the job gate (job-gate.ts). */ job: string };
 const waiting = new Map<string, Waiting[]>();
 
 function describeTrigger(t: Trigger): Pick<WaitingItem, 'kind' | 'label' | 'text' | 'movable'> {
@@ -102,7 +103,7 @@ function takeWaiting(botId: string, id: string): Waiting | null {
 }
 
 /** What is waiting behind this bot's current turn, oldest first. */
-export const waitingFor = (botId: string): WaitingItem[] => (waiting.get(botId) ?? []).map(({ trigger: _t, ...w }) => w);
+export const waitingFor = (botId: string): WaitingItem[] => (waiting.get(botId) ?? []).map(({ trigger: _t, job: _j, ...w }) => w);
 
 const findWaiting = (id: string) => { for (const list of waiting.values()) { const w = list.find((x) => x.id === id); if (w) return w; } return null; };
 
@@ -114,6 +115,7 @@ export function deleteWaiting(id: string): boolean {
   const w = findWaiting(id);
   if (!w || !w.movable) return false;
   takeWaiting(w.botId, id);
+  closeJob(w.job, 'stopped', 'Deleted from the queue');
   appendRow(w.botId, 'event', { type: 'event', event: 'bot-message', text: `Deleted from the queue: ${w.label}` });
   reportTurnEnd({ botId: w.botId, trigger: w.trigger, outcome: 'removed', replies: [] });
   return true;
@@ -139,18 +141,24 @@ export function handOffWaiting(id: string, toBotIds: string[]): boolean {
     else if (t.type === 'system') enqueue(to, t);
   }
   const names = targets.map((to) => getBotRow(to)?.name ?? to).join(', ');
+  closeJob(w.job, 'stopped', `Handed to ${names}`);
   appendRow(w.botId, 'event', { type: 'event', event: 'bot-message', text: `Handed to ${names}: ${w.label}` });
   return true;
 }
 
-export function enqueue(botId: string, trigger: Trigger) {
+/** Queues work for a bot. `job` is its entry in the job gate when it was held there and now goes on. */
+export function enqueue(botId: string, trigger: Trigger, job?: string) {
   if (trigger.type === 'grok') {
+    if (heldRef(trigger.jobId)) return; // paused: resuming it sends it again
     if (scheduledGrok.has(trigger.jobId)) return;
     scheduledGrok.add(trigger.jobId);
   }
   // A new message from the user supersedes whatever is waiting for their approval.
   if (trigger.type === 'user') expireApprovals(botId);
-  const item: Waiting = { id: newId('wait'), botId, ...describeTrigger(trigger), queuedAt: now(), trigger };
+  const what = describeTrigger(trigger);
+  const owner = getBotRow(botId)?.user_id as string | undefined;
+  const gate = job ?? (owner ? openJob({ userId: owner, botId, kind: 'turn', source: trigger.type, title: trigger.type === 'routine' ? trigger.name : what.text, ref: trigger.type === 'grok' ? trigger.jobId : undefined }) : '');
+  const item: Waiting = { id: newId('wait'), botId, ...what, queuedAt: now(), trigger, job: gate };
   waiting.set(botId, [...(waiting.get(botId) ?? []), item]);
   emitWaiting(botId);
   const prev = queues.get(botId) ?? Promise.resolve();
@@ -159,11 +167,15 @@ export function enqueue(botId: string, trigger: Trigger) {
   const next = prev
     .then(async () => {
       if (!takeWaiting(botId, item.id)) return;
+      beginTurn(botId, gate);
       try {
         const r = await runTurn(botId, trigger);
+        if (!r && trigger.type === 'grok' && (db.prepare('SELECT status FROM grok_jobs WHERE id=?').get(trigger.jobId) as any)?.status === 'queued') backToWaiting(botId, gate);
+        else closeJob(gate, r ? GATE_END[r.outcome] : 'failed', r ? r.error ?? (r.outcome === 'needs_input' ? 'Asked you a question' : null) : 'It did not start; its chat says why');
         // A turn that did not start (the bot was deleted, a Grok job already closed) wrote nothing.
         reportTurnEnd({ botId, trigger, ...(r ?? { outcome: 'failed', replies: [], error: 'the turn did not run' }) });
       } catch (e: any) {
+        closeJob(gate, 'failed', String(e?.message ?? e));
         reportTurnEnd({ botId, trigger, outcome: 'failed', replies: [], error: String(e?.message ?? e) });
         throw e;
       }
@@ -179,6 +191,36 @@ export function enqueue(botId: string, trigger: Trigger) {
     }
   });
 }
+
+const GATE_END = { completed: 'done', needs_input: 'done', failed: 'failed', stopped: 'stopped', removed: 'stopped' } as const;
+
+/** Pausing, resuming and stopping a turn from the Jobs page. One that is running holds at its next step (holdStep). */
+const waitingJob = (r: GateRow) => (waiting.get(r.bot_id) ?? []).find((w) => w.job === r.id);
+setControls('turn', {
+  pause(r) {
+    const w = waitingJob(r);
+    if (!w) return;
+    holdTrigger(r.id, w.trigger);
+    takeWaiting(r.bot_id, w.id);
+  },
+  resume(r) {
+    if (!r.held_trigger) return;
+    holdTrigger(r.id, null);
+    enqueue(r.bot_id, JSON.parse(r.held_trigger) as Trigger, r.id);
+  },
+  stop(r) {
+    if (runningJob(r.bot_id) === r.id) {
+      interrupt(r.bot_id);
+      return;
+    }
+    const w = waitingJob(r);
+    const trigger = w?.trigger ?? (r.held_trigger ? JSON.parse(r.held_trigger) as Trigger : null);
+    if (w) takeWaiting(r.bot_id, w.id);
+    closeJob(r.id, 'stopped', 'Stopped before it began');
+    if (r.ref) transitionJob(r.ref, ['queued'], 'cancelled', { finished_at: now(), end_reason: 'stopped in HQ' }, { excerpt: 'stopped in HQ' });
+    if (trigger) reportTurnEnd({ botId: r.bot_id, trigger, outcome: 'removed', replies: [] });
+  },
+});
 
 export function interrupt(botId: string) {
   expireApprovals(botId);
@@ -298,6 +340,16 @@ function patchToolRow(botId: string, seq: number, patch: Partial<ToolCallBody>) 
 
 // ---------- approvals ----------
 
+/**
+ * `gate` marks a question of the job gate that outlives the call it was asked for: 'worker' (the durable worker, which
+ * sleeps until it is answered) or 'hook' (a Hermes command, which can only wait minutes: a later yes is kept for it).
+ * New messages, the time limit and restarts do not expire those. `note` is what was asked, as the card showed it.
+ */
+addColumn('approvals', 'gate', 'TEXT');
+addColumn('approvals', 'gate_job', 'TEXT');
+addColumn('approvals', 'note', 'TEXT');
+addColumn('approvals', 'used_at', 'INTEGER');
+
 export type ApprovalDecision = 'allow' | 'deny' | 'expired';
 
 /** Longest a tool call waits for the user. Kept under the engines' 30 minute tool timeout. */
@@ -312,6 +364,8 @@ function setApprovalCard(botId: string, rowSeq: number, approvalId: string, stat
   }
 }
 
+/** Questions that belong to the running turn, and go with it. */
+const turnApprovals = (botId: string) => db.prepare("SELECT * FROM approvals WHERE bot_id=? AND status='pending' AND gate IS NULL").all(botId) as any[];
 const pendingApprovals = (botId: string) => db.prepare("SELECT * FROM approvals WHERE bot_id=? AND status='pending'").all(botId) as any[];
 
 /** Put an approval card in the conversation and wait for the user's answer. */
@@ -324,11 +378,13 @@ export async function requestApproval(
   const { userId, botId } = who;
   const approvalId = newId('apr');
   const tk = pol.toolkit ? await toolkitInfo(pol.toolkit).catch(() => undefined) : undefined;
+  const title = `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`;
+  const detail = describeArgs(args);
   const card = appendRow(botId, 'card', {
-    type: 'card', card: 'approval', approvalId, title: `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`,
-    detail: describeArgs(args), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending',
+    type: 'card', card: 'approval', approvalId, title,
+    detail, tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending',
   });
-  db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, '', pol.key, 'pending', now());
+  db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,gate_job,note) VALUES (?,?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, '', pol.key, 'pending', now(), runningJob(botId), JSON.stringify({ title, detail }));
   const span = spanForTool(botId, rowSeq);
   span?.addEvent('approval.requested', { 'bothq.approval.id': approvalId, 'bothq.approval.tool': pol.key });
   audit({ userId, botId, actor: `bot:${botId}`, action: 'approval.request', target: pol.key, outcome: 'pending', detail: { approvalId, toolkit: pol.toolkit, args }, span });
@@ -336,6 +392,7 @@ export async function requestApproval(
   if (rowSeq !== null) patchToolRow(botId, rowSeq, { status: 'awaiting-approval' });
   setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key), since: now() } });
   hub.emit(userId, { type: 'tasks', botId });
+  hub.emit(userId, { type: 'jobs' });
   emitBot(botId);
 
   let timer: NodeJS.Timeout | undefined;
@@ -356,7 +413,91 @@ export async function requestApproval(
     else setLive(botId, { isRunning: false, activity: null, awaiting: null, startedAt: null });
   }
   hub.emit(userId, { type: 'tasks', botId });
+  hub.emit(userId, { type: 'jobs' });
   return decision;
+}
+
+// The gate's own questions (see addColumn above).
+
+export interface GateQuestion {
+  userId: string; botId: string; gate: 'worker' | 'hook'; jobId: string | null;
+  /** What the yes is for: asking again with the same id finds the same question. */
+  callId: string;
+  key: 'gate:command' | 'gate:file' | 'gate:tool';
+  /** "run a command", as in "Allow Gus to run a command?" */
+  title: string;
+  /** All of what would be done, and why it asks. */
+  shown: string; why: string;
+}
+export interface GateApproval { id: string; status: 'pending' | 'allowed' | 'denied'; /** The job it was asked in. */ jobId: string | null }
+const gateStatus = (s: string): GateApproval['status'] => (s === 'pending' ? 'pending' : s === 'allowed' || s === 'always' ? 'allowed' : 'denied');
+
+/** The newest question asked under this id that was not used up yet. */
+export function gateApproval(botId: string, callId: string): GateApproval | null {
+  const r = db.prepare("SELECT id,status,gate_job FROM approvals WHERE bot_id=? AND call_id=? AND gate IS NOT NULL AND used_at IS NULL AND (gate='worker' OR COALESCE(resolved_at,created_at)>?) ORDER BY created_at DESC, rowid DESC LIMIT 1").get(botId, callId, now() - HOOK_DAY_MS) as any;
+  return r ? { id: r.id, status: gateStatus(r.status), jobId: r.gate_job } : null;
+}
+
+/** An answer counts for one step. */
+export const useApproval = (id: string) => { db.prepare('UPDATE approvals SET used_at=? WHERE id=?').run(now(), id); };
+
+const showGateQuestion = (botId: string) => {
+  const ap = pendingApprovals(botId).find((a) => a.gate);
+  if (ap && !turns.has(botId) && !getLive(botId).question) setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: ap.created_at }, awaiting: { reason: noteOf(ap).title, since: ap.created_at } });
+};
+const noteOf = (ap: any): { title: string; detail: string } => { try { return JSON.parse(ap.note); } catch { return { title: humanizeSlug(ap.tool), detail: '' }; } };
+
+/** Asks the owner, and returns at once: a card in the chat, the Jobs page and the bot's "waiting for you". */
+export function askGate(q: GateQuestion): GateApproval {
+  const have = gateApproval(q.botId, q.callId);
+  if (have) return have;
+  const id = newId('apr');
+  const title = `Allow ${getBotRow(q.botId).name} to ${q.title}?`;
+  const detail = describeArgs({ program: q.shown, why: q.why });
+  const card = appendRow(q.botId, 'card', { type: 'card', card: 'approval', approvalId: id, title, detail, tool: q.key, args: null, status: 'pending' });
+  db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,gate,gate_job,note) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, q.botId, card.seq, q.callId, q.key, 'pending', now(), q.gate, q.jobId, JSON.stringify({ title, detail }));
+  audit({ userId: q.userId, botId: q.botId, actor: `bot:${q.botId}`, action: 'approval.request', target: q.key, outcome: 'pending', detail: { approvalId: id, job: q.jobId, why: q.why, shown: content(q.shown) }, span: turns.get(q.botId)?.span });
+  db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(q.botId);
+  if (turns.has(q.botId) && q.gate === 'hook') setLive(q.botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: title, since: now() } });
+  else showGateQuestion(q.botId);
+  hub.emit(q.userId, { type: 'tasks', botId: q.botId });
+  hub.emit(q.userId, { type: 'jobs' });
+  emitBot(q.botId);
+  return { id, status: 'pending', jobId: q.jobId };
+}
+
+/** Waits up to `ms` for the owner's answer; the question stays open after that. */
+export async function waitForGate(botId: string, id: string, ms: number): Promise<GateApproval['status']> {
+  let timer: NodeJS.Timeout | undefined;
+  await new Promise<void>((ok) => { waiters.set(id, { botId, resolve: () => ok() }); timer = setTimeout(ok, ms); });
+  clearTimeout(timer);
+  waiters.delete(id);
+  return gateStatus((db.prepare('SELECT status FROM approvals WHERE id=?').get(id) as any)?.status ?? 'expired');
+}
+
+type GateAnswer = { id: string; botId: string; gate: 'worker' | 'hook'; jobId: string | null; callId: string; allowed: boolean; /** Something was still waiting for it. */ heard: boolean };
+const gateListeners = new Set<(a: GateAnswer) => void>();
+export const onGateAnswer = (fn: (a: GateAnswer) => void) => { gateListeners.add(fn); };
+
+function gateAnswered(ap: any, allowed: boolean) {
+  const heard = waiters.has(ap.id);
+  waiters.get(ap.id)?.resolve(allowed ? 'allow' : 'deny');
+  if (!pendingApprovals(ap.bot_id).length) {
+    if (turns.has(ap.bot_id)) setLive(ap.bot_id, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
+    else if (!getLive(ap.bot_id).question) setLive(ap.bot_id, { isRunning: false, activity: null, awaiting: null, startedAt: null });
+  }
+  for (const fn of gateListeners) { try { fn({ id: ap.id, botId: ap.bot_id, gate: ap.gate, jobId: ap.gate_job, callId: ap.call_id, allowed, heard }); } catch (e) { console.warn('[gate] answer listener failed', e); } }
+}
+
+/** A durable job that ended, or any job that was stopped, takes its open questions with it. */
+onGateClose((jobId, end) => {
+  for (const ap of db.prepare("SELECT id FROM approvals WHERE gate_job=? AND gate IS NOT NULL AND status='pending' AND (gate='worker' OR ?='stopped')").all(jobId, end) as any[]) expireApproval(ap.id);
+});
+
+/** Everything waiting for this person's yes or no, oldest first. */
+export function openApprovals(userId: string) {
+  return (db.prepare("SELECT a.*, b.name bot_name FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending' ORDER BY a.created_at").all(userId) as any[])
+    .map((a) => ({ id: a.id as string, botId: a.bot_id as string, jobId: a.gate_job as string | null, tool: a.tool as string, createdAt: a.created_at as number, ...noteOf(a) }));
 }
 
 function expireApproval(approvalId: string) {
@@ -365,18 +506,26 @@ function expireApproval(approvalId: string) {
     db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(now(), approvalId);
     audit({ userId: getBotRow(ap.bot_id)?.user_id, botId: ap.bot_id, actor: 'system', action: 'approval.decision', target: ap.tool, outcome: 'expired', detail: { approvalId } });
     setApprovalCard(ap.bot_id, ap.row_seq, approvalId, 'expired');
+    if (ap.gate) return gateAnswered(ap, false);
   }
   waiters.get(approvalId)?.resolve('expired');
 }
 
 export function expireApprovals(botId: string) {
-  for (const ap of pendingApprovals(botId)) expireApproval(ap.id);
+  for (const ap of turnApprovals(botId)) expireApproval(ap.id);
 }
 
-/** After a restart nothing is waiting on old approval cards any more. */
+/** A yes to a Hermes command counts for a day. */
+const HOOK_DAY_MS = 86_400_000;
+
+/** After a restart nothing is waiting on old approval cards any more, except the gate's own questions. */
 export function expireStaleApprovals() {
-  for (const ap of db.prepare("SELECT id FROM approvals WHERE status='pending'").all() as any[]) expireApproval(ap.id);
+  for (const ap of db.prepare("SELECT id FROM approvals WHERE status='pending' AND (gate IS NULL OR (gate='hook' AND created_at<?))").all(now() - HOOK_DAY_MS) as any[]) expireApproval(ap.id);
+  for (const b of db.prepare("SELECT DISTINCT bot_id FROM approvals WHERE status='pending' AND gate IS NOT NULL").all() as any[]) showGateQuestion(b.bot_id);
 }
+
+/** Whether answering this takes the owner in person: it lets a program run on their computer. */
+export const isGateApproval = (approvalId: string) => String((db.prepare('SELECT tool FROM approvals WHERE id=?').get(approvalId) as any)?.tool ?? '').startsWith('gate:');
 
 /** Resolve an approval card from the UI. */
 export function resolveApproval(userId: string, approvalId: string, decision: 'allow' | 'always' | 'deny') {
@@ -384,13 +533,17 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (!ap || ap.user_id !== userId) throw new Error('not found');
   if (ap.status !== 'pending') return;
   const waiter = waiters.get(approvalId);
-  if (!waiter) return expireApproval(approvalId);
+  if (!waiter && !ap.gate) return expireApproval(approvalId);
   const status = decision === 'deny' ? 'denied' : decision === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
-  if (decision === 'always') db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')").run(userId, ap.tool);
+  // "Always" on a gate question is for this job, not for every command there will ever be.
+  if (decision === 'always' && ap.tool.startsWith('gate:')) { if (ap.gate_job && gateRow(ap.gate_job)) trustJob(ap.gate_job); }
+  else if (decision === 'always') db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')").run(userId, ap.tool);
   audit({ userId, botId: ap.bot_id, actor: 'user', action: 'approval.decision', target: ap.tool, outcome: status, detail: { approvalId }, span: turns.get(ap.bot_id)?.span });
   setApprovalCard(ap.bot_id, ap.row_seq, approvalId, status);
-  waiter.resolve(decision === 'deny' ? 'deny' : 'allow');
+  hub.emit(userId, { type: 'jobs' });
+  if (ap.gate) return gateAnswered(ap, decision !== 'deny');
+  waiter!.resolve(decision === 'deny' ? 'deny' : 'allow');
 }
 
 /** Longest program shown on an approval card. */
@@ -807,7 +960,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     // An approval asked for outside this turn may still be waiting, and a question the bot just asked (ask_user)
     // ends the turn on purpose; leave that waiting state alone so the bot does not read as idle.
     if (!pendingApprovals(botId).length && !getLive(botId).question) setLive(botId, { isRunning: false, activity: null, awaiting: null, startedAt: null, caption: null, grokJobId: null });
-    else setLive(botId, { isRunning: false, caption: null });
+    else { setLive(botId, { isRunning: false, caption: null }); showGateQuestion(botId); }
     emitBot(botId);
   }
   return result;

@@ -183,6 +183,23 @@ const permissionMode = (): 'ask' | 'allow' | 'deny' => {
   return v === 'allow' || v === 'deny' ? v : 'ask';
 };
 
+async function gatePermission(botId: string, call: any): Promise<{ outcome: 'allow' | 'deny'; why: string } | null> {
+  const [{ gateRow, holdStep, runningJob }, { judgeForOwner }, { requestApproval }] = await Promise.all([import('./job-gate.js'), import('./gate-hook.js'), import('./agent/loop.js')]);
+  const held = await holdStep(botId, 25 * 60_000);
+  if (held !== 'go') return { outcome: 'deny', why: `the job was ${held}` };
+  const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as any)?.user_id;
+  const raw = call.rawInput?.command;
+  const command = Array.isArray(raw) ? raw.join(' ') : typeof raw === 'string' ? raw : null;
+  // Programs of other accounts run in the sandbox, which contains them.
+  if (!userId || !command || !ownsComputer(userId)) return null;
+  const v = judgeForOwner(botId, [{ tool: 'terminal', command }]);
+  if (v.verdict === 'block') return { outcome: 'deny', why: `never allowed: ${v.why}` };
+  const job = runningJob(botId);
+  if (v.verdict === 'allow' || (job && gateRow(job)?.trusted)) return null;
+  const answer = await requestApproval({ userId, botId }, { key: 'gate:command', title: 'run a command' }, { program: command, why: v.why }, null);
+  return { outcome: answer === 'allow' ? 'allow' : 'deny', why: `asked: ${v.why}` };
+}
+
 async function permission(a: Agent, m: any) {
   const opts: any[] = Array.isArray(m.params?.options) ? m.params.options : [];
   const allowPick = opts.find((o) => o.kind === 'allow_once') ?? opts.find((o) => String(o.kind).startsWith('allow'));
@@ -200,6 +217,11 @@ async function permission(a: Agent, m: any) {
   const owner = () => (db.prepare('SELECT user_id FROM bots WHERE id=?').get(a.botId) as any)?.user_id ?? null;
   const record = (outcome: string, why: string) =>
     audit({ userId: owner(), botId: a.botId, actor: `harness:${a.harness}`, action: 'harness.permission', target: key, outcome, detail: { why, title, locations: call.locations } });
+  // The gate first, whatever the setting below says: a paused or stopped job, and commands that are risky or never run.
+  try {
+    const gate = await gatePermission(a.botId, call);
+    if (gate) { record(gate.outcome, gate.why); return reply(gate.outcome === 'allow' ? allowPick : denyPick); }
+  } catch (e: any) { record('deny', `gate: ${e?.message ?? e}`); return reply(denyPick); }
   if (mode === 'allow') { record('allow', 'mode=allow'); return reply(allowPick); }
   if (mode === 'deny') { record('deny', 'mode=deny'); return reply(denyPick); }
 

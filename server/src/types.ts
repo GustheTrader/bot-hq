@@ -507,6 +507,8 @@ export type ServerEvent =
   | { type: 'routines'; botId: string }
   | { type: 'waiting'; botId: string }
   | { type: 'tasks'; botId: string }
+  /** The Jobs page: a job moved, or a question for the owner was asked or answered (job-gate.ts). */
+  | { type: 'jobs' }
   | { type: 'board' }
   | { type: 'memories'; botId: string }
   | { type: 'connections' }

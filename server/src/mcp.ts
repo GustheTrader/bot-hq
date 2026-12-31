@@ -1,3 +1,5 @@
+import { checkHermesStep } from './gate-hook.js';
+import { heldAnswer } from './job-gate.js';
 import { DURABLE_TOOLS, piDurableAllowed } from './pi-durable.js';
 import crypto from 'node:crypto';
 import { CHEAPER, savedKeys } from './provider-keys.js';
@@ -118,6 +120,8 @@ async function runTool(botId: string, userId: string, name: string, args: any, r
 async function runToolUnaudited(botId: string, userId: string, name: string, args: any, rowSeq: number | null, inner: boolean): Promise<CallResult> {
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage, depth: turnDepth(botId) };
   try {
+    const held = await heldAnswer(botId);
+    if (held) { noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Held at the gate' }); return text(held); }
     const own = toolMap.get(name);
     // Not offered without COMPOSIO_API_KEY (DATA_DIR only); a call made anyway gets the reason, not a crash.
     if (own && NEEDS_COMPOSIO.has(name) && !composioEnabled()) return text(COMPOSIO_OFF, true);
@@ -235,6 +239,8 @@ async function callMacro(botId: string | null, name: string, args: any): Promise
   const userId: string = bot.user_id;
   const rowSeq = await claimToolRow(botId, name);
   try {
+    const held = await heldAnswer(botId);
+    if (held) { noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Held at the gate' }); return text(held); }
     if (!macroToolReads(name)) {
       const program = name === 'ExecuteCode';
       const key = program ? 'MACRO_EXECUTE_CODE' : `MACRO_${name}`;
@@ -305,6 +311,8 @@ async function callCheaper(botId: string | null, name: string, args: any, key: s
   const userId: string = bot.user_id;
   const rowSeq = await claimToolRow(botId, name);
   try {
+    const held = await heldAnswer(botId);
+    if (held) { noteToolOutcome(botId, rowSeq, { status: 'denied', summary: 'Held at the gate' }); return text(held); }
     const policy = `CHEAPER_${name}`;
     const mode = (db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, policy) as any)?.mode;
     if (mode === 'blocked') {
@@ -374,6 +382,15 @@ mcpApi.post('/:bot/macro', async (c) => {
   return answer ? c.json(answer) : c.body(null, 202);
 });
 mcpApi.all('/:bot/macro', (c) => c.body(null, 405, { Allow: 'POST' }));
+
+/** Hermes' own commands and file writes, asked about by its hook before each one (gate-hook.ts). */
+mcpApi.post('/:bot/gate', async (c) => {
+  const who = caller(c.req.param('bot'), c.req.header('authorization'));
+  if (!who) return c.json({ error: 'Unauthorized' }, 401);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Bad JSON' }, 400); }
+  return c.json(who.botId ? await checkHermesStep(who.botId, body) : {});
+});
 
 mcpApi.post('/:bot', async (c) => {
   const who = caller(c.req.param('bot'), c.req.header('authorization'));
