@@ -18,7 +18,7 @@ import { attachLivekitRelay, proxyLivekit } from './livekit-proxy.js';
 import { a2uiApi, attachA2uiRelay } from './a2ui-relay.js';
 import { initRoutines } from './routines.js';
 import { initTriggers } from './triggers.js';
-import { initProactive } from './proactive.js';
+import { initProactive, noteCheckinTurn } from './proactive.js';
 import { initSubagents } from './agent/subagents.js';
 import { initRooms } from './agent/rooms.js';
 import { checkinsApi } from './routes-proactive.js';
@@ -38,7 +38,7 @@ import { avatarsApi, personasApi } from './routes-avatars.js';
 import { startBackupSchedules } from './github-backup.js';
 import { spacesApi } from './routes-spaces.js';
 import { launchApi } from './routes-launch.js';
-import { enqueue, expireStaleApprovals } from './agent/loop.js';
+import { enqueue, expireStaleApprovals, onTurnEnd } from './agent/loop.js';
 import { restorePendingQuestions } from './store.js';
 import { desSelfTest } from './lib/des.js';
 import { handleApiError } from './lib/http-errors.js';
@@ -178,6 +178,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   startLeadsMirrorRetryLive(); // retries leads the Sheet could not take (Notion is already the record)
   startBackupSchedules(); // each person's GitHub backup schedule
 initProactive(enqueue);
+  onTurnEnd(noteCheckinTurn); // whether a check-in ended in silence is what the prompt's silent streak counts
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
 // Build-flow, Home Service, Code Mode and Redis as children of Bot HQ, when SERVICES says so (off by default).
 startServices();

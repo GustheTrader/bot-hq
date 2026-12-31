@@ -1,5 +1,6 @@
 import { addColumn, db, now } from './db.js';
 import { dueSlot, firedSlot, userWindow } from './lib/checkin-slots.js';
+import type { TurnEnd } from './agent/loop.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -70,6 +71,21 @@ export function setCheckins(userId: string, p: { enabled?: boolean; times?: stri
     ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, times=excluded.times, timezone=excluded.timezone, instructions=excluded.instructions, updated_at=excluded.updated_at`)
     .run(userId, (p.enabled ?? cur.enabled) ? 1 : 0, JSON.stringify(times), tz, instructions.trim(), now());
   return getCheckins(userId);
+}
+
+/**
+ * A check-in turn ended, so the streak is one longer or back to zero.
+ *
+ * Nothing called `noteCheckinOutcome` before this, so `silent_streak` stayed at 0 and the prompt never reached
+ * "you have stayed silent several times in a row". Only a turn that ran to the end counts: one that failed,
+ * was stopped, or never ran says nothing about whether the bot chose to stay quiet.
+ */
+export function noteCheckinTurn(e: Pick<TurnEnd, 'botId' | 'trigger' | 'outcome' | 'replies'>) {
+  if (e.trigger.type !== 'system' || !e.trigger.text.startsWith('[check-in]')) return;
+  if (e.outcome !== 'completed') return;
+  const owner = db.prepare('SELECT user_id FROM bots WHERE id=? AND is_primary=1').get(e.botId) as { user_id?: string } | undefined;
+  if (!owner?.user_id) return;
+  noteCheckinOutcome(owner.user_id, e.replies.length > 0);
 }
 
 /** Record whether the last check-in produced a message (used to back off when the bot keeps staying silent). */
