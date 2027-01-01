@@ -61,7 +61,8 @@ export function openskyAnswer(stdout: string): { ok: boolean; text: string } {
   return last ?? { ok: false, text: 'OpenSky gave no answer.' };
 }
 
-function run(request: string, display: string): Promise<string> {
+/** One OpenSky run on a screen. Exported for the check in scripts; bots go through askOpensky. */
+export function runOpensky(request: string, display: string): Promise<string> {
   const asRoot = process.getuid?.() === 0;
   const home = `/var/tmp/opensky-${UID}`;
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -90,7 +91,7 @@ export async function askOpensky(userId: string, botId: string, a: { question?: 
   if (!openskyReady()) throw new OpenskyError('OpenSky is not set up on this server.');
   if (!ownsComputer(userId)) throw new OpenskyError('OpenSky is only for the bots of this computer’s owner.');
   const screen = await readyScreen(userId, botId);
-  const r = openskyAnswer(await run(request, displayFor(screen.screenId)));
+  const r = openskyAnswer(await runOpensky(request, displayFor(screen.screenId)));
   if (!r.ok) throw new OpenskyError(r.text);
   return r.text;
 }
