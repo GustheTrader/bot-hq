@@ -114,6 +114,35 @@ function tick() {
   }
 }
 
+/** A check-in prompt has to stay short: eight of anything is enough to see the shape of the day. */
+const MAX_LISTED = 8;
+/** A check-in prompt has to stay short: no single name, title or error gets to fill it. */
+const MAX_ENTRY_CHARS = 120;
+/** A failure gets one short line; the bot can read the rest from the routine if it matters. */
+const MAX_ERROR_CHARS = 60;
+
+/** One line, cut to length, so a stack trace or a pasted essay cannot take over the prompt. */
+const brief = (s: unknown, n = MAX_ENTRY_CHARS) => {
+  const text = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > n ? `${text.slice(0, n - 1)}…` : text;
+};
+
+/** Say how many were left out rather than dropping them silently. */
+const listed = (items: string[], total = items.length, n = MAX_LISTED) => {
+  const shown = items.slice(0, n).map((i) => brief(i)).join('; ');
+  return total <= Math.min(items.length, n) ? shown : `${shown}; and ${total - Math.min(items.length, n)} more`;
+};
+
+/**
+ * At most `MAX_LISTED` rows plus the exact number that matched, in one query: the prompt keeps a true total without
+ * reading every row. `COUNT(*) OVER ()` is evaluated before `LIMIT`, so `total` is the full count. Every caller orders
+ * its rows, or the eight shown would be whichever ones the planner happened to reach first.
+ */
+function capped<T>(sql: string, ...params: unknown[]): { rows: T[]; total: number } {
+  const rows = db.prepare(`${sql} LIMIT ${MAX_LISTED}`).all(...params) as any[];
+  return { rows: rows as T[], total: (rows[0]?.total as number | undefined) ?? 0 };
+}
+
 export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
   if (!primary || !enqueueFn) return;
@@ -121,17 +150,17 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && now() - lastUser.t < 20 * 60_000) return;
 
-  const needsInput = db.prepare("SELECT b.name, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' LIMIT 10").all(userId) as any[];
+  const needsInput = capped<any>("SELECT b.name, t.title, COUNT(*) OVER () AS total FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' ORDER BY t.created_at, t.id", userId);
   const since = now() - 12 * 3600_000;
-  const routineRuns = db.prepare("SELECT b.name bot, r.name, r.last_status, r.last_error FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
-  const pendingApprovals = db.prepare("SELECT b.name bot, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[];
-  const otherBots = db.prepare("SELECT name, label FROM bots WHERE user_id=? AND is_primary=0").all(userId) as any[];
+  const routineRuns = capped<any>("SELECT b.name bot, r.name, r.last_status, r.last_error, COUNT(*) OVER () AS total FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ? ORDER BY (r.last_status='failed') DESC, r.last_run_at DESC, r.id", userId, since);
+  const pendingApprovals = capped<any>("SELECT b.name bot, a.tool, COUNT(*) OVER () AS total FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending' ORDER BY a.created_at, a.id", userId);
+  const otherBots = capped<any>('SELECT name, label, COUNT(*) OVER () AS total FROM bots WHERE user_id=? AND is_primary=0 ORDER BY created_at, id', userId);
 
   const context = [
-    needsInput.length ? `Tasks waiting on the user: ${needsInput.map((t) => `${t.title} (${t.name})`).join('; ')}` : 'No tasks waiting on the user.',
-    pendingApprovals.length ? `Pending approvals: ${pendingApprovals.map((a) => `${a.bot}: ${a.tool}`).join('; ')}` : 'No pending approvals.',
-    routineRuns.length ? `Routines that ran in the last 12h: ${routineRuns.map((r) => `${r.name} (${r.bot})${r.last_status === 'failed' ? ` [failed: ${r.last_error}]` : ''}`).join('; ')}` : 'No routines ran in the last 12h.',
-    otherBots.length ? `Team: ${otherBots.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`).join(', ')}` : '',
+    needsInput.total ? `Tasks waiting on the user: ${listed(needsInput.rows.map((t) => `${t.title} (${t.name})`), needsInput.total)}` : 'No tasks waiting on the user.',
+    pendingApprovals.total ? `Pending approvals: ${listed(pendingApprovals.rows.map((a) => `${a.bot}: ${a.tool}`), pendingApprovals.total)}` : 'No pending approvals.',
+    routineRuns.total ? `Routines that ran in the last 12h: ${listed(routineRuns.rows.map((r) => `${r.name} (${r.bot})${r.last_status === 'failed' ? ` [failed: ${brief(r.last_error, MAX_ERROR_CHARS)}]` : ''}`), routineRuns.total)}` : 'No routines ran in the last 12h.',
+    otherBots.total ? `Team: ${listed(otherBots.rows.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`), otherBots.total)}` : '',
   ].filter(Boolean).join('\n');
 
   const { instructions } = getCheckins(userId);
