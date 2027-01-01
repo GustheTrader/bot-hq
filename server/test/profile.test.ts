@@ -616,14 +616,16 @@ console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offere
     assert.ok(!r.out.offered.includes(n), n);
     assert.ok(!r.out.listed.includes(n), n);
   }
-  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n)), 'nothing else is dropped');
+  // opensky_look is offered only where OpenSky is installed (opensky.test.ts); this probe may run on either kind of computer.
+  const rest = (names: string[]) => names.filter((n) => n !== 'opensky_look');
+  assert.deepEqual(rest(r.out.offered), rest(r.out.all.filter((n: string) => !composioOnly.includes(n))), 'nothing else is dropped');
   assert.ok(r.out.listed.includes('save_file'));
   assert.equal(r.out.call.isError, true);
   assert.match(r.out.call.content[0].text, /COMPOSIO_API_KEY is missing/);
   assert.doesNotMatch(r.out.prompt, /COMPOSIO_|request_app_connection|create_event_routine|list_event_triggers/);
   // With a key (and in legacy, where the key is required) every tool is offered.
   const on = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPOSIO_API_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
-console.log('RESULT ' + JSON.stringify(T.offeredTools().length === T.TOOLS.length));`);
+console.log('RESULT ' + JSON.stringify(T.TOOLS.every((t) => t.name === 'opensky_look' || T.offeredTools().includes(t))));`);
   assert.equal(on.status, 0, on.stderr);
   assert.equal(on.out, true);
 });
