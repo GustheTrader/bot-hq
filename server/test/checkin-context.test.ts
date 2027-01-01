@@ -109,8 +109,9 @@ test('a very long name is cut, so one entry cannot fill the prompt', () => {
   db.prepare('INSERT INTO tasks(id,bot_id,title,state,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(newId('tsk'), botId, long, 'needs_input', now() - 60_000, now());
   const prompt = promptFor(userId);
   assert.ok(prompt.length < 2000, `prompt was ${prompt.length} characters`);
-  const entry = lineFor(prompt, /^Tasks waiting on the user:/).match(/Quarterly planning[^;]*/)?.[0] ?? '';
-  assert.ok(entry.length <= 121, `entry was ${entry.length} characters`);
+  const entry = lineFor(prompt, /^Tasks waiting on the user:/).match(/Quarterly planning[^;]*/)?.[0];
+  assert.ok(entry, 'the long task is one of the eight shown');
+  assert.ok(entry!.length <= 121, `entry was ${entry!.length} characters`);
   assert.match(lineFor(prompt, /^Tasks waiting on the user:/), /and 7 more$/, '15 waiting, 8 shown');
 });
 
