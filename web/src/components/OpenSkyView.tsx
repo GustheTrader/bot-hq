@@ -1,5 +1,5 @@
 import { AppWindow, Download, ExternalLink } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 
 const REPO = 'https://github.com/saadkamal/opensky';
@@ -7,23 +7,31 @@ const VERSION = '0.9.22';
 const file = (name: string) => `${REPO}/releases/download/v${VERSION}/Opensky-${VERSION}-${name}`;
 
 type Os = 'windows' | 'mac' | 'linux';
-const DOWNLOADS: Record<Os, { name: string; url: string; first: string }> = {
+const DOWNLOADS: Record<Os, { name: string; url: string; first?: string }> = {
   windows: { name: 'Windows', url: file('win-x64-Setup.exe'), first: 'Run the installer, then open OpenSky from the Start menu.' },
-  mac: { name: 'Mac (Apple silicon)', url: file('mac-arm64.dmg'), first: 'Open the file and drag OpenSky to Applications.' },
+  mac: { name: 'Mac (Apple silicon)', url: file('mac-arm64.dmg') },
   linux: { name: 'Linux', url: file('linux-x64.AppImage'), first: 'Make the file executable, then run it.' },
 };
 const ORDER: Os[] = ['windows', 'mac', 'linux'];
 
-/** The computer this page is open on; null on a phone or tablet, where OpenSky does not run. */
+/**
+ * The computer this page is open on, when its download is certain. Null on phones and tablets, and on a Mac: browsers
+ * do not say whether it has an Apple chip (there is no Intel version), and an iPad can call itself a Mac.
+ */
 function thisComputer(ua = navigator.userAgent): Os | null {
   if (/Android|iPhone|iPad|Mobile/i.test(ua)) return null;
-  return /Windows/i.test(ua) ? 'windows' : /Mac OS X|Macintosh/i.test(ua) ? 'mac' : /Linux|X11/i.test(ua) ? 'linux' : null;
+  return /Windows/i.test(ua) ? 'windows' : /Linux|X11/i.test(ua) ? 'linux' : null;
 }
 
 /** OpenSky: a desktop agent people install on their own computer, and what the bots can do with it on theirs. */
 export function OpenSkyView() {
   const [bots, setBots] = useState<boolean | null>(null);
-  useEffect(() => { void api.openskyState().then((r) => setBots(r.bots)).catch(() => setBots(false)); }, []);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    void api.openskyState().then((r) => setBots(r.bots)).catch(() => setFailed(true));
+  }, []);
+  useEffect(load, [load]);
   const os = thisComputer();
   return (
     <main className="chat opensky">
@@ -41,7 +49,7 @@ export function OpenSkyView() {
               <a className="btn btn--primary opensky__get" href={DOWNLOADS[os].url} rel="noreferrer noopener"><Download size={16} aria-hidden /> Download for {DOWNLOADS[os].name}</a>
               <p className="opensky__text">{DOWNLOADS[os].first} Setup tests your microphone and helps you choose an AI.</p>
             </>
-          ) : <p className="opensky__text">OpenSky runs on Windows, Mac and Linux. Open this page on that computer to get it.</p>}
+          ) : <p className="opensky__text">OpenSky runs on Windows, Linux, and Macs with an Apple chip (M1 or later). On that computer, choose its download:</p>}
           <p className="opensky__links">
             {ORDER.filter((o) => o !== os).map((o) => <a key={o} className="link-btn" href={DOWNLOADS[o].url} rel="noreferrer noopener">{DOWNLOADS[o].name}</a>)}
             <a className="link-btn" href={REPO} target="_blank" rel="noreferrer noopener">Guide and source <ExternalLink size={12} aria-hidden /></a>
@@ -53,7 +61,9 @@ export function OpenSkyView() {
 
         <section className="opensky__section" aria-labelledby="opensky-bots">
           <h2 id="opensky-bots" className="opensky__h2">For your bots</h2>
-          {bots === null ? <p className="opensky__text" role="status">Checking…</p> : bots ? (
+          {failed ? (
+            <p className="opensky__text" role="alert">Couldn’t check this. <button type="button" className="link-btn" onClick={load}>Try again</button></p>
+          ) : bots === null ? <p className="opensky__text" role="status">Checking…</p> : bots ? (
             <>
               <p className="opensky__text">Your bots can use OpenSky to read their own screens on the server. Try asking one: “Use OpenSky to tell me what’s on your screen.”</p>
               <p className="opensky__text">They can look and scroll with it, not click or type. Each look sends a picture of that bot’s screen to Ollama Cloud, so the bot asks you first. You can change that under Permissions.</p>

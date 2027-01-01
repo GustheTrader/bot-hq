@@ -32,8 +32,11 @@ const MAX_QUESTION = 1000;
 const key = () => savedKeys()['ollama-cloud'] || process.env.OLLAMA_API_KEY || '';
 const cli = () => path.join(DIR, 'bin', 'opensky-cli.js');
 
+/** Only root can start it as its own user. Without that it would run with the server's own access, so it does not run. */
+const canSeparate = () => process.getuid?.() === 0;
+
 /** Installed (server/scripts/install-opensky.sh), with a key for its model, on a computer whose screens are here. */
-export const openskyReady = () => env.localBox && !!key() && fs.existsSync(cli());
+export const openskyReady = () => env.localBox && canSeparate() && !!key() && fs.existsSync(cli());
 
 export class OpenskyError extends Error {}
 
@@ -63,25 +66,27 @@ export function openskyAnswer(stdout: string): { ok: boolean; text: string } {
 
 /** One OpenSky run on a screen. Exported for the check in scripts; bots go through askOpensky. */
 export function runOpensky(request: string, display: string): Promise<string> {
-  const asRoot = process.getuid?.() === 0;
-  const home = `/var/tmp/opensky-${UID}`;
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  if (asRoot) fs.chownSync(home, UID, UID);
+  if (!canSeparate()) throw new OpenskyError('OpenSky needs Bot HQ to run as root, so that it can run as a separate user.');
+  // A new private folder each run: no one can prepare it beforehand, and nothing is kept from one run to the next.
+  const home = fs.mkdtempSync('/var/tmp/opensky-');
+  fs.chownSync(home, UID, UID);
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [cli(), '--json', '--provider', 'custom', '--model', MODEL, request], {
       cwd: home,
       detached: true, // a session of its own, so no terminal: OpenSky then refuses clicks and typing
       stdio: ['ignore', 'pipe', 'ignore'],
-      ...(asRoot ? { uid: UID, gid: UID } : {}),
+      uid: UID,
+      gid: UID,
       env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', DISPLAY: display, OPENSKY_CUSTOM_BASE_URL: MODEL_URL, OPENSKY_CUSTOM_API_KEY: key() },
     });
     let out = '';
     let late = false;
+    const clean = () => fs.rm(home, { recursive: true, force: true }, () => {});
     const stop = () => { try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* already gone */ } };
     const timer = setTimeout(() => { late = true; stop(); }, TIMEOUT_MS);
     p.stdout!.setEncoding('utf8').on('data', (d: string) => { if (out.length < 200_000) out += d; });
-    p.on('error', (e) => { clearTimeout(timer); reject(new OpenskyError(`OpenSky did not start: ${e.message}`)); });
-    p.on('close', () => { clearTimeout(timer); stop(); if (late) reject(new OpenskyError('OpenSky took too long.')); else resolve(out); });
+    p.on('error', (e) => { clearTimeout(timer); clean(); reject(new OpenskyError(`OpenSky did not start: ${e.message}`)); });
+    p.on('close', () => { clearTimeout(timer); stop(); clean(); if (late) reject(new OpenskyError('OpenSky took too long.')); else resolve(out); });
   });
 }
 

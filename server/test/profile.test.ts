@@ -608,7 +608,8 @@ const rpc = async (method, params) => (await app.request('/mcp/bot-own', { metho
 const listed = (await rpc('tools/list', {})).result.tools.map((t) => t.name);
 const call = (await rpc('tools/call', { name: 'request_app_connection', arguments: { toolkit: 'gmail', reason: 'r' } })).result;
 console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offered: T.offeredTools().map((t) => t.name), listed, call, prompt: await Pr.instructionsFor('u-own', 'bot-own') }));`;
-  const r = probe({ DATA_DIR: tmp(), HOME: tmp() }, body);
+  // OPENSKY_DIR is an empty folder, so OpenSky is not installed for this probe, whatever computer runs it.
+  const r = probe({ DATA_DIR: tmp(), HOME: tmp(), OPENSKY_DIR: tmp() }, body);
   assert.equal(r.status, 0, r.stderr);
   const composioOnly = ['list_event_triggers', 'create_event_routine', 'request_app_connection'];
   for (const n of composioOnly) {
@@ -616,16 +617,16 @@ console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offere
     assert.ok(!r.out.offered.includes(n), n);
     assert.ok(!r.out.listed.includes(n), n);
   }
-  // opensky_look is offered only where OpenSky is installed (opensky.test.ts); this probe may run on either kind of computer.
-  const rest = (names: string[]) => names.filter((n) => n !== 'opensky_look');
-  assert.deepEqual(rest(r.out.offered), rest(r.out.all.filter((n: string) => !composioOnly.includes(n))), 'nothing else is dropped');
+  assert.ok(r.out.all.includes('opensky_look'));
+  assert.ok(!r.out.listed.includes('opensky_look'));
+  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n) && n !== 'opensky_look'), 'nothing else is dropped');
   assert.ok(r.out.listed.includes('save_file'));
   assert.equal(r.out.call.isError, true);
   assert.match(r.out.call.content[0].text, /COMPOSIO_API_KEY is missing/);
   assert.doesNotMatch(r.out.prompt, /COMPOSIO_|request_app_connection|create_event_routine|list_event_triggers/);
   // With a key (and in legacy, where the key is required) every tool is offered.
-  const on = probe({ DATA_DIR: tmp(), HOME: tmp(), COMPOSIO_API_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
-console.log('RESULT ' + JSON.stringify(T.TOOLS.every((t) => t.name === 'opensky_look' || T.offeredTools().includes(t))));`);
+  const on = probe({ DATA_DIR: tmp(), HOME: tmp(), OPENSKY_DIR: tmp(), COMPOSIO_API_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
+console.log('RESULT ' + JSON.stringify(T.TOOLS.every((t) => T.offeredTools().includes(t) === (t.name !== 'opensky_look'))));`);
   assert.equal(on.status, 0, on.stderr);
   assert.equal(on.out, true);
 });
