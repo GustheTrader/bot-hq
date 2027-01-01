@@ -114,6 +114,20 @@ function tick() {
   }
 }
 
+/** A check-in prompt has to stay short: eight of anything is enough to see the shape of the day. */
+const MAX_LISTED = 8;
+/** A failure is worth a line, not the stack trace it came with — the bot can look up the rest. */
+const MAX_ERROR_CHARS = 120;
+
+const brief = (s: unknown, n = MAX_ERROR_CHARS) => {
+  const text = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > n ? `${text.slice(0, n - 1)}…` : text;
+};
+
+/** Say how many were left out rather than dropping them silently. */
+const listed = (items: string[], n = MAX_LISTED) =>
+  items.length <= n ? items.join('; ') : `${items.slice(0, n).join('; ')}; and ${items.length - n} more`;
+
 export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
   if (!primary || !enqueueFn) return;
@@ -121,17 +135,17 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && now() - lastUser.t < 20 * 60_000) return;
 
-  const needsInput = db.prepare("SELECT b.name, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' LIMIT 10").all(userId) as any[];
+  const needsInput = db.prepare("SELECT b.name, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input'").all(userId) as any[];
   const since = now() - 12 * 3600_000;
   const routineRuns = db.prepare("SELECT b.name bot, r.name, r.last_status, r.last_error FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
   const pendingApprovals = db.prepare("SELECT b.name bot, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[];
   const otherBots = db.prepare("SELECT name, label FROM bots WHERE user_id=? AND is_primary=0").all(userId) as any[];
 
   const context = [
-    needsInput.length ? `Tasks waiting on the user: ${needsInput.map((t) => `${t.title} (${t.name})`).join('; ')}` : 'No tasks waiting on the user.',
-    pendingApprovals.length ? `Pending approvals: ${pendingApprovals.map((a) => `${a.bot}: ${a.tool}`).join('; ')}` : 'No pending approvals.',
-    routineRuns.length ? `Routines that ran in the last 12h: ${routineRuns.map((r) => `${r.name} (${r.bot})${r.last_status === 'failed' ? ` [failed: ${r.last_error}]` : ''}`).join('; ')}` : 'No routines ran in the last 12h.',
-    otherBots.length ? `Team: ${otherBots.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`).join(', ')}` : '',
+    needsInput.length ? `Tasks waiting on the user: ${listed(needsInput.map((t) => `${t.title} (${t.name})`))}` : 'No tasks waiting on the user.',
+    pendingApprovals.length ? `Pending approvals: ${listed(pendingApprovals.map((a) => `${a.bot}: ${a.tool}`))}` : 'No pending approvals.',
+    routineRuns.length ? `Routines that ran in the last 12h: ${listed(routineRuns.map((r) => `${r.name} (${r.bot})${r.last_status === 'failed' ? ` [failed: ${brief(r.last_error)}]` : ''}`))}` : 'No routines ran in the last 12h.',
+    otherBots.length ? `Team: ${listed(otherBots.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`))}` : '',
   ].filter(Boolean).join('\n');
 
   const { instructions } = getCheckins(userId);
