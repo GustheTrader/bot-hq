@@ -1,4 +1,4 @@
-import { AppWindow, Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Infinity as InfinityIcon, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { AppWindow, Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChartCandlestick, ChartLine, ChevronDown, ChevronRight, Cloud, CodeXml, Infinity as InfinityIcon, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Trophy, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { Logo } from './Logo';
@@ -57,7 +57,7 @@ const BotRow = memo(function BotRow({ bot, selected, running, awaiting, tagged, 
 
 
 /**
- * A collapsible sidebar group (Code, Biz Apps): the header opens or closes its pages and remembers that on this
+ * A collapsible sidebar group (Code, Racing & Markets): the header opens or closes its pages and remembers that on this
  * device. It opens by itself when one of its pages is showing; closed, its header is marked active instead.
  */
 function SidebarGroup({ id, label, icon, active, children }: { id: string; label: string; icon: ReactNode; active: boolean; children: ReactNode }) {
@@ -101,8 +101,9 @@ export function Sidebar() {
   const { working, needs } = useActiveBotCount();
   const [researchOn, setResearchOn] = useState(false);
   useEffect(() => { void researchAllowed().then(setResearchOn); }, []);
-  const [lostAssetsOn, setLostAssetsOn] = useState(false);
-  useEffect(() => { void api.lostAssetsAccess().then((r) => setLostAssetsOn(r.allowed)).catch(() => {}); }, []);
+  // RaceWise and QS.terminal open for the computer's owner and the accounts the owner allows, like the Code tools.
+  const [marketsOn, setMarketsOn] = useState(false);
+  useEffect(() => { void api.codeApps().then((r) => setMarketsOn(r.owner)).catch(() => {}); }, []);
   const [grokBotUrl, setGrokBotUrl] = useState('https://grok.com/');
   useEffect(() => { void grokCentral.botLink().then((r) => setGrokBotUrl(r.url)).catch(() => {}); }, []);
   const [hermesPiOn, setHermesPiOn] = useState(false);
@@ -197,22 +198,18 @@ export function Sidebar() {
           <span className="sidebar-island__icon"><Users size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Teams</span>
         </button>
-        <SidebarGroup id="biz" label="Biz Apps" icon={<Store size={18} aria-hidden />} active={view === 'buildflow' || view === 'homeservice' || view === 'lostassets'}>
-          <button type="button" className={`sidebar-island is-sub${view === 'buildflow' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('buildflow')} title="Build-flow" aria-pressed={view === 'buildflow'}>
-            <span className="sidebar-island__icon"><HardHat size={16} aria-hidden /></span>
-            <span className="sidebar-island__label">Build-flow</span>
-          </button>
-          <button type="button" className={`sidebar-island is-sub${view === 'homeservice' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('homeservice')} title="Home Service Team" aria-pressed={view === 'homeservice'}>
-            <span className="sidebar-island__icon"><House size={16} aria-hidden /></span>
-            <span className="sidebar-island__label">Home Service Team</span>
-          </button>
-          {lostAssetsOn && (
-            <button type="button" className={`sidebar-island is-sub${view === 'lostassets' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('lostassets')} title="Lost Assets" aria-pressed={view === 'lostassets'}>
-              <span className="sidebar-island__icon"><Landmark size={16} aria-hidden /></span>
-              <span className="sidebar-island__label">Lost Assets</span>
+        {marketsOn && (
+          <SidebarGroup id="markets" label="Racing & Markets" icon={<ChartCandlestick size={18} aria-hidden />} active={view === 'racewise' || view === 'qs'}>
+            <button type="button" className={`sidebar-island is-sub${view === 'racewise' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('racewise')} title="RaceWise: horse racing" aria-pressed={view === 'racewise'}>
+              <span className="sidebar-island__icon"><Trophy size={16} aria-hidden /></span>
+              <span className="sidebar-island__label">RaceWise</span>
             </button>
-          )}
-        </SidebarGroup>
+            <button type="button" className={`sidebar-island is-sub${view === 'qs' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('qs')} title="QS.terminal: prediction markets" aria-pressed={view === 'qs'}>
+              <span className="sidebar-island__icon"><ChartLine size={16} aria-hidden /></span>
+              <span className="sidebar-island__label">QS.terminal</span>
+            </button>
+          </SidebarGroup>
+        )}
         <button type="button" className={`sidebar-island${view === 'opensky' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('opensky')} title="OpenSky: control your computer by voice" aria-pressed={view === 'opensky'}>
           <span className="sidebar-island__icon"><AppWindow size={18} aria-hidden /></span>
           <span className="sidebar-island__label">OpenSky</span>

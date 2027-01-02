@@ -3,7 +3,8 @@ import { startEvents } from './lib/events';
 import { useStore } from './store';
 import { CodeView } from './components/CodeView';
 import { MacroView } from './components/MacroView';
-import { BuildflowView, HomeServiceView, LostAssetsView } from './components/BuildflowView';
+import { BuildflowView } from './components/BuildflowView';
+import { MarketAppView } from './components/MarketAppView';
 import { HqView, useActiveBotCount } from './components/HqView';
 import { ResearchView } from './components/ResearchView';
 import { OpenSkyView } from './components/OpenSkyView';
@@ -100,7 +101,7 @@ function Shell() {
   return (
     <div className={`app${collapsed ? ' is-sidebar-collapsed' : ''}${detailsOpen && hasBot && view === 'chat' ? ' has-details' : ''}`}>
       <Sidebar />
-      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'homeservice' ? <HomeServiceView /> : view === 'lostassets' ? <LostAssetsView /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : view === 'opensky' ? <OpenSkyView /> : <ChatView />}
+      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'racewise' || view === 'qs' ? <MarketAppView key={view} id={view} /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : view === 'opensky' ? <OpenSkyView /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}

@@ -9,7 +9,7 @@ import { kickLostassetsResearch } from './lostassets-research.js';
  * Lost Assets: the asset recovery dashboard (GustheTrader/LostAssets, its hosted/server.mjs) running on this computer
  * (LOSTASSETS_URL, e.g. http://127.0.0.1:3420). Bot HQ serves it under /lostassets/ behind its own sign-in.
  *
- * Its records name people with their home addresses, so unlike the other Biz Apps a Bot HQ sign-in is not enough: only
+ * Its records name people with their home addresses, so unlike Build-flow and Home Service a Bot HQ sign-in is not enough: only
  * the computer's owner, and accounts named in LOSTASSETS_ALLOWED_EMAILS, may open it. Nothing in it is public. The app
  * answers only requests that carry LOSTASSETS_KEY, which Bot HQ adds here; Bot HQ's cookies never reach it. Its CRM is
  * told who is signed in, and its research queue is worked through by lostassets-research.ts.
@@ -44,7 +44,7 @@ export async function proxyLostassets(c: Context): Promise<Response> {
   if (/(^|\/)\.\.?(\/|$)/.test(path) || path.includes('\\') || /%2f|%5c|%2e/i.test(path)) return c.json({ error: 'Not found' }, 404);
   const user = userFromCookieHeader(c.req.header('cookie'));
   const api = path.startsWith('/api/');
-  if (!user) return api ? c.json({ error: 'Sign in to Bot HQ first.' }, 401) : c.html(page('Sign in to Bot HQ first, then open Lost Assets from its sidebar.'), 401);
+  if (!user) return api ? c.json({ error: 'Sign in to Bot HQ first.' }, 401) : c.html(page('Sign in to Bot HQ first, then open this page again.'), 401);
   if (!mayOpenLostassets(user.actorId ?? user.id)) {
     const why = 'Lost Assets holds people’s names and addresses, so only the owner and the accounts the owner allows can open it.';
     return api ? c.json({ error: why }, 403) : c.html(page(why), 403);
@@ -59,7 +59,7 @@ export async function proxyLostassets(c: Context): Promise<Response> {
   return res;
 }
 
-/** For the sidebar: show the page only to people who can open it. */
+/** Whether this person can open the page. */
 export function lostassetsAccess(c: Context): Response {
   const user = userFromCookieHeader(c.req.header('cookie'));
   return c.json({ allowed: lostassetsEnabled() && !!user && mayOpenLostassets(user.actorId ?? user.id) });

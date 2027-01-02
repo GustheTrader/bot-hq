@@ -20,13 +20,17 @@ import { findT3Bin } from './code-workspace.js';
  * cloudroom.<domain>) pointed at this server, and this file routes those hosts to the tool, page requests and
  * WebSockets alike.
  *
+ * RaceWise (racewise.<domain>, horse racing) and QS.terminal (qs.<domain>, prediction markets) are served the same way
+ * and shown under Racing & Markets in the sidebar. QS.terminal can place orders: it asks for its own key (QS_API_TOKEN)
+ * on every order or change, and Bot HQ never adds that key, so opening it here only lets a person look.
+ *
  * These tools run commands on the computer, so only its owner may open them, plus the accounts named in
  * CODE_ALLOWED_EMAILS. Bot HQ's session cookie does not reach another host, so the Code tab asks for a one-time
  * ticket (one minute, one tool) and opens `https://<tool>.<domain>/__bothq/enter?t=<ticket>`; that sets a signed
  * cookie for that host alone (Partitioned, so it also works inside Bot HQ's frame) and every later request checks it.
  *
  *   CODE_DOMAIN=example.com
- *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850   (the defaults;
+ *   CODE_APPS=t3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850,racewise=http://127.0.0.1:3430,qs=http://127.0.0.1:8010   (the defaults;
  *             with CODE_LOCAL also roam=http://127.0.0.1:8799)
  *   CODE_ALLOWED_EMAILS=a@example.com,b@example.com   (besides the owner; empty = the owner only)
  *   CODE_HOST_PREFIX=vv-   (optional: hosts become vv-t3.<domain>, vv-opencode.<domain>, …)
@@ -34,11 +38,11 @@ import { findT3Bin } from './code-workspace.js';
  *                   listens on loopback alone, HOST=127.0.0.1, so nobody but this machine is handed such an address)
  */
 
-export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam';
+export type CodeAppId = 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam' | 'racewise' | 'qs';
 export interface CodeApp { id: CodeAppId; name: string; target: URL }
 
-const NAMES: Record<CodeAppId, string> = { t3: 'T3 Code', opencode: 'OpenCode', herdr: 'herdr', cloudroom: 'Cloudroom', roam: 'Pi Roam' };
-const DEFAULTS = 't3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850';
+const NAMES: Record<CodeAppId, string> = { t3: 'T3 Code', opencode: 'OpenCode', herdr: 'herdr', cloudroom: 'Cloudroom', roam: 'Pi Roam', racewise: 'RaceWise', qs: 'QS.terminal' };
+const DEFAULTS = 't3=http://127.0.0.1:3090,opencode=http://127.0.0.1:4096,herdr=http://127.0.0.1:7681,cloudroom=http://127.0.0.1:9850,racewise=http://127.0.0.1:3430,qs=http://127.0.0.1:8010';
 const LOCAL_DEFAULTS = `${DEFAULTS},roam=http://127.0.0.1:8799`;
 const COOKIE = 'bhq_code';
 const COOKIE_TTL_S = 12 * 3600;

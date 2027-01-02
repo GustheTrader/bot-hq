@@ -181,7 +181,7 @@
 .sidebar.is-collapsed .sidebar-island.is-sub { padding-left: 0; }
 /* One sub page on its own under its parent (Grok Bot under Bot Central), spaced as in a group. */
 .sidebar-island.is-under { height: 36px; margin-top: -6px; margin-bottom: 4px; }
-/* Collapsible groups (Code, Biz Apps): the chevron sits at the right; the pages tuck under the header. */
+/* Collapsible groups (Code, Racing & Markets): the chevron sits at the right; the pages tuck under the header. */
 .sidebar-group__chevron { margin-left: auto; display: flex; align-items: center; color: var(--color-icon-secondary); }
 .sidebar-group__items { margin-top: -6px; margin-bottom: 4px; }
 .sidebar-group__items .sidebar-island { margin-bottom: 4px; height: 36px; }

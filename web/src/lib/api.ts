@@ -32,7 +32,7 @@ export interface TeamsResponse { teams: { id: string; name: string; label: strin
 
 export interface RevOptTeam { id: string; name: string; label: string; members: number; counts: Record<RevOptStatus, number>; total: number }
 export interface RevOptConfig { teams: RevOptTeam[]; kinds: RevOptKind[]; statuses: RevOptStatus[]; priorities: RevOptPriority[]; macroUrl: string | null }
-export interface CodeAppInfo { id: 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam'; name: string; url: string; running: boolean }
+export interface CodeAppInfo { id: 't3' | 'opencode' | 'herdr' | 'cloudroom' | 'roam' | 'racewise' | 'qs'; name: string; url: string; running: boolean }
 export interface CodeAppsResponse { domain: string | null; local?: boolean; owner: boolean; apps: CodeAppInfo[] }
 
 export const api = {
@@ -106,7 +106,6 @@ export const api = {
   updateRevoptTask: (id: string, patch: { status?: RevOptStatus; priority?: RevOptPriority; title?: string; detail?: string; target?: string; payload?: Record<string, unknown> }) =>
     req<{ ok: true; task: RevOptTask }>('PATCH', `/revopt/tasks/${id}`, patch),
   deleteRevoptTask: (id: string) => req<{ ok: true }>('DELETE', `/revopt/tasks/${id}`),
-  lostAssetsAccess: () => req<{ allowed: boolean }>('GET', '/lostassets/access'),
   revoptBuildflowJob: (number: string) => req<BuildflowJobSummary>('GET', `/revopt/buildflow/jobs/${encodeURIComponent(number)}`),
   dispatchRevoptTask: (id: string) => req<{ ok: true; prompt: string; teamId: string }>('POST', `/revopt/tasks/${id}/dispatch`),
   /** RevOps dashboard numbers for the last `days`. */
