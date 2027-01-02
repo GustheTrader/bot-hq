@@ -1,4 +1,4 @@
-import { Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChevronDown, ChevronRight, CircleCheckBig, Cloud, CodeXml, HardHat, House, Infinity as InfinityIcon, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { AppWindow, Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChevronDown, ChevronRight, CircleCheckBig, Cloud, CodeXml, HardHat, House, Infinity as InfinityIcon, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { Logo } from './Logo';
@@ -221,6 +221,10 @@ export function Sidebar() {
             </button>
           )}
         </SidebarGroup>
+        <button type="button" className={`sidebar-island${view === 'opensky' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('opensky')} title="OpenSky: control your computer by voice" aria-pressed={view === 'opensky'}>
+          <span className="sidebar-island__icon"><AppWindow size={18} aria-hidden /></span>
+          <span className="sidebar-island__label">OpenSky</span>
+        </button>
         <button type="button" className={`sidebar-island${view === 'macro' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('macro')} title="Macro/CRM/Call" aria-pressed={view === 'macro'}>
           <span className="sidebar-island__icon"><LayoutDashboard size={18} aria-hidden /></span>
           <span className="sidebar-island__label">Macro/CRM/Call</span>

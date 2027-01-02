@@ -42,7 +42,7 @@ interface ConfigUI {
   secretsDraft: string | null;
   /** The workspace Settings → Secrets opens on ('' = General), when it was opened from that workspace's boundaries. */
   secretsSpaceId: string;
-  view: 'grok' | 'hermespi' | 'jobs' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research';
+  view: 'grok' | 'hermespi' | 'jobs' | 'chat' | 'tasks' | 'teams' | 'code' | 'revopt' | 'macro' | 'buildflow' | 'homeservice' | 'lostassets' | 'trading' | 'hq' | 'research' | 'opensky';
   workTab: WorkTab;
   /** A folder to start the next piece of work in (set by Clone / New worktree elsewhere; the composer picks it up). */
   launchFolder: string | null;

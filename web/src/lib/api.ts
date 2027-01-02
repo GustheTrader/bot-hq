@@ -37,6 +37,7 @@ export interface CodeAppsResponse { domain: string | null; local?: boolean; owne
 
 export const api = {
   codeApps: () => req<CodeAppsResponse>('GET', '/code/apps'),
+  openskyState: () => req<{ version: string; bots: boolean }>('GET', '/opensky'),
   codeEnter: (id: CodeAppInfo['id']) => req<{ url: string }>('POST', `/code/apps/${id}/enter`),
   me: () => req<{ user: User | null; devLogin: boolean; passwordLogin?: boolean; demoLogin?: boolean }>('GET', '/auth/me'),
   demoLogin: () => req<{ ok: true }>('POST', '/auth/demo'),

@@ -21,6 +21,7 @@ import './styles/gtm.css';
 import './styles/spaces.css';
 import './styles/grok-central.css';
 import './styles/jobs.css';
+import './styles/opensky.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

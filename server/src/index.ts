@@ -65,6 +65,7 @@ import { startGrokCallbacks } from './grok-notify.js';
 import { proxyBuildflow, proxyField } from './buildflow.js';
 import { proxyHomeservice } from './homeservice.js';
 import { lostassetsAccess, proxyLostassets } from './lostassets.js';
+import { openskyState } from './opensky.js';
 import { lostassetsAgents, lostassetsHandOff } from './lostassets-agents.js';
 import { appHostFor, appHostForPath, handleAppHost, redirectToAppHost } from './app-hosts.js';
 import { initObsidian, startObsidianSync } from './obsidian.js';
@@ -123,6 +124,8 @@ app.all('/homeservice/*', (c) => proxyHomeservice(c));
 app.all('/lostassets', (c) => c.redirect('/lostassets/'));
 app.all('/lostassets/*', (c) => proxyLostassets(c));
 app.get('/api/lostassets/access', lostassetsAccess);
+// OpenSky (desktop agent): what its page shows; the bots' tool is in agent/tools.ts (see opensky.ts).
+app.get('/api/opensky', openskyState);
 app.get('/api/lostassets/agents', lostassetsAgents);
 app.post('/api/lostassets/assignments/:id/hand-off', lostassetsHandOff);
 // Self-hosted voice: the LiveKit server's signaling, when it listens on loopback only (see livekit-proxy.ts).
