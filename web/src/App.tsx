@@ -9,6 +9,7 @@ import { ResearchView } from './components/ResearchView';
 import { OpenSkyView } from './components/OpenSkyView';
 import { GrokCentralView } from './components/GrokCentralView';
 import { HermesPiView } from './components/HermesPiView';
+import { JobsView } from './components/JobsView';
 import { ChatView } from './components/ChatView';
 import { ComputerViewer } from './components/ComputerViewer';
 import { DetailsPanel } from './components/DetailsPanel';
@@ -100,7 +101,7 @@ function Shell() {
   return (
     <div className={`app${collapsed ? ' is-sidebar-collapsed' : ''}${detailsOpen && hasBot && view === 'chat' ? ' has-details' : ''}`}>
       <Sidebar />
-      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'homeservice' ? <HomeServiceView /> : view === 'lostassets' ? <LostAssetsView /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : view === 'opensky' ? <OpenSkyView /> : <ChatView />}
+      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'jobs' ? <JobsView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'homeservice' ? <HomeServiceView /> : view === 'lostassets' ? <LostAssetsView /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : view === 'opensky' ? <OpenSkyView /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}

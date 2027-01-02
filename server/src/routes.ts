@@ -24,7 +24,7 @@ import { TemplateError, planFromTemplate, publicTemplates, type Requirement } fr
 import { SpaceError, getSpace, makePrimary, moveBot, spaceIdFrom, unusedBotName } from './spaces.js';
 import { buildflowEnabled } from './buildflow.js';
 import { box } from './box.js';
-import { deleteWaiting, enqueue, handOffWaiting, interrupt, resolveApproval, runInBotQueue, waitingBot, waitingFor } from './agent/loop.js';
+import { deleteWaiting, enqueue, handOffWaiting, interrupt, isGateApproval, resolveApproval, runInBotQueue, waitingBot, waitingFor } from './agent/loop.js';
 import { computerState, ensureComputer, forgetBotFiles, readyScreen, refreshComputer, releaseScreen, suspendComputer } from './computer.js';
 import { assignBox, BoxAssignError, checkBoxAccount, listBoxes, perAccountBoxes, provisionBox } from './boxes.js';
 import { assignEngine, provisionEngine, removeEngine, resetEngineSignIn, syncPersona } from './engine.js';
@@ -558,7 +558,9 @@ api.post('/bots/:id/fresh', (c) => {
 
 api.post('/approvals/:id', async (c) => {
   const { decision } = await c.req.json<{ decision: 'allow' | 'always' | 'deny' }>();
-  try { resolveApproval(c.get('user').id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
+  const u = c.get('user');
+  if (isGateApproval(c.req.param('id')) && (u.actorId ?? u.id) !== u.id) return c.json({ error: 'Only the workspace owner can allow this: it runs on their computer.' }, 403);
+  try { resolveApproval(u.id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 

@@ -1,4 +1,4 @@
-import { AppWindow, Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChevronDown, ChevronRight, Cloud, CodeXml, HardHat, House, Infinity as InfinityIcon, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
+import { AppWindow, Pi, Activity, Bot as BotIcon, Braces, FlaskConical, ExternalLink, Sparkles, AudioLines, Briefcase, ChevronDown, ChevronRight, CircleCheckBig, Cloud, CodeXml, HardHat, House, Infinity as InfinityIcon, Landmark, LayoutDashboard, Orbit, PanelsTopLeft, SquareTerminal, Store, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useConfigUI, type CodeAppId } from '../configStore';
 import { Logo } from './Logo';
@@ -19,6 +19,7 @@ import { researchAllowed } from '../lib/researchApi';
 import { DUET_URL, popOutDuet } from '../lib/duet';
 import { grokCentral } from '../lib/grokCentral';
 import { hermesPi } from '../lib/hermesPi';
+import { useGate, watchGate } from '../lib/gate';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -107,6 +108,8 @@ export function Sidebar() {
   useEffect(() => { void grokCentral.botLink().then((r) => setGrokBotUrl(r.url)).catch(() => {}); }, []);
   const [hermesPiOn, setHermesPiOn] = useState(false);
   useEffect(() => { void hermesPi.state().then((r) => setHermesPiOn(r.allowed)).catch(() => {}); }, []);
+  useEffect(() => watchGate(), []);
+  const asks = useGate((s) => s.state?.approvals.length ?? 0);
   const primary = bots.find((b) => b.isPrimary);
   const central = bots.find((b) => b.central);
   const piBot = bots.find((b) => b.piDurable);
@@ -163,6 +166,11 @@ export function Sidebar() {
             {piBot && (live[piBot.id]?.isRunning || live[piBot.id]?.awaiting) && <span className={`status-dot sidebar-island__dot ${live[piBot.id]?.awaiting ? 'is-attention' : 'is-working'}`} aria-label={live[piBot.id]?.awaiting ? 'Needs attention' : 'Working'} />}
           </button>
         )}
+        <button type="button" className={`sidebar-island is-sub is-under${view === 'jobs' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('jobs')} title={asks > 0 ? `Jobs: ${asks} need your yes` : 'Jobs: see, pause or stop any bot’s work'} aria-pressed={view === 'jobs'}>
+          <span className="sidebar-island__icon"><CircleCheckBig size={16} aria-hidden /></span>
+          <span className="sidebar-island__label">Jobs</span>
+          {asks > 0 && <span className="sidebar-island__count">{asks}</span>}
+        </button>
         <button type="button" className={`sidebar-island${view === 'hq' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView('hq')} title={needs > 0 ? `HQ activity: ${needs} need you` : 'HQ activity'} aria-pressed={view === 'hq'}>
           <span className="sidebar-island__icon"><Activity size={18} aria-hidden /></span>
           <span className="sidebar-island__label">HQ activity</span>

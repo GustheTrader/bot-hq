@@ -9,7 +9,7 @@ import path from 'node:path';
 const D = await import('../../scripts/auto-deploy.mjs');
 
 /** A real origin and checkout; building, restarting, health and the clock are stand-ins. */
-function setup(opts: { buildFails?: boolean; startFails?: boolean; busy?: number[] } = {}) {
+function setup(opts: { buildFails?: boolean; startFails?: boolean; busy?: number[]; free?: number[] } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-'));
   const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8' }).trim();
   const origin = path.join(tmp, 'origin');
@@ -27,6 +27,7 @@ function setup(opts: { buildFails?: boolean; startFails?: boolean; busy?: number
 
   const seen = { installs: 0, restarts: [] as string[], busyAtRestart: -1 };
   const busy = [...(opts.busy ?? [])];
+  const free = [...(opts.free ?? [])];
   let clock = 1_000_000;
   let up = true;
   let lastBusy = 0;
@@ -38,6 +39,8 @@ function setup(opts: { buildFails?: boolean; startFails?: boolean; busy?: number
   const s = {
     ...real, log: () => {}, now: () => clock,
     sleep: async (ms: number) => { clock += ms; if (up) report(); },
+    // Readings in order; the last one stays.
+    needMb: 6000, freeMb: () => (free.length > 1 ? free.shift()! : free[0] ?? 20_000),
     install: async () => { seen.installs++; },
     build: async (part: string) => {
       if (opts.buildFails) throw new Error('tsc says no');
@@ -112,4 +115,42 @@ test('local commits and edited files are never overwritten', async () => {
   assert.equal(await D.tick(t.s), 'blocked');
   assert.match(t.state().detail, /local work/);
   assert.deepEqual(t.seen.restarts, []);
+});
+
+test('with too little memory nothing is built or restarted, and the commit is tried again', async () => {
+  const t = setup({ free: [5000, 4900, 9000] });
+  const next = t.push();
+  assert.equal(await D.tick(t.s), 'held');
+  assert.equal(await D.tick(t.s), 'held');
+  assert.match(t.state().detail, /4900 MB of memory is free and a deploy needs 6000 MB/);
+  assert.equal(t.git(t.root, 'rev-parse', 'HEAD'), t.first, 'not even pulled');
+  assert.deepEqual(t.seen.restarts, []);
+  assert.equal(await D.tick(t.s), 'deployed');
+  assert.equal(t.state().deployed, next);
+});
+
+test('memory is checked again before the restart, together with idle bots', async () => {
+  const t = setup({ free: [9000, 3000, 9000], busy: [0, 0, 0, 0, 2, 0, 0, 0] });
+  t.push();
+  assert.equal(await D.tick(t.s), 'deployed');
+  assert.equal(t.seen.restarts.length, 1);
+  assert.equal(t.seen.busyAtRestart, 0, 'a bot that began while the deploy was held is waited for');
+});
+
+test('a build that never gets the memory to restart is put aside and tried again later', async () => {
+  const t = setup({ free: [9000, 3000] });
+  t.push();
+  assert.equal(await D.tick(t.s), 'held');
+  assert.deepEqual(t.seen.restarts, []);
+  assert.equal(t.running(), 'old');
+  assert.ok(!fs.existsSync(path.join(t.root, 'server', 'dist.next')));
+  assert.equal(t.state().failed ?? null, null, 'the commit is not to blame');
+});
+
+test('the limit: 6144 MB unless set, 0 turns the check off, nonsense does not', async () => {
+  assert.deepEqual([undefined, '', '8000', '0', 'lots', '-1'].map((v) => D.minFreeMb(v)), [6144, 6144, 8000, 0, 6144, 6144]);
+  const t = setup({ free: [10] });
+  t.push();
+  assert.equal(await D.tick({ ...t.s, needMb: 0 }), 'deployed');
+  assert.ok(D.makeSteps({ root: t.root }).freeMb() > 0, 'the real reading works here');
 });

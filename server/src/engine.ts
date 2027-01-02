@@ -1,3 +1,4 @@
+import { hookPossible, setHook, writeHookFiles } from './gate-hook-files.js';
 import { execFile, spawn } from 'node:child_process';
 import { decidedEnv, keysStamp, patchConfig, patchEnv, patchFile, savedEnv } from './provider-keys.js';
 import crypto from 'node:crypto';
@@ -169,6 +170,31 @@ function extraMcpServers(): Record<string, any> {
 }
 
 /** Create or refresh the home. config.yaml is created once; after that only the keys we own are patched. */
+/**
+ * Whether this bot asks the job gate before each command (gate-hook.ts), with the files for it in place. Only bots of
+ * the computer's owner: the others run in the sandbox, where their commands reach nothing of the computer's.
+ */
+function gateHook(botId: string, home: string): boolean {
+  if (!ownsComputer(botRow(botId).user_id) || !hookPossible(home)) return false;
+  try { writeHookFiles(home, `${env.mcpBaseUrl}/mcp/${botId}/gate`, mcpToken(botId)); return true; } catch (e: any) {
+    console.warn(`[engine] ${botRow(botId).name}: no gate for its commands: ${e?.message ?? e}`);
+    return false;
+  }
+}
+
+/** Puts the gate's hook into the settings of an engine that is already running; Hermes picks it up by itself. */
+function addGateHook(botId: string) {
+  const home = homeFor(botId);
+  if (!ownsComputer(botRow(botId).user_id)) return;
+  const file = path.join(home, 'config.yaml');
+  let cfg: any;
+  // Settings that cannot be read are left alone: writing them again would empty them.
+  try { cfg = YAML.parse(readOwnFile(file)); } catch { return; }
+  if (!cfg || typeof cfg !== 'object' || !setHook(cfg, home, gateHook(botId, home))) return;
+  writePrivate(`${file}.tmp`, YAML.stringify(cfg));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
 async function writeHome(botId: string): Promise<{ home: string; key: string; display: string | null; cdp: string }> {
   const b = botRow(botId);
   const home = homeFor(botId);
@@ -233,6 +259,7 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
   if (macroEnabled()) cfg.mcp_servers[MACRO_SERVER] = macroServerConfig(`${env.mcpBaseUrl}/mcp/${botId}`, mcpToken(botId));
   else delete cfg.mcp_servers[MACRO_SERVER];
   unlinkMacroTokens(home);
+  setHook(cfg, home, gateHook(botId, home));
   // Cheaper Inference, while its key is saved (see provider-keys.ts).
   writePrivate(cfgFile, patchConfig(YAML.stringify(cfg), botId, mcpToken(botId), outside ? false : undefined));
 
@@ -537,7 +564,7 @@ async function startGateway(botId: string): Promise<void> {
   const sandboxed = engineSandboxed(botId);
   // A gateway from an earlier run of this server is still good: use it as it is. Not a bot of another account's that
   // runs outside the sandbox (it started before the sandbox was there): that one is restarted inside it.
-  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && grokCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) return;
+  if ((!sandboxed || jailPid(botId)) && macroRouteCurrent(botId) && keysCurrent(botId) && grokCurrent(botId) && (await healthy(url)) && managedKey(botId) && (await keyAccepted(url, managedKey(botId)))) { addGateHook(botId); return; }
   if (await healthy(url)) {
     if (gatewayPid(botId)) await stopGateway(botId);
     else throw new Error(`Port ${botRow(botId).engine_port} is taken by something else.`);

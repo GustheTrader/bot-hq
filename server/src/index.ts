@@ -56,6 +56,9 @@ import { initEngines } from './engine.js';
 import { grokCentralApi } from './routes-grok-central.js';
 import { hermesPiApi } from './routes-pi-durable.js';
 import { startPiDurable } from './pi-durable.js';
+import { startGateHook } from './gate-hook.js';
+import { recoverGate } from './job-gate.js';
+import { gateApi } from './routes-gate.js';
 import { startGrokBridge } from './routes-grok.js';
 import { recoverGrokJobs, startGrokSweep } from './grok-jobs.js';
 import { startGrokCallbacks } from './grok-notify.js';
@@ -79,6 +82,7 @@ startZulipBridge(undefined, { listen: process.env.GROKBOT_NO_SCHEDULER !== '1' }
 initObsidian();
 // Approvals wait in memory; whatever was still open when the last process stopped can no longer be answered.
 expireStaleApprovals();
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') recoverGate();
 // Questions a bot asked (ask_user) stay answerable across a restart, so bring back their "needs you" state.
 restorePendingQuestions();
 
@@ -147,6 +151,7 @@ app.route('/api/workspace', workspaceApi);
 app.route('/api/grok-panel', grokPanelApi);
 app.route('/api/grok-central', grokCentralApi);
 app.route('/api/hermes-pi', hermesPiApi);
+app.route('/api/gate', gateApi);
 app.route('/a2ui', a2uiApi);
 app.route('/api/code', codeApi);
 app.route('/api/audit', auditApi);
@@ -193,5 +198,5 @@ startGrokSweep();
 startGrokCallbacks();
 startGrokBridge();
 // Research runs and RSI experiments make paid calls: only the server that runs schedules drives them.
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); startLostassetsResearch(); startPiDurable(enqueue); }
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') { startResearchRunner(); startRsiRunner(); startLostassetsResearch(); startPiDurable(enqueue); startGateHook(enqueue); }
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') startActivityFile();
