@@ -22,6 +22,26 @@ export async function readUnifiedCard(date: string, env: NodeJS.ProcessEnv = pro
   return body;
 }
 
+export async function readUnifiedStatus(date: string, env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch) {
+  if (!unifiedEnabled(env)) throw new Error('unified race data is disabled');
+  const base = env.UNIFIED_RACE_DATA_URL;
+  const key = env.UNIFIED_RACE_DATA_KEY;
+  if (!base || !key) throw new Error('UNIFIED_RACE_DATA_URL and UNIFIED_RACE_DATA_KEY are required');
+  const res = await fetchImpl(`${base}/unified/v1/status?date=${encodeURIComponent(date)}`, {
+    headers: { 'x-unified-key': key, 'x-unified-module': 'bot-hq' },
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+/** Deliver the published card to Bot-HQ agent teams. Quarantined dates return no races. */
+export async function deliverUnifiedCardToTeams(date: string, env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch) {
+  if (!unifiedEnabled(env)) return { delivered: false, publicationId: null, races: [], reason: 'disabled' };
+  const status = await readUnifiedStatus(date, env, fetchImpl);
+  if (!status.body?.published) return { delivered: false, publicationId: null, races: [], reason: status.body?.quarantined ? 'quarantined' : 'unpublished' };
+  const card = await readUnifiedCard(date, env, fetchImpl);
+  return { delivered: true, publicationId: card.publicationId, races: card.races ?? [] };
+}
+
 export async function submitUnifiedGrade(date: string, publicationId: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch) {
   if (!unifiedEnabled(env)) throw new Error('unified race data is disabled');
   const base = env.UNIFIED_RACE_DATA_URL!;
