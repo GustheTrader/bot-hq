@@ -154,7 +154,26 @@ test('an outside accountâ€™s models come from its own engine, not the computerâ€
   assert.deepEqual(await grokModelIds(outside), ['grok-theirs']);
   assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: null })).status, 200);
   assert.equal(row(G.centralBotId(outside)!).model, 'grok-theirs', 'the default is one this plan lists');
-  assert.ok(asked.length === 1 && !asked[0].startsWith('http://127.0.0.1:9/'), asked.join());
+  // Bots of earlier tests may still be starting, and look at their own health meanwhile.
+  const models = asked.filter((u) => u.endsWith('/api/model/options'));
+  assert.deepEqual(models, ['http://127.0.0.1:9877/api/model/options']);
+});
+
+test('picking a model waits for an engine that was off, instead of refusing it', async (t) => {
+  const { forgetEngineOptions } = await import('../src/engine.js');
+  const id = G.centralBotId(outside)!;
+  forgetEngineOptions(id);
+  // There is no Hermes here, so the start fails and says so. The engine lists its models only from then on: a look
+  // that does not wait for the start to end gets nothing.
+  let startEnded = false;
+  t.mock.method(console, 'warn', (...a: unknown[]) => { if (a.join(' ').startsWith(`[engine] ${id}:`)) startEnded = true; });
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    if (!String(url).endsWith('/api/model/options')) throw new Error('refused');
+    if (!startEnded) throw new Error('refused');
+    return Response.json({ providers: [{ slug: 'xai-oauth', models: ['grok-later'] }] });
+  });
+  assert.equal((await call(grokCentralApi, outside, '/model', 'PATCH', { model: 'grok-later' })).status, 200);
+  assert.ok(startEnded);
 });
 
 test('Bot Central can share a team chat with bots of any workspace', async () => {

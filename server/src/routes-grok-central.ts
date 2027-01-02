@@ -61,7 +61,7 @@ const defaultModel = (models: string[]) => (models.includes(env.xaiModel) ? env.
 grokCentralApi.post('/setup', async (c) => {
   const userId = c.get('user').id;
   if (!signedIn(userId, 'grok')) return c.json({ error: 'Sign in to Grok first.' }, 409);
-  const models = centralBotId(userId) ? [] : await grokModelIds(userId);
+  const models = centralBotId(userId) ? [] : await grokModelIds(userId, { wait: true });
   // Nothing is awaited between this check and the insert, so two open tabs cannot make two.
   const have = centralBotId(userId);
   if (have) return c.json({ bot: getBot(have) });
@@ -82,7 +82,7 @@ grokCentralApi.patch('/model', async (c) => {
   const botId = centralBotId(userId);
   if (!botId) return c.json({ error: 'Bot Central is not set up yet.' }, 404);
   const { model } = ((await c.req.json().catch(() => null)) ?? {}) as { model?: unknown };
-  const models = await grokModelIds(userId);
+  const models = await grokModelIds(userId, { wait: true });
   if (model !== null && (typeof model !== 'string' || !models.includes(model))) return c.json({ error: 'Pick one of the Grok models listed.' }, 400);
   db.prepare("UPDATE bots SET harness='hermes', provider=?, model=?, updated_at=? WHERE id=?").run(GROK_PROVIDER, model ?? defaultModel(models), now(), botId);
   emitBot(botId);

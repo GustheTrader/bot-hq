@@ -3,7 +3,7 @@ import './grok-guard.js';
 // Second: starts the trace exporter (when configured) before anything records a span.
 import { startAuditPrune } from './lib/telemetry.js';
 import { serve } from '@hono/node-server';
-import { serveStatic } from '@hono/node-server/serve-static';
+import { serveWebApp } from './web-app.js';
 import { Hono } from 'hono';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,8 +158,7 @@ app.route('/api', configApi);
 // Serve the built web app in production.
 const webDist = path.resolve(new URL('.', import.meta.url).pathname, '../../web/dist');
 if (fs.existsSync(webDist)) {
-  app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDist) }));
-  app.get('*', (c) => c.html(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8')));
+  serveWebApp(app, webDist);
 }
 
 {
@@ -187,7 +186,7 @@ startServices();
 startIdleWatcher();
 startAuditPrune();
 startScreenSleeper();
-initEngines();
+initEngines().catch((e) => console.error('[engine] start-up check failed', e?.message ?? e));
 recoverGrokJobs();
 startGrokSweep();
 startGrokCallbacks();
