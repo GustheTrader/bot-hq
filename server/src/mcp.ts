@@ -10,8 +10,9 @@ import { mcpToken, primaryBotId } from './engine.js';
 import { assertAppAllowed } from './space-secrets.js';
 import { claimToolRow, enqueueBotMessage, markSilent, noteToolOutcome, requestApproval, spanForTool, turnDepth } from './agent/loop.js';
 import { audit, content } from './lib/telemetry.js';
-import { NEEDS_COMPOSIO, RESEARCH_TOOL_NAMES, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
+import { NEEDS_COMPOSIO, RACEWISE_TOOL_NAMES, RESEARCH_TOOL_NAMES, offeredTools, policyFor, runComposioTool, toolMap, type ToolCtx } from './agent/tools.js';
 import { ownsComputer } from './computer-owner.js';
+import { racewiseAllowed } from './racewise.js';
 import { macroRpc } from './macro-client.js';
 import { MAX_PROGRAM, macroProgramNeedsApproval } from './macro-guard.js';
 import { macroEnabled, macroToolReads } from './macro.js';
@@ -58,7 +59,7 @@ async function allTools(botId: string | null): Promise<McpTool[]> {
   const bot = botId ? getBotRow(botId) : null;
   // The research tools spend this computer's credits: only accounts allowed to use them see them.
   const research = !!bot && researchAllowed(bot.user_id);
-  const own = offeredTools().filter((t) => (research || !RESEARCH_TOOL_NAMES.has(t.name)) && (t.name !== 'ask_open_model' || !!bot?.central) && (t.name !== 'opensky_look' || (!!bot && ownsComputer(bot.user_id))) && (!DURABLE_TOOLS.has(t.name) || (!!bot?.pi_durable && piDurableAllowed(bot.user_id)))).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
+  const own = offeredTools().filter((t) => (research || !RESEARCH_TOOL_NAMES.has(t.name)) && (t.name !== 'ask_open_model' || !!bot?.central) && (t.name !== 'opensky_look' || (!!bot && ownsComputer(bot.user_id))) && (!RACEWISE_TOOL_NAMES.has(t.name) || (!!bot && racewiseAllowed(bot.user_id))) && (!DURABLE_TOOLS.has(t.name) || (!!bot?.pi_durable && piDurableAllowed(bot.user_id)))).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
   if (!bot) return own;
   const apps = (await composioTools(bot.user_id))
     .filter((t: any) => t?.type === 'function' && typeof t.name === 'string' && !toolMap.has(t.name))
