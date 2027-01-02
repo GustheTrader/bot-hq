@@ -619,13 +619,16 @@ console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offere
   }
   assert.ok(r.out.all.includes('opensky_look'));
   assert.ok(!r.out.listed.includes('opensky_look'));
-  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n) && n !== 'opensky_look'), 'nothing else is dropped');
+  // Without RACEWISE_ANON_KEY the RaceWise tools are not offered either.
+  const racewise = ['race_card', 'race_schedule'];
+  for (const n of racewise) { assert.ok(r.out.all.includes(n), n); assert.ok(!r.out.listed.includes(n), n); }
+  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n) && n !== 'opensky_look' && !racewise.includes(n)), 'nothing else is dropped');
   assert.ok(r.out.listed.includes('save_file'));
   assert.equal(r.out.call.isError, true);
   assert.match(r.out.call.content[0].text, /COMPOSIO_API_KEY is missing/);
   assert.doesNotMatch(r.out.prompt, /COMPOSIO_|request_app_connection|create_event_routine|list_event_triggers/);
-  // With a key (and in legacy, where the key is required) every tool is offered.
-  const on = probe({ DATA_DIR: tmp(), HOME: tmp(), OPENSKY_DIR: tmp(), COMPOSIO_API_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
+  // With a key (and in legacy, where the key is required) every tool is offered; the RaceWise ones need their own key.
+  const on = probe({ DATA_DIR: tmp(), HOME: tmp(), OPENSKY_DIR: tmp(), COMPOSIO_API_KEY: 'k', RACEWISE_ANON_KEY: 'k' }, `const T = await import(src + 'agent/tools.ts');
 console.log('RESULT ' + JSON.stringify(T.TOOLS.every((t) => T.offeredTools().includes(t) === (t.name !== 'opensky_look'))));`);
   assert.equal(on.status, 0, on.stderr);
   assert.equal(on.out, true);
