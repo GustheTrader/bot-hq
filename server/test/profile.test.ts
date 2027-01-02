@@ -619,7 +619,10 @@ console.log('RESULT ' + JSON.stringify({ all: T.TOOLS.map((t) => t.name), offere
   }
   assert.ok(r.out.all.includes('opensky_look'));
   assert.ok(!r.out.listed.includes('opensky_look'));
-  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n) && n !== 'opensky_look'), 'nothing else is dropped');
+  // Without RACEWISE_ANON_KEY the RaceWise tools are not offered either.
+  const racewise = ['race_card', 'race_schedule'];
+  for (const n of racewise) { assert.ok(r.out.all.includes(n), n); assert.ok(!r.out.listed.includes(n), n); }
+  assert.deepEqual(r.out.offered, r.out.all.filter((n: string) => !composioOnly.includes(n) && n !== 'opensky_look' && !racewise.includes(n)), 'nothing else is dropped');
   assert.ok(r.out.listed.includes('save_file'));
   assert.equal(r.out.call.isError, true);
   assert.match(r.out.call.content[0].text, /COMPOSIO_API_KEY is missing/);
