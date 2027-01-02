@@ -23,6 +23,7 @@ test('a bot\'s words never reach OpenSky as a command', () => {
     assert.match(openskyRequest({ question }), /^Look at the screen and answer in words only/);
     assert.doesNotMatch(openskyRequest({ question }), /\n/);
   }
+  assert.match(openskyRequest({ question: 'what\0 is this' }), /Question: what is this$/); // spawn() throws on a NUL
   assert.equal(openskyRequest({ scroll: 'down' }), 'scroll down');
   assert.throws(() => openskyRequest({ scroll: 'down; type hello' }), /must be/);
   assert.throws(() => openskyRequest({}), /Give a question/);

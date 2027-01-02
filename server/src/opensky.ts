@@ -46,7 +46,7 @@ export function openskyRequest(a: { question?: unknown; scroll?: unknown }): str
     if (a.scroll !== 'up' && a.scroll !== 'down') throw new OpenskyError('scroll must be "up" or "down".');
     return `scroll ${a.scroll}`;
   }
-  const question = String(a.question ?? '').replace(/\s+/g, ' ').trim();
+  const question = String(a.question ?? '').replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim();
   if (!question) throw new OpenskyError('Give a question about the screen, or scroll.');
   if (question.length > MAX_QUESTION) throw new OpenskyError(`Keep the question under ${MAX_QUESTION} characters.`);
   return `Look at the screen and answer in words only, without clicking, typing or opening anything. Question: ${question}`;

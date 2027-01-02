@@ -49,7 +49,7 @@ export function OpenSkyView() {
               <a className="btn btn--primary opensky__get" href={DOWNLOADS[os].url} rel="noreferrer noopener"><Download size={16} aria-hidden /> Download for {DOWNLOADS[os].name}</a>
               <p className="opensky__text">{DOWNLOADS[os].first} Setup tests your microphone and helps you choose an AI.</p>
             </>
-          ) : <p className="opensky__text">OpenSky runs on Windows, Linux, and Macs with an Apple chip (M1 or later). On that computer, choose its download:</p>}
+          ) : <p className="opensky__text">OpenSky runs on Windows, Linux, and Macs with an Apple chip (M1 or later). Open this page on that computer and choose its download. On a Mac, open the file and drag OpenSky to Applications.</p>}
           <p className="opensky__links">
             {ORDER.filter((o) => o !== os).map((o) => <a key={o} className="link-btn" href={DOWNLOADS[o].url} rel="noreferrer noopener">{DOWNLOADS[o].name}</a>)}
             <a className="link-btn" href={REPO} target="_blank" rel="noreferrer noopener">Guide and source <ExternalLink size={12} aria-hidden /></a>

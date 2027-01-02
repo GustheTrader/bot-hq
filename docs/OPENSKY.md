@@ -21,6 +21,6 @@ The `opensky_look` tool (`server/src/opensky.ts`) runs OpenSky's command line on
 2. An Ollama Cloud key (Settings → Subscriptions, or `OLLAMA_API_KEY`).
 3. Restart Bot HQ if the key was set in the environment.
 
-To use another folder, give it to the script (`install-opensky.sh /srv/opensky`) and set `OPENSKY_DIR` to the same folder. Optional: `OPENSKY_MODEL` (default `gemma4:31b`; it must read pictures).
+To use another folder, give it to the script (`install-opensky.sh /srv/opensky`) and set `OPENSKY_DIR` to the same folder, then restart Bot HQ. Optional: `OPENSKY_MODEL` (default `gemma4:31b`; it must read pictures).
 
 To turn it off, remove that folder (`/opt/opensky`, or your `OPENSKY_DIR`): the tool disappears from the bots.
