@@ -13,6 +13,7 @@ import type { EngineInfo, EngineProvider } from './types.js';
 import { MACRO_SERVER, macroEnabled, macroServerConfig, unlinkMacroTokens } from './macro.js';
 import { freeModelConfig, ownsComputer } from './computer-owner.js';
 import { HQ_FREE, hqFreeEntry } from './free-llm.js';
+import { DEFAULT_OLLAMA_MODEL, OLLAMA_PROVIDER, mergeOllamaProviderModels } from './ollama-models.js';
 import { accountGhDir, useAccountGithub } from './account-github.js';
 import { claudeDir, codexDir, linkEngineSignIns, grokLinked, linkGrokSignIn, onSignInChange, signedIn, signInFile, withoutGrok } from './user-models.js';
 import { botHqPaths, botNet, chownTree, defaultPrivateRoots, engineJailSpec, hermesInstallCopies, hermesInstallDirs, jailCommand, jailHermesBin, jailXDir, loopbackPort, removeEscapingLinks, sandboxState, sandboxUid } from './sandbox.js';
@@ -69,6 +70,13 @@ function readDotenv(file: string): Record<string, string> {
 
 function readYaml(file: string): any {
   try { return YAML.parse(readOwnFile(file)) ?? {}; } catch { return {}; }
+}
+
+/** Hermes accepts `model` as an object or a scalar name. Spreading a scalar would copy character indexes. */
+function modelFields(model: unknown): Record<string, unknown> {
+  if (model && typeof model === 'object' && !Array.isArray(model)) return { ...(model as Record<string, unknown>) };
+  if (typeof model === 'string' && model.trim()) return { default: model.trim() };
+  return {};
 }
 
 function writePrivate(file: string, content: string) {
@@ -203,12 +211,15 @@ async function writeHome(botId: string): Promise<{ home: string; key: string; di
     const primary = readYaml(path.join(env.hermesHome, 'config.yaml'));
     if (outside) Object.assign(cfg, freeModelConfig(primary, env.freeProvider, env.freeModel, served));
     else for (const k of SHARED_CONFIG) if (primary[k] !== undefined) cfg[k] = primary[k];
+    // New owner bots start on Ollama Cloud. The provider list from the primary agent stays, so another
+    // model can still be picked in the Engine panel.
+    if (!outside) cfg.model = { ...modelFields(cfg.model), default: DEFAULT_OLLAMA_MODEL, provider: OLLAMA_PROVIDER };
     cfg.agent = { reasoning_effort: 'medium' };
   } else if (served) {
     // An outside bot made before the free model moved to Bot HQ moves to it too. Its older entries (copied from the
     // owner's settings) are dropped: their keys are out of its sandbox's reach, so they only showed as choices that fail.
     cfg.providers = { [HQ_FREE]: served };
-    cfg.model = { ...(cfg.model ?? {}), default: env.freeModel, provider: HQ_FREE };
+    cfg.model = { ...modelFields(cfg.model), default: env.freeModel, provider: HQ_FREE };
   }
   // Bot Central stays on the account's own Grok sign-in.
   if (served && !b.central && (b.provider !== HQ_FREE || b.model !== env.freeModel) && (b.harness ?? 'hermes') === 'hermes') {
@@ -825,7 +836,7 @@ export function initEngines() {
 // ---------- what the settings panel shows ----------
 
 /** Providers worth showing even when not signed in. */
-const WELL_KNOWN = ['anthropic', 'openai-codex', 'xai-oauth', 'xai', 'openrouter', 'nous', 'gemini', 'openai-api'];
+const WELL_KNOWN = [OLLAMA_PROVIDER, 'anthropic', 'openai-codex', 'xai-oauth', 'xai', 'openrouter', 'nous', 'gemini', 'openai-api'];
 
 const optionsCache = new Map<string, { at: number; data: any }>();
 
@@ -883,17 +894,21 @@ export function toProviders(data: any): EngineProvider[] {
     .map((p): EngineProvider => {
       // Every model the provider offers, its featured ones first, so the panel can list them all.
       const all = [...(Array.isArray(p.featured_models) ? p.featured_models : []), ...(Array.isArray(p.models) ? p.models : [])];
-      const models = [...new Set(all.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0))].slice(0, 500);
+      const listed = [...new Set(all.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0))];
+      const models = (p.slug === OLLAMA_PROVIDER ? mergeOllamaProviderModels(listed) : listed).slice(0, 500);
       return {
         id: String(p.slug),
-        name: p.slug === 'anthropic' ? 'Claude (Anthropic)' : String(p.name ?? p.slug),
+        name: p.slug === 'anthropic' ? 'Claude (Anthropic)' : p.slug === OLLAMA_PROVIDER ? 'Ollama Cloud' : String(p.name ?? p.slug),
         // Hermes lists Anthropic as an API-key provider, yet it can also sign in to a Claude subscription. Offer that until a key is in place.
         kind: String(p.auth_type ?? '').includes('oauth') || (p.slug === 'anthropic' && !p.authenticated) ? 'subscription' : 'api_key',
         connected: !!p.authenticated,
         models,
       };
     });
-  const rank = (p: EngineProvider) => (p.connected ? 0 : 1) * 100 + (WELL_KNOWN.indexOf(p.id) < 0 ? 50 : WELL_KNOWN.indexOf(p.id));
+  if (!out.some((p) => p.id === OLLAMA_PROVIDER) && !env.hiddenProviders.includes(OLLAMA_PROVIDER)) {
+    out.unshift({ id: OLLAMA_PROVIDER, name: 'Ollama Cloud', kind: 'api_key', connected: false, models: [...mergeOllamaProviderModels([])] });
+  }
+  const rank = (p: EngineProvider) => (p.id === OLLAMA_PROVIDER ? -1 : 0) + (p.connected ? 0 : 1) * 100 + (WELL_KNOWN.indexOf(p.id) < 0 ? 50 : WELL_KNOWN.indexOf(p.id));
   return out.sort((a, b) => rank(a) - rank(b));
 }
 
@@ -929,8 +944,12 @@ export async function engineInfo(botId: string): Promise<EngineInfo> {
     ...base,
     status: 'ready',
     version: typeof health.version === 'string' && health.version !== 'unknown' ? health.version : null,
-    model: b.model ?? data?.model ?? null,
-    provider: b.provider ?? data?.provider ?? null,
+    model: (b.harness ?? 'hermes') === 'hermes'
+      ? (b.model ?? (b.provider ? data?.model ?? null : ownsComputer(b.user_id) ? DEFAULT_OLLAMA_MODEL : data?.model ?? null))
+      : (b.harness_model ?? null),
+    provider: (b.harness ?? 'hermes') === 'hermes'
+      ? (b.provider ?? (ownsComputer(b.user_id) ? OLLAMA_PROVIDER : data?.provider ?? null))
+      : null,
     providers: toProviders(data).map((p) => (grokOn && p.id === 'xai-oauth' ? { ...p, connected: true } : p)),
   };
 }

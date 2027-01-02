@@ -66,6 +66,14 @@ export function savedKeys(): Record<string, string> {
 /** Variables whose value is decided here (saved or removed), so the server's own environment must not fill them back in. */
 export const decidedEnv = (): Set<string> => new Set(Object.keys(readableStore()).flatMap((id) => keyProvider(id)!.env));
 
+/** The computer's Ollama Cloud key. A Settings removal is a tombstone: the process environment must not fill it back in. */
+export function computerOllamaKey(): string {
+  const saved = savedKeys()['ollama-cloud'];
+  if (saved) return saved;
+  if (decidedEnv().has('OLLAMA_API_KEY')) return '';
+  return process.env.OLLAMA_API_KEY || '';
+}
+
 /** Changes whenever a key does, so an agent started before a change can be told apart. Empty until a key is first saved. */
 export function keysStamp(): string {
   const all = readableStore();

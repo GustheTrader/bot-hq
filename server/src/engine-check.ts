@@ -1,7 +1,10 @@
 import { db } from './db.js';
 import { getBotRow } from './store.js';
 import { engineFor } from './engine.js';
-import { HARNESSES, harnessTurn, isHarnessId } from './harness.js';
+import { HARNESSES, harnessForTurn, harnessTurn, stopHarness } from './harness.js';
+import { defaultHarnessModelFor, hermesTurnFields, isOllamaModel } from './ollama-models.js';
+import { ownsComputer } from './computer-owner.js';
+import { hasKey } from './account-keys.js';
 import { failureText, sseEvents, type StreamEvent } from './agent/loop.js';
 
 /**
@@ -44,10 +47,15 @@ async function runCheck(botId: string): Promise<CheckResult> {
   const t0 = Date.now();
   const done = (r: Omit<CheckResult, 'ms'>): CheckResult => ({ ...r, ms: Date.now() - t0 });
   if (!bot) return done({ ok: false, status: 404, via: '', error: 'This Bot no longer exists.' });
-  const harness = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+  const { harness, refusal } = harnessForTurn(bot.user_id, bot.harness);
+  if (refusal) stopHarness(botId);
+  const owner = ownsComputer(bot.user_id);
+  const hermes = hermesTurnFields(bot.provider, bot.model, owner);
+  const canOllama = hasKey(bot.user_id, 'ollama-cloud');
+  const savedHarnessModel = bot.harness_model && !(isOllamaModel(bot.harness_model) && !canOllama) ? bot.harness_model : null;
   const via = harness === 'hermes'
-    ? ['Hermes', bot.provider || 'default provider', bot.model || 'default model'].join(' · ')
-    : [HARNESSES.find((h) => h.id === harness)!.name, bot.harness_model || 'default model'].join(' · ');
+    ? ['Hermes', hermes.provider || 'default provider', hermes.model].join(' · ')
+    : [HARNESSES.find((h) => h.id === harness)!.name, savedHarnessModel || defaultHarnessModelFor(harness, canOllama) || 'default model'].join(' · ');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LIMIT_MS);
   let reply = '';
@@ -60,8 +68,7 @@ async function runCheck(botId: string): Promise<CheckResult> {
         signal: ctrl.signal,
         headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(engine.key ? { authorization: `Bearer ${engine.key}` } : {}) },
         body: JSON.stringify({
-          model: bot.model || 'hermes-agent',
-          ...(bot.provider ? { provider: bot.provider } : {}),
+          ...hermes,
           input: PROMPT,
           stream: true,
           store: false,

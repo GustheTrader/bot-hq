@@ -9,7 +9,9 @@ import { toolkitInfo } from '../composio.js';
 import { screenForWork, touchScreen } from '../computer.js';
 import { engineFor } from '../engine.js';
 import { instructionsFor } from './prompt.js';
-import { harnessTurn, isHarnessId } from '../harness.js';
+import { harnessForTurn, harnessTurn, stopHarness } from '../harness.js';
+import { hermesTurnFields } from '../ollama-models.js';
+import { ownsComputer } from '../computer-owner.js';
 import { activityFor, appToolName, humanizeSlug, policyFor } from './tools.js';
 import { transitionJob } from '../grok-db.js';
 import { testFlag } from '../grok-guard.js';
@@ -509,15 +511,15 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
   const userId: string = bot.user_id;
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
-  const harnessId = isHarnessId(bot.harness) ? bot.harness : 'hermes';
+  const { harness: harnessId, refusal: harnessRefusal } = harnessForTurn(userId, bot.harness);
   const conversation = `hq-${botId}-g${bot.generation}`;
   const startedMs = Date.now();
   const turnSpan = startSpan(`invoke_agent ${bot.name}`, {
     'gen_ai.operation.name': 'invoke_agent',
     'gen_ai.agent.id': botId,
     'gen_ai.agent.name': bot.name,
-    'gen_ai.provider.name': harnessId === 'hermes' ? bot.provider || 'hermes' : harnessId,
-    'gen_ai.request.model': harnessId === 'hermes' ? bot.model || 'hermes-agent' : bot.harness_model,
+    'gen_ai.provider.name': harnessId === 'hermes' ? hermesTurnFields(bot.provider, bot.model, ownsComputer(bot.user_id)).provider || 'hermes' : harnessId,
+    'gen_ai.request.model': harnessId === 'hermes' ? hermesTurnFields(bot.provider, bot.model, ownsComputer(bot.user_id)).model : bot.harness_model,
     'gen_ai.conversation.id': conversation,
     'langfuse.trace.name': `${bot.name}: ${trigger.type}`,
     'langfuse.session.id': conversation,
@@ -604,6 +606,13 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
     // The screen first: the engine's browser and computer tools point at it.
     if (!testFlag('GROK_TEST_NO_SCREEN')) await screenForWork(userId, botId).catch((e) => console.warn(`[computer] screen not ready for ${botId}: ${e?.message ?? e}`));
     const harness = harnessId;
+    if (harnessRefusal) {
+      // The saved harness stays, but a process started for it must not keep the old credentials.
+      stopHarness(botId);
+      const text = `This turn runs on Hermes. ${harnessRefusal}`;
+      const seen = db.prepare("SELECT 1 FROM rows WHERE bot_id=? AND generation=? AND kind='notice' AND json_extract(body,'$.text')=? LIMIT 1").get(botId, bot.generation, text);
+      if (!seen) appendRow(botId, 'notice', { type: 'notice', tone: 'info', text });
+    }
     if (ctrl.signal.aborted) throw new Error('interrupted');
 
     let input = triggerText(trigger);
@@ -622,8 +631,7 @@ async function runTurn(botId: string, trigger: Trigger): Promise<Omit<TurnEnd, '
         signal: ctrl.signal,
         headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(engine.key ? { authorization: `Bearer ${engine.key}` } : {}) },
         body: JSON.stringify({
-          model: bot.model || 'hermes-agent',
-          ...(bot.provider ? { provider: bot.provider } : {}),
+          ...hermesTurnFields(bot.provider, bot.model, ownsComputer(bot.user_id)),
           input,
           instructions: await instructionsFor(userId, botId),
           conversation,

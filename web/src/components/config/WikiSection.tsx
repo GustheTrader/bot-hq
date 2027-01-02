@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import bench from '../../wiki/bench-results.json';
 import { AS_OF, HARNESS_GUIDE, PROVIDER_NOTES, RERUN, TIPS } from '../../wiki/guide';
+import { configApi } from '../../lib/configApi';
 
 interface BenchSetup { id: string; harness: string; provider: string | null; model: string | null; label: string }
 interface BenchTask { id: string; name: string }
@@ -15,7 +16,7 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
-const HARNESS_NAMES: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', 'claude-code': 'Claude Code', opencode: 'OpenCode', pi: 'Pi' };
+const HARNESS_NAMES: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', 'claude-code': 'Claude Code', opencode: 'OpenCode', pi: 'Pi', deepseek: 'DeepSeek Harness', gemini: 'Gemini CLI' };
 
 /** One row per setup that was tested: its score, typical time and each task's result. */
 function rows() {
@@ -51,9 +52,12 @@ function why(c: BenchResult) {
 export function WikiSection() {
   const table = rows();
   const [harness, setHarness] = useState<string>('all');
+  const [visible, setVisible] = useState<Set<string>>(new Set());
+  useEffect(() => { configApi.harnesses().then((r) => setVisible(new Set(r.harnesses.map((h) => h.id)))).catch(() => setVisible(new Set())); }, []);
   const shown = harness === 'all' ? table : table.filter((r) => r.setup.harness === harness);
   const harnessesTested = [...new Set(table.map((r) => r.setup.harness))];
   const ran = new Date(data.ranAt);
+  const guide = HARNESS_GUIDE.filter((h) => visible.has(h.id));
 
   return (
     <>
@@ -125,7 +129,7 @@ export function WikiSection() {
       <section className="cfg-section">
         <div className="cfg-section__label">Harnesses</div>
         <div className="cfg-card">
-          {HARNESS_GUIDE.map((h) => (
+          {guide.map((h) => (
             <div key={h.id} className="cfg-row wiki-harness">
               <div className="cfg-row__text">
                 <div className="cfg-row__title">{h.name}</div>

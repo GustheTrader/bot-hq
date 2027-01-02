@@ -48,7 +48,7 @@ test('with nothing of its own, an account runs only Hermes and OpenCode’s free
   for (const h of ['claude-code', 'codex', 'pi', 'deepseek'] as const) assert.match(harnessRefusalFor('usr_out', h) ?? '', /model plan of your own/, h);
   assert.equal(harnessRefusalFor('usr_out', 'opencode'), null);
   assert.equal(harnessRefusalFor('usr_out', 'hermes'), null);
-  assert.match(harnessRefusalFor('usr_out', 'deepseek') ?? '', /DeepSeek or OpenRouter API key/);
+  assert.match(harnessRefusalFor('usr_out', 'deepseek') ?? '', /DeepSeek, OpenRouter or Ollama Cloud API key/);
   for (const h of ['claude-code', 'codex', 'pi', 'opencode', 'deepseek'] as const) assert.equal(harnessRefusalFor('usr_owner', h), null, `the owner runs ${h}`);
 });
 

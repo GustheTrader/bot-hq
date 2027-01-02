@@ -35,6 +35,8 @@ import { setProviderKey } from './provider-apply.js';
 import { routerReport } from './model-router.js';
 import { addRouterKey, isRouterFeature, removeRouterKey, ROUTER_EXCLUDED, ROUTER_FEATURES, ROUTER_MODELS, ROUTER_PROVIDERS, routerStatus, RouterUserError, setRouterFeature, testModel } from './ninerouter.js';
 import { HARNESSES, harnessHidden, harnessInstalled, harnessRefusalFor, harnessSwitchRefusal, visibleHarnesses, harnessModels, isHarnessId, stopHarness } from './harness.js';
+import { DEFAULT_OLLAMA_MODEL, OLLAMA_PROVIDER, defaultHarnessModelFor } from './ollama-models.js';
+import { hasKey } from './account-keys.js';
 import { interrupt } from './agent/loop.js';
 import { checkBot } from './engine-check.js';
 import type { LibraryFile, Skill } from './types.js';
@@ -187,12 +189,24 @@ configApi.patch('/bots/:id/harness', async (c) => {
   if (!box.local || !harnessInstalled(def)) return c.json({ error: `${def.name} is not installed on the computer.` }, 409);
   const switching = harness !== (b.harness ?? 'hermes');
   // A model belongs to its harness: switching starts from the new one's default unless a model comes with it.
-  const model = p.model !== undefined ? (typeof p.model === 'string' && p.model.trim() ? p.model.trim().slice(0, 160) : null) : switching ? null : b.harness_model ?? null;
-  db.prepare('UPDATE bots SET harness=?, harness_model=?, updated_at=? WHERE id=?').run(harness, model, now(), b.id);
-  if (switching) {
+  const canOllama = workspaceOwnsComputer(b.user_id) || hasKey(b.user_id, 'ollama-cloud');
+  const model = p.model !== undefined ? (typeof p.model === 'string' && p.model.trim() ? p.model.trim().slice(0, 160) : null) : switching ? defaultHarnessModelFor(harness, canOllama) : b.harness_model ?? null;
+  if (harness === 'hermes') {
+    // Hermes uses provider/model. Restore the account default when those fields were cleared for an ACP harness.
+    const owner = workspaceOwnsComputer(b.user_id);
+    // Restore the account default only when the Hermes provider was also cleared. A saved
+    // provider with no model keeps that provider's own default.
+    const provider = b.provider ?? (owner ? OLLAMA_PROVIDER : env.freeProvider);
+    const hermesModel = b.model ?? (b.provider ? null : owner ? DEFAULT_OLLAMA_MODEL : env.freeModel);
+    db.prepare('UPDATE bots SET harness=?, harness_model=?, provider=?, model=?, updated_at=? WHERE id=?').run(harness, model, provider, hermesModel, now(), b.id);
+  } else {
+    // ACP harnesses do not use Hermes provider/model. Clear them so Gemini and the others are not shown as Ollama.
+    db.prepare('UPDATE bots SET harness=?, harness_model=?, provider=NULL, model=NULL, updated_at=? WHERE id=?').run(harness, model, now(), b.id);
+  }
+  if (switching || model !== (b.harness_model ?? null)) {
     interrupt(b.id); // a running turn ends as stopped, not as a crash of the old program
-    stopHarness(b.id); // the next turn starts the new program
-  } // a new model alone is set on the session at the start of the next turn
+    stopHarness(b.id); // Ollama and native models use different process env and endpoints
+  }
   emitBot(b.id);
   return c.json({ ok: true, harness, model });
 });
@@ -217,7 +231,7 @@ configApi.patch('/bots/:id/engine', async (c) => {
     return c.json({ error: 'Bots of this account use the free model.' }, 409);
   }
   // A model belongs to its provider: a new provider without a model of its own goes to that provider's default.
-  const model = p.model !== undefined ? clean(p.model) : provider !== (b.provider ?? null) ? null : b.model ?? null;
+  const model = p.model !== undefined ? clean(p.model) : provider !== (b.provider ?? null) ? (provider === OLLAMA_PROVIDER ? DEFAULT_OLLAMA_MODEL : null) : b.model ?? null;
   db.prepare('UPDATE bots SET provider=?, model=?, updated_at=? WHERE id=?').run(provider, model, now(), b.id);
   emitBot(b.id);
   return c.json({ engine: await engineInfo(b.id) });
