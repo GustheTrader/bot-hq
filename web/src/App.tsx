@@ -24,6 +24,7 @@ import { applyPopoutTarget, currentTarget, isPopout, popOut, targetName } from '
 const GnoesisWork = lazyPage(() => import('./components/gnoesis/GnoesisWork'), 'GnoesisWork');
 const MacroView = lazyPage(() => import('./components/MacroView'), 'MacroView');
 const ResearchView = lazyPage(() => import('./components/ResearchView'), 'ResearchView');
+const OpenSkyView = lazyPage(() => import('./components/OpenSkyView'), 'OpenSkyView');
 const TeamsView = lazyPage(() => import('./components/TeamsView'), 'TeamsView');
 const RevOptView = lazyPage(() => import('./components/RevOptView'), 'RevOptView');
 const TradingView = lazyPage(() => import('./components/TradingView'), 'TradingView');
@@ -105,7 +106,7 @@ function Shell() {
   return (
     <div className={`app${collapsed ? ' is-sidebar-collapsed' : ''}${detailsOpen && hasBot && view === 'chat' ? ' has-details' : ''}`}>
       <Sidebar />
-      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'homeservice' ? <HomeServiceView /> : view === 'lostassets' ? <LostAssetsView /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : <ChatView />}
+      {view === 'grok' ? <GrokCentralView /> : view === 'hermespi' ? <HermesPiView /> : view === 'code' ? <CodeView /> : view === 'teams' ? <TeamsView /> : view === 'revopt' ? <RevOptView /> : view === 'macro' ? <MacroView /> : view === 'buildflow' ? <BuildflowView /> : view === 'homeservice' ? <HomeServiceView /> : view === 'lostassets' ? <LostAssetsView /> : view === 'trading' ? <TradingView /> : view === 'hq' ? <HqView /> : view === 'research' ? <ResearchView /> : view === 'opensky' ? <OpenSkyView /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}
